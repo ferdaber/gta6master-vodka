@@ -132,6 +132,9 @@ bool shutdown();
 [[nodiscard]] std::uintptr_t game_image_base();
 [[nodiscard]] std::size_t handler_count() noexcept;
 [[nodiscard]] std::wstring status();
+// Finds a live registered script thread whose root program (or imports) matches program_hash,
+// falling back to the lowest valid script thread id. Must be called on the game script thread.
+[[nodiscard]] std::uintptr_t find_script_thread_for_program(std::uint32_t program_hash) noexcept;
 bool queue(std::function<void()> callback);
 
 template<typename Return, typename... Arguments>

@@ -1,6 +1,7 @@
 #include "lua_scripts.hpp"
 
 #include "focus_lock.hpp"
+#include "fitness_features.hpp"
 #include "game_features.hpp"
 #include "i18n.hpp"
 #include "logger.hpp"
@@ -1110,6 +1111,24 @@ constexpr TrainerOption kTrainerOptions[]{
         [](bool value) { return world_features::set_weather_hold_enabled(value, 0); }, hold_weather},
     {"infinite_focus", [] { return native_invoker::ready() && focus_lock::available(); }, focus_lock::enabled,
         [](bool value) { focus_lock::request(value); return true; }},
+    {"disable_strength_decay", fitness_features::toggles_available,
+        [] { return fitness_features::toggle_enabled(fitness_features::Toggle::DisableStrengthDecay); },
+        [](bool value) { return fitness_features::set_toggle(fitness_features::Toggle::DisableStrengthDecay, value); }},
+    {"disable_cardio_decay", fitness_features::toggles_available,
+        [] { return fitness_features::toggle_enabled(fitness_features::Toggle::DisableCardioDecay); },
+        [](bool value) { return fitness_features::set_toggle(fitness_features::Toggle::DisableCardioDecay, value); }},
+    {"disable_hunger", fitness_features::toggles_available,
+        [] { return fitness_features::toggle_enabled(fitness_features::Toggle::DisableHunger); },
+        [](bool value) { return fitness_features::set_toggle(fitness_features::Toggle::DisableHunger, value); }},
+    {"disable_tiredness", fitness_features::toggles_available,
+        [] { return fitness_features::toggle_enabled(fitness_features::Toggle::DisableTiredness); },
+        [](bool value) { return fitness_features::set_toggle(fitness_features::Toggle::DisableTiredness, value); }},
+    {"disable_strength_cooldown", fitness_features::toggles_available,
+        [] { return fitness_features::toggle_enabled(fitness_features::Toggle::DisableStrengthCooldown); },
+        [](bool value) { return fitness_features::set_toggle(fitness_features::Toggle::DisableStrengthCooldown, value); }},
+    {"disable_cardio_cooldown", fitness_features::toggles_available,
+        [] { return fitness_features::toggle_enabled(fitness_features::Toggle::DisableCardioCooldown); },
+        [](bool value) { return fitness_features::set_toggle(fitness_features::Toggle::DisableCardioCooldown, value); }},
 };
 
 const TrainerOption* find_trainer_option(lua_State* state, int index) {
@@ -1320,6 +1339,17 @@ int character_argument(ActionArgs& args) {
         return 1;
     args.fail("character must be \"lucia\" or \"jason\"");
     return 0;
+}
+
+fitness_features::Skill fitness_skill_argument(ActionArgs& args) {
+    const int index = args.take();
+    if (args.failed()) return fitness_features::Skill::Strength;
+    const auto name = lua_string_view(args.state(), index);
+    if (same_name(name, "strength")) return fitness_features::Skill::Strength;
+    if (same_name(name, "cardio")) return fitness_features::Skill::Cardio;
+    if (same_name(name, "focus")) return fitness_features::Skill::Focus;
+    args.fail("skill must be \"strength\", \"cardio\", or \"focus\"");
+    return fitness_features::Skill::Strength;
 }
 
 struct TrainerAction {
@@ -1543,6 +1573,21 @@ constexpr TrainerAction kTrainerActions[]{
             return !a.failed() && PP::set_criminal_record(character, level); }},
     {"set_relationship", "points 0-100", PP::relationship_available, [](ActionArgs& a) {
         const int points = a.integer("points", 0, 100); return !a.failed() && PP::set_relationship(points); }},
+    {"increase_fitness_level", "character (\"lucia\" or \"jason\"), skill (\"strength\", \"cardio\", or \"focus\")",
+        fitness_features::level_up_available, [](ActionArgs& a) {
+            const int character = character_argument(a);
+            const auto skill = fitness_skill_argument(a);
+            return !a.failed() && fitness_features::increase_level(character, skill); }},
+    {"set_fitness_multiplier", "skill (\"strength\", \"cardio\", or \"focus\"), multiplier (1, 2, 4, 8, or 16)",
+        fitness_features::multiplier_available, [](ActionArgs& a) {
+            const auto skill = fitness_skill_argument(a);
+            const int multiplier = a.integer("multiplier", 1, 16);
+            if (a.failed()) return false;
+            if (!fitness_features::valid_multiplier(multiplier)) {
+                a.fail("multiplier must be 1, 2, 4, 8, or 16");
+                return false;
+            }
+            return fitness_features::set_multiplier(skill, multiplier); }},
 
     // Vehicles
     SIMPLE("refresh_vehicle_catalog",

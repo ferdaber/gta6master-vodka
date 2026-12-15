@@ -9,6 +9,7 @@
 #include "player_progress.hpp"
 #include "vehicle_spawn.hpp"
 #include "focus_lock.hpp"
+#include "fitness_features.hpp"
 #include "host_input.hpp"
 #include "menu_search.hpp"
 #include "hotkeys.hpp"
@@ -16,6 +17,7 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <optional>
 #include <string_view>
@@ -100,7 +102,9 @@ enum class Option {
     AutoRepair, InfiniteFuel, AutoUpright, VehicleNoGravity, VehicleInvisible, BulletproofTyres,
     VehicleInvincible, Nitro, InfiniteAmmoAllWeapons, KeepWeaponsOnDeath, AutoRefillAmmo,
     InfiniteAmmoClip, InfiniteAmmo, AutoWaypoint, FollowSystemClock, ClockPause, RandomPedsFlee,
-    NoRandomPolice, NoRandomTrains, NoRandomBoats, PauseGame, Blackout, GameSpeed, Count
+    NoRandomPolice, NoRandomTrains, NoRandomBoats, PauseGame, Blackout, GameSpeed,
+    DisableStrengthDecay, DisableCardioDecay, DisableHunger, DisableTiredness,
+    DisableStrengthCooldown, DisableCardioCooldown, Count
 };
 
 struct OptionSpec {
@@ -235,6 +239,30 @@ constexpr OptionSpec option_specs[]{
         [] { return wf::far_lights_disabled(); }, [](bool value) { return wf::set_far_lights_disabled(value); }},
     {Option::GameSpeed, "game_speed", Text::GameSpeedEnabled, [] { return wf::time_scale_available(); },
         [] { return wf::time_scale_enabled(); }, [](bool value) { return wf::set_time_scale_enabled(value); }},
+    {Option::DisableStrengthDecay, "disable_strength_decay", Text::FitnessDisableStrengthDecay,
+        fitness_features::toggles_available,
+        [] { return fitness_features::toggle_enabled(fitness_features::Toggle::DisableStrengthDecay); },
+        [](bool value) { return fitness_features::set_toggle(fitness_features::Toggle::DisableStrengthDecay, value); }},
+    {Option::DisableCardioDecay, "disable_cardio_decay", Text::FitnessDisableCardioDecay,
+        fitness_features::toggles_available,
+        [] { return fitness_features::toggle_enabled(fitness_features::Toggle::DisableCardioDecay); },
+        [](bool value) { return fitness_features::set_toggle(fitness_features::Toggle::DisableCardioDecay, value); }},
+    {Option::DisableHunger, "disable_hunger", Text::FitnessDisableHunger,
+        fitness_features::toggles_available,
+        [] { return fitness_features::toggle_enabled(fitness_features::Toggle::DisableHunger); },
+        [](bool value) { return fitness_features::set_toggle(fitness_features::Toggle::DisableHunger, value); }},
+    {Option::DisableTiredness, "disable_tiredness", Text::FitnessDisableTiredness,
+        fitness_features::toggles_available,
+        [] { return fitness_features::toggle_enabled(fitness_features::Toggle::DisableTiredness); },
+        [](bool value) { return fitness_features::set_toggle(fitness_features::Toggle::DisableTiredness, value); }},
+    {Option::DisableStrengthCooldown, "disable_strength_cooldown", Text::FitnessDisableStrengthCooldown,
+        fitness_features::toggles_available,
+        [] { return fitness_features::toggle_enabled(fitness_features::Toggle::DisableStrengthCooldown); },
+        [](bool value) { return fitness_features::set_toggle(fitness_features::Toggle::DisableStrengthCooldown, value); }},
+    {Option::DisableCardioCooldown, "disable_cardio_cooldown", Text::FitnessDisableCardioCooldown,
+        fitness_features::toggles_available,
+        [] { return fitness_features::toggle_enabled(fitness_features::Toggle::DisableCardioCooldown); },
+        [](bool value) { return fitness_features::set_toggle(fitness_features::Toggle::DisableCardioCooldown, value); }},
 };
 
 #undef TRAINER_TOGGLE
@@ -551,6 +579,8 @@ public:
             if (!focus_lock::apply_request()) game_features::report_status(Text::InfiniteFocusFailed);
             // Game speeds above 1x: the frame timer hook also belongs to this thread.
             if (!world_features::sync_time_scale_hook()) game_features::report_status(Text::GameSpeedFastFailed);
+            // Fitness gain multipliers: the GetSkillTuning hook also belongs to this thread.
+            if (!fitness_features::apply_hook_request()) game_features::report_status(Text::FitnessMultiplierFailed);
             apply_autostart();
             const auto foreground = GetForegroundWindow();
             std::array<bool, hotkeys::kActionCount> pressed{};
@@ -762,6 +792,25 @@ private:
         if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", L"GameSpeed",
                 RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS && value >= 10 && value <= 200)
             world_features::set_time_scale_target(static_cast<float>(value) / 100.0f);
+
+        struct MultPref {
+            const wchar_t* name;
+            fitness_features::Skill skill;
+        };
+        constexpr MultPref mult_prefs[]{
+            {L"FitnessStrengthMultiplier", fitness_features::Skill::Strength},
+            {L"FitnessCardioMultiplier", fitness_features::Skill::Cardio},
+            {L"FitnessFocusMultiplier", fitness_features::Skill::Focus},
+        };
+        for (const auto& pref : mult_prefs) {
+            value = 0;
+            size = sizeof(value);
+            if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", pref.name,
+                    RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS &&
+                    fitness_features::valid_multiplier(static_cast<int>(value))) {
+                fitness_features::set_multiplier(pref.skill, static_cast<int>(value));
+            }
+        }
 
         load_favorites();
         load_recent_searches();
@@ -1620,6 +1669,131 @@ private:
         if (ImGui::Button(text(Text::ApplyCriminalRecord)))
             player_progress::set_criminal_record(progress_character_, criminal_record_[progress_character_]);
         ImGui::EndDisabled();
+
+        section(text(Text::FitnessSection));
+        const auto snap = fitness_features::character_snapshot(progress_character_);
+        std::string_view char_name = text(progress_character_ == 0 ? Text::CharacterLucia : Text::CharacterJason);
+        if (const auto hash = char_name.find("##"); hash != std::string_view::npos)
+            char_name = char_name.substr(0, hash);
+        const std::string char_display(char_name);
+        char current_col_label[96];
+        std::snprintf(current_col_label, sizeof(current_col_label), text(Text::FitnessColCurrent),
+            char_display.c_str());
+        const std::string current_col_id = std::string(current_col_label) + "###fitness_col_current";
+        if (ImGui::BeginTable("FitnessSkillsTable", 4,
+                ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn(text(Text::FitnessColSkill), ImGuiTableColumnFlags_WidthStretch, 0.20f);
+            ImGui::TableSetupColumn(current_col_id.c_str(), ImGuiTableColumnFlags_WidthStretch, 0.36f);
+            ImGui::TableSetupColumn(text(Text::FitnessColLevelUp), ImGuiTableColumnFlags_WidthStretch, 0.22f);
+            ImGui::TableSetupColumn(text(Text::FitnessColMultiplier), ImGuiTableColumnFlags_WidthStretch, 0.22f);
+            ImGui::TableHeadersRow();
+
+            struct FitnessRow {
+                fitness_features::Skill skill;
+                Text label;
+                const char* btn_id;
+                const char* combo_id;
+                const wchar_t* reg_name;
+                int level;
+                int max_level;
+                int pips;
+                bool has_pips;
+                ImU32 pip_color;
+            };
+            const FitnessRow rows[]{
+                {fitness_features::Skill::Strength, Text::FitnessSkillStrength, "###fitness_up_strength",
+                    "##fitness_mult_strength", L"FitnessStrengthMultiplier",
+                    snap.strength_level, snap.strength_max, snap.strength_pips, true, IM_COL32(232, 156, 184, 255)},
+                {fitness_features::Skill::Cardio, Text::FitnessSkillCardio, "###fitness_up_cardio",
+                    "##fitness_mult_cardio", L"FitnessCardioMultiplier",
+                    snap.cardio_level, 3, snap.cardio_pips, true, IM_COL32(91, 214, 196, 255)},
+                {fitness_features::Skill::Focus, Text::FitnessSkillFocus, "###fitness_up_focus",
+                    "##fitness_mult_focus", L"FitnessFocusMultiplier",
+                    snap.focus_level, 3, 0, false, 0},
+            };
+
+            const bool can_level = fitness_features::level_up_available() && snap.found;
+            const bool can_mult = fitness_features::multiplier_available();
+            const ImU32 empty_pip_col = IM_COL32(35, 45, 59, 255);
+
+            for (const auto& row : rows) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(text(row.label));
+
+                ImGui::TableSetColumnIndex(1);
+                ImGui::AlignTextToFramePadding();
+                if (!snap.found) {
+                    ImGui::TextDisabled("-");
+                } else {
+                    char lvl_text[48];
+                    std::snprintf(lvl_text, sizeof(lvl_text), text(Text::FitnessLevelFormat),
+                        row.level + 1, row.max_level + 1);
+                    ImGui::TextUnformatted(lvl_text);
+                    if (row.level >= row.max_level) {
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("%s", text(Text::FitnessLevelMax));
+                    } else if (row.has_pips) {
+                        ImGui::SameLine();
+                        const ImVec2 pos = ImGui::GetCursorScreenPos();
+                        const float pip_w = 12.0f * dpi_scale_;
+                        const float pip_h = 6.0f * dpi_scale_;
+                        const float pip_gap = 3.0f * dpi_scale_;
+                        const float y = pos.y + (ImGui::GetFrameHeight() - pip_h) * 0.5f;
+                        auto* draw_list = ImGui::GetWindowDrawList();
+                        for (int p = 0; p < 3; ++p) {
+                            const float x = pos.x + static_cast<float>(p) * (pip_w + pip_gap);
+                            draw_list->AddRectFilled(ImVec2(x, y), ImVec2(x + pip_w, y + pip_h),
+                                p < row.pips ? row.pip_color : empty_pip_col, 2.0f * dpi_scale_);
+                        }
+                        ImGui::Dummy(ImVec2(3.0f * pip_w + 2.0f * pip_gap, ImGui::GetFrameHeight()));
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("%d/3", row.pips);
+                    }
+                }
+
+                ImGui::TableSetColumnIndex(2);
+                const bool at_max = snap.found && row.level >= row.max_level;
+                ImGui::BeginDisabled(!can_level || at_max);
+                const std::string btn_label = std::string(text(Text::FitnessAddLevel)) + row.btn_id;
+                if (ImGui::Button(btn_label.c_str()))
+                    fitness_features::increase_level(progress_character_, row.skill);
+                ImGui::EndDisabled();
+
+                ImGui::TableSetColumnIndex(3);
+                const int cur_mult = fitness_features::multiplier(row.skill);
+                char preview[16];
+                std::snprintf(preview, sizeof(preview), "%dx", cur_mult);
+                ImGui::BeginDisabled(!can_mult);
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::BeginCombo(row.combo_id, preview)) {
+                    for (int m : fitness_features::kMultipliers) {
+                        char item[16];
+                        std::snprintf(item, sizeof(item), "%dx", m);
+                        const bool selected = cur_mult == m;
+                        if (ImGui::Selectable(item, selected)) {
+                            if (fitness_features::set_multiplier(row.skill, m))
+                                save_preference(row.reg_name, static_cast<DWORD>(m));
+                        }
+                        if (selected) ImGui::SetItemDefaultFocus();
+                    }
+                    ImGui::EndCombo();
+                }
+                ImGui::EndDisabled();
+            }
+            ImGui::EndTable();
+        }
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextDisabled("%s", text(Text::FitnessBothCharactersHint));
+        ImGui::PopTextWrapPos();
+        for (const auto option : {
+                Option::DisableStrengthDecay, Option::DisableCardioDecay,
+                Option::DisableHunger, Option::DisableTiredness,
+                Option::DisableStrengthCooldown, Option::DisableCardioCooldown}) {
+            option_checkbox(option);
+        }
+
         section(text(Text::RelationshipPoints));
         ImGui::SliderInt(text(Text::RelationshipPoints), &relationship_points_, 0, 100);
         ImGui::BeginDisabled(!player_progress::relationship_available());

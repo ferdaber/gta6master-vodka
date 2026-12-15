@@ -8,6 +8,7 @@
 #include "trainer_features.hpp"
 #include "player_progress.hpp"
 #include "vehicle_spawn.hpp"
+#include "fitness_features.hpp"
 
 #include <Windows.h>
 
@@ -788,6 +789,7 @@ void tick() {
     world_features::tick();
     vehicle_spawn::tick();
     player_progress::tick();
+    fitness_features::tick();
     trainer_features::tick();
     tick_shooting_modifiers();
     if (g_auto_waypoint_reset_requested.exchange(false, std::memory_order_acq_rel)) {
@@ -1218,6 +1220,7 @@ bool shutdown() {
         vehicle_spawn::shutdown();
         trainer_features::restore();
         player_progress::shutdown();
+        fitness_features::shutdown();
         g_weapon_acquisition.reset();
         g_weapon_acquisition_pending.store(false, std::memory_order_release);
         g_weapon_collection_scan = {};
