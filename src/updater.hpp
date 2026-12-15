@@ -7,7 +7,7 @@
 #include <string_view>
 #include <vector>
 
-// Loader self-update from the GitHub releases of dliedke/gta6master-vodka.
+// Loader self-update from the GitHub releases of ferdaber/gta6master-vodka.
 namespace updater {
 
 // The release tag this build ships as. Set it to the new tag before building a release (see
