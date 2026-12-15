@@ -12,7 +12,8 @@ permissions:
 
 concurrency:
   group: windows-build-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Never cancel a run on main: it may be publishing a release.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -59,10 +60,10 @@ jobs:
             Get-Item -LiteralPath build/install/examples
             Get-Item -LiteralPath build/install/docs
           )
-          Compress-Archive -LiteralPath $inputs.FullName -DestinationPath build/GTAVI-Master-x64.zip -CompressionLevel Optimal
+          Compress-Archive -LiteralPath $inputs.FullName -DestinationPath build/gta6master-vodka-x64.zip -CompressionLevel Optimal
 
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $archive = [IO.Compression.ZipFile]::OpenRead((Join-Path $PWD 'build/GTAVI-Master-x64.zip'))
+          $archive = [IO.Compression.ZipFile]::OpenRead((Join-Path $PWD 'build/gta6master-vodka-x64.zip'))
           try {
             $entries = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
             if (@(Compare-Object $packageFiles $entries -CaseSensitive).Count -ne 0) {
@@ -75,7 +76,56 @@ jobs:
       - name: Upload package
         uses: actions/upload-artifact@v4
         with:
-          name: GTAVI-Master-windows-x64
-          path: build/GTAVI-Master-x64.zip
+          name: gta6master-vodka-windows-x64
+          path: build/gta6master-vodka-x64.zip
           if-no-files-found: error
           retention-days: 14
+
+  release:
+    name: Publish release
+    needs: build
+    # Only main publishes. A merge that does not bump updater::current_version
+    # finds its release already there and stops after the version check.
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Check version
+        id: version
+        run: ./tools/release-version.ps1 -Repo '${{ github.repository }}'
+
+      - name: Download package
+        if: steps.version.outputs.publish == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: gta6master-vodka-windows-x64
+          path: dist
+
+      - name: Write release notes
+        if: steps.version.outputs.publish == 'true'
+        run: >
+          ./tools/release-notes.ps1 -Repo '${{ github.repository }}' -Sha '${{ github.sha }}'
+          -Tag '${{ steps.version.outputs.tag }}' -PreviousTag '${{ steps.version.outputs.previous }}'
+          -OutFile dist/notes.md
+
+      - name: Publish release
+        if: steps.version.outputs.publish == 'true'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = '${{ steps.version.outputs.tag }}'
+          gh release create $tag dist/gta6master-vodka-x64.zip --repo '${{ github.repository }}' `
+            --target '${{ github.sha }}' --title $tag --notes-file dist/notes.md --latest
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+          "Published [$tag](https://github.com/${{ github.repository }}/releases/tag/$tag)" >> $env:GITHUB_STEP_SUMMARY
