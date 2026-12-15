@@ -685,3 +685,7 @@ TRANSLATION(SearchNoMatches, "検索に一致するオプションはありま�
 TRANSLATION(RecentSearches, "最近の検索")
 TRANSLATION(ClearRecentSearches, "消去###clear_recent_searches")
 TRANSLATION(UpdateWhatsNew, "新機能：")
+TRANSLATION(TeleportDisableWaterAvoidance, "水の回避を無効化###teleport_disable_water_avoidance")
+TRANSLATION(TeleportDisableWaterAvoidanceTooltip, "ウェイポイントへのテレポートは、水中でもマーカー位置に着地します（96 m 以内の最も近い陸地へ移動しません）。")
+TRANSLATION(TeleportDisableStreetFinding, "道路探索を無効化###teleport_disable_street_finding")
+TRANSLATION(TeleportDisableStreetFindingTooltip, "ウェイポイントへのテレポートは、マーカー位置の建物の上に着地します（48 m 以内の最も近い道路の高さへ降りません）。")
