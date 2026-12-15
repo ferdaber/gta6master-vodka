@@ -4,7 +4,7 @@ Guidance for AI coding agents working in this repository. Read this before chang
 
 ## What this is
 
-gta6master-vodka is a GTA VI single-player trainer for Windows x64. It is a fork of oakboat/gta6master, adapted for the vodka (larp) runner. It targets only the Scarlett `1.0.2.1` game image, which the runner maps into its own process (`vodka.exe`, `larp.exe` or `victory.exe`).
+gta6master-vodka is a GTA VI single-player trainer for Windows x64. It is ferdaber's fork of dliedke/gta6master-vodka, which adapted oakboat/gta6master for the vodka (larp) runner. How this repository relates to upstream, how to sync it, and how releases reach users are described in [docs/fork-maintenance.md](docs/fork-maintenance.md); read it before touching the updater, the version, the workflow or an upstream merge. It targets only the Scarlett `1.0.2.1` game image, which the runner maps into its own process (`vodka.exe`, `larp.exe` or `victory.exe`).
 
 There are three binaries:
 
