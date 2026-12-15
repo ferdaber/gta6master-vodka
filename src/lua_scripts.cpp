@@ -1536,7 +1536,7 @@ constexpr TrainerAction kTrainerActions[]{
             int ranks[4]{};
             for (auto& rank : ranks) rank = a.integer("rank", 0, 100);
             return !a.failed() && PP::set_attributes(character, ranks); }},
-    {"set_criminal_record", "character (\"lucia\" or \"jason\"), level 0-3", PP::criminal_record_available,
+    {"set_criminal_record", "character (\"lucia\" or \"jason\"), level 0-3 (0 Psycho, 1 Violent, 2 Hardened, 3 Professional)", PP::criminal_record_available,
         [](ActionArgs& a) {
             const int character = character_argument(a);
             const int level = a.integer("level", 0, 3);
