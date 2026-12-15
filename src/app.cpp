@@ -240,6 +240,19 @@ constexpr bool option_specs_ordered() {
 }
 static_assert(option_specs_ordered(), "option_specs must list every Option in enum order");
 
+// Favorites that "Turn on favorite options on startup" never switches on.
+// They stay in the Favorites list and can still be switched by hand.
+// To exempt another option, add it here.
+constexpr Option autostart_excluded_options[]{
+    Option::GameSpeed,
+};
+
+constexpr bool autostart_allowed(Option option) {
+    return std::find(std::begin(autostart_excluded_options), std::end(autostart_excluded_options), option) ==
+        std::end(autostart_excluded_options);
+}
+static_assert(!autostart_allowed(Option::GameSpeed));
+
 // Menu tabs in display order. Search results and jumps refer to tabs by this value.
 enum class MenuTab { Favorites, Player, Attributes, Vehicle, Weapons, Map, World, Session, Logs, Scripts, Settings, Count };
 
@@ -774,7 +787,11 @@ private:
                 RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS)
             favorites_autostart_ = value != 0;
         if (favorites_autostart_) {
-            for (const auto option : favorites_) autostart_pending_.push_back({option});
+            for (const auto option : favorites_) {
+                if (autostart_allowed(option)) autostart_pending_.push_back({option});
+                else gta6master_log::write(std::string("Favorites auto-start skips ") + option_spec(option).id +
+                    ": this option is never turned on at startup.");
+            }
             if (!autostart_pending_.empty())
                 gta6master_log::write("Favorites auto-start: " + std::to_string(autostart_pending_.size()) +
                     " option(s) will be turned on when the game is ready.");

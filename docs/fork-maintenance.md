@@ -30,6 +30,7 @@ Keep this list current when you add fork-only changes, because it is the checkli
 | Version | `src/updater.hpp` (`current_version`) | Has its own release history (first fork version `2026-12-15`). See "Version numbers" below. |
 | Release automation | `.github/workflows/build.yml` (`release` job), `tools/release-version.ps1`, `tools/release-notes.ps1`, `.github/pull_request_template.md` | CI publishes releases. Upstream only builds and uploads an artifact. |
 | Map tab | `src/app.cpp`, `src/trainer_features.*`, `src/translations.inc`, `src/lang/*.inc` | "Disable water avoidance" and "Disable street-finding" switches for the waypoint teleport (registry `TeleportDisableWaterAvoidance` and `TeleportDisableStreetFinding`). |
+| Favorites autostart | `src/app.cpp` (`autostart_excluded_options`) | "Change game speed" is never switched on by "Turn on favorite options on startup", even when it is a favorite. More options can be added to the list. |
 | Criminal profile names | `src/app.cpp` (`draw_attributes_tab`), `src/lua_scripts.cpp`, `src/translations.inc`, `src/lang/*.inc`, `docs/lua-scripting*.md`, `README.md`, `docs/README.*.md` | The Attributes tab slider is labelled "Criminal profile" and shows the game's tier name for each level (0 Psycho to 3 Professional) with a hint line. Translation keys stay `CriminalRecord*`; new keys `CriminalProfile*`. |
 | Agent docs | `CLAUDE.md`, `AGENTS.md`, this file | Release workflow section, pointers to this file. |
 
