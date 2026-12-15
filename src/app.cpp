@@ -687,6 +687,18 @@ private:
             overlay_enabled_ = value != 0;
         value = 0;
         size = sizeof(value);
+        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", L"TeleportDisableWaterAvoidance",
+                RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS)
+            water_avoidance_disabled_ = value != 0;
+        value = 0;
+        size = sizeof(value);
+        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", L"TeleportDisableStreetFinding",
+                RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS)
+            street_finding_disabled_ = value != 0;
+        trainer_features::set_water_avoidance_disabled(water_avoidance_disabled_);
+        trainer_features::set_street_finding_disabled(street_finding_disabled_);
+        value = 0;
+        size = sizeof(value);
         if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", L"GameSpeed",
                 RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS && value >= 10 && value <= 200)
             world_features::set_time_scale_target(static_cast<float>(value) / 100.0f);
@@ -1065,6 +1077,16 @@ private:
         if (ImGui::Button(text(Text::ClearWaypoint))) game_features::clear_waypoint();
         ImGui::EndDisabled();
         option_checkbox(Option::AutoWaypoint);
+        if (ImGui::Checkbox(text(Text::TeleportDisableWaterAvoidance), &water_avoidance_disabled_)) {
+            trainer_features::set_water_avoidance_disabled(water_avoidance_disabled_);
+            save_preference(L"TeleportDisableWaterAvoidance", water_avoidance_disabled_ ? 1u : 0u);
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", text(Text::TeleportDisableWaterAvoidanceTooltip));
+        if (ImGui::Checkbox(text(Text::TeleportDisableStreetFinding), &street_finding_disabled_)) {
+            trainer_features::set_street_finding_disabled(street_finding_disabled_);
+            save_preference(L"TeleportDisableStreetFinding", street_finding_disabled_ ? 1u : 0u);
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", text(Text::TeleportDisableStreetFindingTooltip));
         section(text(Text::TeleportQuick));
         ImGui::SliderFloat(text(Text::TeleportStep), &teleport_step_, 1.0f, 500.0f, "%.0f m");
         ImGui::BeginDisabled(!game_features::position_step_available(game_features::PositionStep::Forward));
@@ -2339,6 +2361,8 @@ private:
     ULONGLONG autostart_ready_since_{};
     ULONGLONG next_autostart_{};
     bool overlay_enabled_{};
+    bool water_avoidance_disabled_{};
+    bool street_finding_disabled_{};
     bool overlay_active_{};
     int wanted_level_{};
     int max_wanted_level_{5};

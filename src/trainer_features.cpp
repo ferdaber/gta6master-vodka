@@ -106,6 +106,8 @@ Entity vehicle_engine_target{};
 ULONGLONG last_noclip{};
 bool stopping{};
 std::atomic<bool> teleport_active{};
+std::atomic<bool> water_avoidance_off{};
+std::atomic<bool> street_finding_off{};
 std::atomic<bool> tracker_is_pending{};
 struct TrackerRemoval {
     Ped ped{};
@@ -849,13 +851,20 @@ void teleport_tick() {
     if (teleport.ground && !teleport.street_checked) {
         teleport.street_checked = true;
         const bool in_water = ground_z < dry_land;
-        const auto spot = in_water ? dry_land_near(teleport.target) : street_level_near(teleport.target, ground_z);
+        // A disabled check keeps the marker, as before the checks existed. Street-finding never runs
+        // on water, because it only accepts dry ground.
+        const bool skipped = in_water ? water_avoidance_off.load() : street_finding_off.load();
+        std::optional<LandingSpot> spot;
+        if (!skipped) spot = in_water ? dry_land_near(teleport.target) : street_level_near(teleport.target, ground_z);
         char details[288];
         std::snprintf(details, sizeof(details), "Ground teleport (%s) target (%.2f, %.2f, ground %.2f) %s",
             target == ped ? "on foot" : "in a vehicle", teleport.target.x, teleport.target.y, ground_z,
             in_water ? "looks like water; " : "");
         std::string message = details;
-        if (spot) {
+        if (skipped) {
+            std::snprintf(details, sizeof(details), "%s is disabled; keeping it.",
+                in_water ? "water avoidance" : "street-finding");
+        } else if (spot) {
             std::snprintf(details, sizeof(details), "%susing %s %.1f m away at (%.2f, %.2f, %.2f).",
                 in_water ? "" : "is raised; ", in_water ? "the nearest dry ground" : "the street level",
                 spot->distance, spot->position.x, spot->position.y, spot->position.z);
@@ -1172,6 +1181,10 @@ bool teleport_available() noexcept {
         collision_request, collision_ready, ground_query});
 }
 bool teleport_busy() noexcept { return teleport_active.load(); }
+void set_water_avoidance_disabled(bool disabled) noexcept { water_avoidance_off.store(disabled); }
+bool water_avoidance_disabled() noexcept { return water_avoidance_off.load(); }
+void set_street_finding_disabled(bool disabled) noexcept { street_finding_off.store(disabled); }
+bool street_finding_disabled() noexcept { return street_finding_off.load(); }
 bool teleport_undo_available() noexcept { return has_teleport_undo.load(std::memory_order_acquire); }
 bool undo_teleport(Ped ped, Entity entity) {
     if (!last_teleport.available || teleport_active.load() || !(ped == last_teleport.ped) ||

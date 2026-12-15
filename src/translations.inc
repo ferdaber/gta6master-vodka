@@ -699,3 +699,7 @@ MESSAGE(ClearRecentSearches, "Clear###clear_recent_searches", "清除###clear_re
 MESSAGE(UpdateWhatsNew, "What's new:", "新功能：")
 MESSAGE(PedSpawnFaulted, "The game crashed internally while creating the person. Spawning is off until the game restarts; save soon, because the game may be unstable.", "游戏在生成人物时内部出错。在重启游戏前已停用生成功能；游戏可能不稳定，请尽快存档。")
 MESSAGE(PedSpawnNoScriptThread, "No running game script could own the person, so it was not created. Try again in a moment.", "没有可接管该人物的运行中游戏脚本，因此未生成。请稍后再试。")
+MESSAGE(TeleportDisableWaterAvoidance, "Disable water avoidance###teleport_disable_water_avoidance", "停用避开水面###teleport_disable_water_avoidance")
+MESSAGE(TeleportDisableWaterAvoidanceTooltip, "Waypoint teleports land at the marker even when it is in water, instead of moving to the nearest dry ground within 96 m.", "标点传送即使标点在水中也落在标点处，而不是移到 96 米内最近的陆地。")
+MESSAGE(TeleportDisableStreetFinding, "Disable street-finding###teleport_disable_street_finding", "停用寻找街道###teleport_disable_street_finding")
+MESSAGE(TeleportDisableStreetFindingTooltip, "Waypoint teleports land on top of a building at the marker, instead of dropping to the nearest street level within 48 m.", "标点传送落在标点处的建筑顶部，而不是下到 48 米内最近的街道高度。")

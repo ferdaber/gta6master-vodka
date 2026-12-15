@@ -49,5 +49,11 @@ bool undo_teleport(native_invoker::Ped ped, native_invoker::Entity entity);
 i18n::Text begin_teleport(native_invoker::Ped ped, native_invoker::Entity entity,
     Vector3 position, float heading, bool ground, float approach = 0.0f);
 bool cancel_teleport();
+// Waypoint landing checks. Both are on by default; the menu thread sets them from its preferences
+// and the next ground teleport reads them on the game script thread.
+void set_water_avoidance_disabled(bool disabled) noexcept;
+bool water_avoidance_disabled() noexcept;
+void set_street_finding_disabled(bool disabled) noexcept;
+bool street_finding_disabled() noexcept;
 
 } // namespace trainer_features

@@ -57,10 +57,10 @@ void tags() {
 
 void releases() {
     const std::string json = R"({"url":"https://api.github.com/x","tag_name":"2026-12-11","name":"GTAVI Master for vodka 2026-12-11",
-        "assets":[{"name":"other.zip","size":5,"digest":"sha256:00","browser_download_url":"https://github.com/dliedke/gta6master-vodka/releases/download/2026-12-11/other.zip"},
+        "assets":[{"name":"other.zip","size":5,"digest":"sha256:00","browser_download_url":"https://github.com/ferdaber/gta6master-vodka/releases/download/2026-12-11/other.zip"},
         {"url":"https://api.github.com/a","name": "gta6master-vodka-x64.zip","uploader":{"login":"someone","name":"x"},
         "size": 1328759,"digest":"sha256:67A1F6B622A68E767AFA633393DAB8F7A6D4FA65047E8AB30A0B5E6A437AC2BA",
-        "browser_download_url":"https://github.com/dliedke/gta6master-vodka/releases/download/2026-12-11/gta6master-vodka-x64.zip"}]})";
+        "browser_download_url":"https://github.com/ferdaber/gta6master-vodka/releases/download/2026-12-11/gta6master-vodka-x64.zip"}]})";
     const auto release = updater::parse_release(json);
     expect(release.has_value(), "the release parses");
     if (release) {
@@ -115,7 +115,7 @@ void release_notes() {
 
     // GitHub may escape non-ASCII text; the notes keep it, including surrogate pairs.
     const std::string json = R"({"tag_name":"2026-12-13","assets":[{"name":"gta6master-vodka-x64.zip",
-        "browser_download_url":"https://github.com/dliedke/gta6master-vodka/releases/download/2026-12-13/gta6master-vodka-x64.zip"}],
+        "browser_download_url":"https://github.com/ferdaber/gta6master-vodka/releases/download/2026-12-13/gta6master-vodka-x64.zip"}],
         "body":"## What’s new\r\n- **Search** (Player → Health) 🤖\r\n- Café \"quoted\"\r\n\r\n## Install\r\n- x"})";
     const auto release = updater::parse_release(json);
     expect(release && release->highlights.size() == 2, "release notes come with the release");

@@ -17,9 +17,9 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr wchar_t user_agent[] = L"gta6master-vodka-updater";
-constexpr wchar_t latest_release_url[] = L"https://api.github.com/repos/dliedke/gta6master-vodka/releases/latest";
+constexpr wchar_t latest_release_url[] = L"https://api.github.com/repos/ferdaber/gta6master-vodka/releases/latest";
 // Only packages attached to this repository's releases are accepted.
-constexpr std::wstring_view download_prefix = L"https://github.com/dliedke/gta6master-vodka/releases/download/";
+constexpr std::wstring_view download_prefix = L"https://github.com/ferdaber/gta6master-vodka/releases/download/";
 constexpr std::size_t max_metadata_bytes = 4u << 20;
 constexpr std::uint64_t max_package_bytes = 64u << 20;
 // Backups are named "<file>.gta6update-<n>.old"; remove_leftovers only touches that pattern.
