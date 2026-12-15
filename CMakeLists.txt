@@ -153,6 +153,9 @@ if(BUILD_TESTING)
     add_executable(gta6master_fitness_features_test tests/fitness_features.cpp)
     target_include_directories(gta6master_fitness_features_test PRIVATE src)
     add_test(NAME fitness_features_logic COMMAND gta6master_fitness_features_test)
+    add_executable(gta6master_saved_locations_test tests/saved_locations.cpp src/saved_locations.cpp)
+    target_include_directories(gta6master_saved_locations_test PRIVATE src)
+    add_test(NAME saved_locations_reorder COMMAND gta6master_saved_locations_test)
     add_test(NAME load_menu_and_unload
         COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke.ps1"

@@ -22,6 +22,7 @@
 #include <optional>
 #include <string_view>
 #include <cstdio>
+#include <cstring>
 #include <initializer_list>
 #include <iterator>
 #include <memory>
@@ -63,6 +64,8 @@ constexpr Text weapon_categories[]{
     Text::WeaponCategorySports, Text::WeaponCategoryEquipment,
 };
 constexpr int weapon_explosive_category = 9;
+// ImGui drag-and-drop payload type for reordering saved locations (at most 32 characters).
+constexpr char kLocationDragPayload[] = "gta6master.saved_location";
 // hotkeys.hpp spells the virtual-key codes out so it builds without Windows.h.
 static_assert(hotkeys::kInsert == VK_INSERT && hotkeys::kHome == VK_HOME && hotkeys::kEnd == VK_END &&
     hotkeys::kDelete == VK_DELETE && hotkeys::kPageUp == VK_PRIOR && hotkeys::kPageDown == VK_NEXT &&
@@ -1232,17 +1235,40 @@ private:
         if (ImGui::Button(text(Text::SaveCurrentLocation))) game_features::save_current_location(location_name_);
         ImGui::EndDisabled();
         if (location_file_error_) ImGui::TextWrapped("%s", text(Text::LocationFileFailed));
+        std::optional<std::pair<std::string, std::size_t>> pending_move;
         if (ImGui::BeginListBox("##locations", ImVec2(-1, 160 * dpi_scale_))) {
-            for (const auto& location : locations_) {
+            for (std::size_t index = 0; index < locations_.size(); ++index) {
+                const auto& location = locations_[index];
+                ImGui::PushID(static_cast<int>(index));
                 if (ImGui::Selectable(location.name.c_str(), selected_location_ == location.name)) {
                     selected_location_ = location.name;
                 }
+                // Drag a row onto another row to move it there. The payload is the name, so a reload
+                // of the file while dragging cannot move the wrong entry.
+                if (ImGui::BeginDragDropSource()) {
+                    selected_location_ = location.name;
+                    ImGui::SetDragDropPayload(kLocationDragPayload, location.name.c_str(), location.name.size() + 1);
+                    ImGui::TextUnformatted(location.name.c_str());
+                    ImGui::EndDragDropSource();
+                }
+                if (ImGui::BeginDragDropTarget()) {
+                    if (const auto* payload = ImGui::AcceptDragDropPayload(kLocationDragPayload);
+                        payload && payload->DataSize > 0) {
+                        const auto* name = static_cast<const char*>(payload->Data);
+                        pending_move.emplace(std::string(name, strnlen(name, payload->DataSize)), index);
+                    }
+                    ImGui::EndDragDropTarget();
+                }
+                ImGui::PopID();
             }
             ImGui::EndListBox();
         }
+        if (pending_move) move_saved_location(pending_move->first, pending_move->second);
+        if (locations_.size() > 1) ImGui::TextDisabled("%s", text(Text::SavedLocationsReorderHint));
         const auto selected = std::find_if(locations_.begin(), locations_.end(), [this](const auto& location) {
             return location.name == selected_location_;
         });
+        const auto selected_index = static_cast<std::size_t>(selected - locations_.begin());
         ImGui::BeginDisabled(selected == locations_.end() || !game_features::location_controls_available());
         if (ImGui::Button(text(Text::TeleportSavedLocation)) && selected != locations_.end()) {
             game_features::teleport_to_location(*selected);
@@ -1252,6 +1278,29 @@ private:
         ImGui::BeginDisabled(selected == locations_.end());
         if (ImGui::Button(text(Text::DeleteSavedLocation))) game_features::remove_saved_location(selected_location_);
         ImGui::EndDisabled();
+        ImGui::BeginDisabled(selected == locations_.end() || selected_index == 0);
+        if (ImGui::Button(text(Text::MoveSavedLocationUp)) && selected != locations_.end() && selected_index > 0)
+            move_saved_location(selected_location_, selected_index - 1);
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(selected == locations_.end() || selected_index + 1 >= locations_.size());
+        if (ImGui::Button(text(Text::MoveSavedLocationDown)) && selected_index + 1 < locations_.size())
+            move_saved_location(selected_location_, selected_index + 1);
+        ImGui::EndDisabled();
+    }
+
+    // Reorders on the menu thread: it is file work only, and the list updates at once so a drag feels
+    // immediate. The file is re-read under its lock before writing, as save() and remove() do.
+    void move_saved_location(std::string name, std::size_t index) {
+        if (!saved_locations::move_entry(locations_, name, index)) return;
+        selected_location_ = name;
+        if (saved_locations::move(name, index)) {
+            gta6master_log::write("Moved saved location \"" + name + "\" to position " + std::to_string(index + 1) + ".");
+            return;
+        }
+        gta6master_log::write("Could not move saved location \"" + name + "\": the locations file could not be updated.");
+        game_features::report_status(Text::LocationFileFailed);
+        next_location_load_ = 0;
     }
 
     void draw_world() {

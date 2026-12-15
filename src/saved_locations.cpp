@@ -125,4 +125,28 @@ bool remove(std::string_view name) {
     return write_file(path, locations);
 }
 
+bool move_entry(std::vector<Location>& locations, std::string_view name, std::size_t index) {
+    const auto found = std::find_if(locations.begin(), locations.end(), [&](const auto& location) {
+        return location.name == name;
+    });
+    if (found == locations.end()) return false;
+    const auto from = static_cast<std::size_t>(found - locations.begin());
+    const auto to = (std::min)(index, locations.size() - 1);
+    if (from == to) return false;
+    if (from < to) std::rotate(found, found + 1, locations.begin() + static_cast<std::ptrdiff_t>(to) + 1);
+    else std::rotate(locations.begin() + static_cast<std::ptrdiff_t>(to), found, found + 1);
+    return true;
+}
+
+bool move(std::string_view name, std::size_t index) {
+    const auto path = file_path();
+    FileLock lock;
+    std::vector<Location> locations;
+    if (path.empty() || !lock || !read_file(path, locations)) return false;
+    // Re-reads the file under the lock, so another process's edits are kept; an unchanged order is a success.
+    if (!move_entry(locations, name, index))
+        return std::any_of(locations.begin(), locations.end(), [&](const auto& item) { return item.name == name; });
+    return write_file(path, locations);
+}
+
 } // namespace saved_locations

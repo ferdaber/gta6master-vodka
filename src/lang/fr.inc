@@ -719,3 +719,6 @@ TRANSLATION(FitnessDisableCardioCooldown, "Désactiver le temps de récupératio
 TRANSLATION(FitnessLevelApplied, "Niveau de forme physique augmenté.")
 TRANSLATION(FitnessAlreadyMax, "Cette compétence physique est déjà au niveau maximum.")
 TRANSLATION(FitnessMultiplierFailed, "Les multiplicateurs de gain physique n'ont pas pu être activés. Les détails sont dans le journal.")
+TRANSLATION(MoveSavedLocationUp, "Monter###move_saved_up")
+TRANSLATION(MoveSavedLocationDown, "Descendre###move_saved_down")
+TRANSLATION(SavedLocationsReorderHint, "Faites glisser un lieu sur un autre pour réorganiser la liste.")
