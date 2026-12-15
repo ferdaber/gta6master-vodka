@@ -79,7 +79,7 @@ set_target_properties(gta6master_cli PROPERTIES OUTPUT_NAME gta6master-cli)
 add_library(gta6master_module SHARED src/app.cpp src/native_invoker.cpp src/game_features.cpp src/logger.cpp src/lua_scripts.cpp
     src/process_memory.cpp src/saved_locations.cpp src/world_features.cpp src/trainer_features.cpp src/player_progress.cpp
     src/vehicle_spawn.cpp src/focus_lock.cpp src/game_speed_hook.cpp src/fault_guard.cpp src/host_input.cpp
-    src/menu_search.cpp
+    src/menu_search.cpp src/hotkeys.cpp
     "${imgui_SOURCE_DIR}/imgui.cpp"
     "${imgui_SOURCE_DIR}/imgui_draw.cpp"
     "${imgui_SOURCE_DIR}/imgui_tables.cpp"
@@ -147,6 +147,9 @@ if(BUILD_TESTING)
     target_include_directories(gta6master_updater_test PRIVATE src)
     target_link_libraries(gta6master_updater_test PRIVATE winhttp bcrypt)
     add_test(NAME updater_parses_releases_and_installs COMMAND gta6master_updater_test)
+    add_executable(gta6master_hotkeys_test tests/hotkeys.cpp src/hotkeys.cpp)
+    target_include_directories(gta6master_hotkeys_test PRIVATE src)
+    add_test(NAME hotkeys_resolve_and_assign COMMAND gta6master_hotkeys_test)
     add_test(NAME load_menu_and_unload
         COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke.ps1"

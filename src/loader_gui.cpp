@@ -1,4 +1,5 @@
 #include "i18n.hpp"
+#include "hotkeys.hpp"
 #include "process_windows.hpp"
 #include "updater.hpp"
 
@@ -15,6 +16,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -122,22 +124,23 @@ std::wstring pid_message(Text key, DWORD pid) {
 }
 
 // The trainer's menu key, as saved by the DLL's Settings tab (Insert by default).
-const wchar_t* menu_hotkey_name() {
-    constexpr std::pair<DWORD, const wchar_t*> names[]{
-        {VK_INSERT, L"Insert"}, {VK_F5, L"F5"}, {VK_HOME, L"Home"}, {VK_F6, L"F6"}, {VK_F7, L"F7"},
-        {VK_F8, L"F8"}, {VK_F9, L"F9"}, {VK_F10, L"F10"}, {VK_END, L"End"}, {VK_DELETE, L"Delete"}};
+std::wstring menu_hotkey_name() {
     DWORD stored{};
     DWORD size = sizeof(stored);
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", L"MenuHotkeyPrimary",
-            RRF_RT_REG_DWORD, nullptr, &stored, &size) == ERROR_SUCCESS) {
-        for (const auto& [key, name] : names)
-            if (key == stored) return name;
+            RRF_RT_REG_DWORD, nullptr, &stored, &size) == ERROR_SUCCESS && stored != hotkeys::kNone) {
+        for (std::size_t i = 0; i < std::size(hotkeys::key_options); ++i) {
+            if (hotkeys::key_options[i] != stored) continue;
+            // Key names are plain ASCII.
+            const std::string_view name = hotkeys::key_names[i];
+            return std::wstring(name.begin(), name.end());
+        }
     }
     return L"Insert";
 }
 
 std::wstring injected_hint() {
-    const wchar_t* key = menu_hotkey_name();
+    const std::wstring key = menu_hotkey_name();
     return std::vformat(text(Text::InjectedHint), std::make_wformat_args(key));
 }
 
