@@ -11,6 +11,7 @@
 #include "focus_lock.hpp"
 #include "host_input.hpp"
 #include "menu_search.hpp"
+#include "hotkeys.hpp"
 
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -27,6 +28,7 @@
 #include <thread>
 #include <unordered_map>
 #include <atomic>
+#include <array>
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -59,8 +61,15 @@ constexpr Text weapon_categories[]{
     Text::WeaponCategorySports, Text::WeaponCategoryEquipment,
 };
 constexpr int weapon_explosive_category = 9;
-constexpr UINT menu_hotkey_options[]{VK_INSERT, VK_F5, VK_HOME, VK_F6, VK_F7, VK_F8, VK_F9, VK_F10, VK_END, VK_DELETE};
-constexpr const char* menu_hotkey_names[]{"Insert", "F5", "Home", "F6", "F7", "F8", "F9", "F10", "End", "Delete"};
+// hotkeys.hpp spells the virtual-key codes out so it builds without Windows.h.
+static_assert(hotkeys::kInsert == VK_INSERT && hotkeys::kHome == VK_HOME && hotkeys::kEnd == VK_END &&
+    hotkeys::kDelete == VK_DELETE && hotkeys::kPageUp == VK_PRIOR && hotkeys::kPageDown == VK_NEXT &&
+    hotkeys::kNumpad0 == VK_NUMPAD0 && hotkeys::kF5 == VK_F5 && hotkeys::kF10 == VK_F10);
+using hotkeys::HotkeyAction;
+// Settings tab labels, indexed by HotkeyAction. Action hotkeys are named "<option name> key".
+constexpr Text hotkey_labels[]{Text::MenuHotkeyPrimary, Text::MenuHotkeySecondary, Text::WaypointHotkey,
+    Text::GameSpeedHotkey, Text::ClearWantedHotkey, Text::BringSecondCharacterHotkey};
+static_assert(std::size(hotkey_labels) == hotkeys::kActionCount);
 
 std::string utf8(const std::wstring& text) {
     if (text.empty()) return {};
@@ -510,10 +519,10 @@ public:
     }
 
     void run(HWND game, HANDLE stop) {
-        bool previous_menu_primary = (GetAsyncKeyState(menu_hotkey_primary_) & 0x8000) != 0;
-        bool previous_menu_secondary = (GetAsyncKeyState(menu_hotkey_secondary_) & 0x8000) != 0;
+        // Held state of each hotkey on the previous pass, so a press fires once.
+        std::array<bool, hotkeys::kActionCount> previous_down{};
+        for (std::size_t i = 0; i < hotkeys::kActionCount; ++i) previous_down[i] = key_down(hotkeys_[i]);
         bool previous_escape = false;
-        bool previous_waypoint_hotkey = (GetAsyncKeyState(waypoint_hotkey_) & 0x8000) != 0;
         while (true) {
             const bool visible = IsWindowVisible(window_) != FALSE;
             const auto timeout = visible ? 12u : 30u;
@@ -531,18 +540,17 @@ public:
             if (!world_features::sync_time_scale_hook()) game_features::report_status(Text::GameSpeedFastFailed);
             apply_autostart();
             const auto foreground = GetForegroundWindow();
-            const bool menu_primary = (GetAsyncKeyState(menu_hotkey_primary_) & 0x8000) != 0;
-            const bool menu_secondary = (GetAsyncKeyState(menu_hotkey_secondary_) & 0x8000) != 0;
+            std::array<bool, hotkeys::kActionCount> pressed{};
+            for (std::size_t i = 0; i < hotkeys::kActionCount; ++i) {
+                const bool down = key_down(hotkeys_[i]);
+                pressed[i] = down && !previous_down[i];
+                previous_down[i] = down;
+            }
             const bool escape = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
-            const bool waypoint_hotkey = (GetAsyncKeyState(waypoint_hotkey_) & 0x8000) != 0;
-            const bool menu_pressed = (menu_primary && !previous_menu_primary) ||
-                (menu_secondary && !previous_menu_secondary);
+            const bool menu_pressed = pressed[static_cast<std::size_t>(HotkeyAction::MenuPrimary)] ||
+                pressed[static_cast<std::size_t>(HotkeyAction::MenuSecondary)];
             const bool escape_pressed = escape && !previous_escape;
-            const bool waypoint_pressed = waypoint_hotkey && !previous_waypoint_hotkey;
-            previous_menu_primary = menu_primary;
-            previous_menu_secondary = menu_secondary;
             previous_escape = escape;
-            previous_waypoint_hotkey = waypoint_hotkey;
 
             if (IsWindowVisible(window_) && overlay_active_) {
                 if (menu_pressed && foreground == game) {
@@ -582,8 +590,10 @@ public:
                 } else if (menu_pressed) {
                     if (pause_game_before_menu(game)) previous_escape = true;
                     open(game);
-                } else if (waypoint_pressed) {
-                    game_features::teleport_to_waypoint();
+                } else {
+                    // Action hotkeys fire only while the game is in front and the menu is closed.
+                    for (std::size_t i = 0; i < hotkeys::kActionCount; ++i)
+                        if (pressed[i]) run_hotkey_action(static_cast<HotkeyAction>(i));
                 }
             }
         }
@@ -591,6 +601,43 @@ public:
     }
 
 private:
+    // A key of None (0) is never down.
+    static bool key_down(hotkeys::Key key) {
+        return key != hotkeys::kNone && (GetAsyncKeyState(static_cast<int>(key)) & 0x8000) != 0;
+    }
+
+    // Menu thread, with the game in front and the menu closed. Menu keys are handled in run().
+    void run_hotkey_action(HotkeyAction action) {
+        switch (action) {
+        case HotkeyAction::MenuPrimary:
+        case HotkeyAction::MenuSecondary:
+        case HotkeyAction::Count:
+            break;
+        case HotkeyAction::Waypoint:
+            game_features::teleport_to_waypoint();
+            break;
+        case HotkeyAction::GameSpeed: {
+            const auto& spec = option_spec(Option::GameSpeed);
+            if (!spec.available()) {
+                gta6master_log::write("Game speed hotkey: game speed is not available yet.");
+                break;
+            }
+            const bool enable = !spec.enabled();
+            gta6master_log::write(std::string("Game speed hotkey: turning game speed ") + (enable ? "on." : "off."));
+            spec.set(enable);
+            break;
+        }
+        case HotkeyAction::ClearWanted:
+            gta6master_log::write("Clear wanted level hotkey pressed.");
+            game_features::clear_wanted_level();
+            break;
+        case HotkeyAction::BringSecondCharacter:
+            gta6master_log::write("Bring second character hotkey pressed.");
+            game_features::bring_secondary_player(spawn_distance_);
+            break;
+        }
+    }
+
     // "Pause the game before showing the trainer" is set in the loader's Options menu
     // (HKCU\Software\gta6master\AutoPauseGame). Read on every open so it applies at once.
     static bool auto_pause_enabled() {
@@ -703,30 +750,21 @@ private:
                 RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS && value >= 10 && value <= 200)
             world_features::set_time_scale_target(static_cast<float>(value) / 100.0f);
 
-        const auto load_hotkey = [](const wchar_t* name, UINT fallback) {
-            DWORD stored{};
-            DWORD stored_size = sizeof(stored);
-            if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", name,
-                    RRF_RT_REG_DWORD, nullptr, &stored, &stored_size) != ERROR_SUCCESS)
-                return fallback;
-            const auto found = std::find(std::begin(menu_hotkey_options), std::end(menu_hotkey_options), stored);
-            return found == std::end(menu_hotkey_options) ? fallback : static_cast<UINT>(stored);
-        };
         load_favorites();
         load_recent_searches();
-        menu_hotkey_primary_ = load_hotkey(L"MenuHotkeyPrimary", VK_INSERT);
-        menu_hotkey_secondary_ = load_hotkey(L"MenuHotkeySecondary", VK_HOME);
-        waypoint_hotkey_ = load_hotkey(L"WaypointHotkey", VK_END);
-        if (menu_hotkey_primary_ == menu_hotkey_secondary_) {
-            const auto replacement = std::find_if(std::begin(menu_hotkey_options), std::end(menu_hotkey_options),
-                [this](UINT key) { return key != menu_hotkey_primary_; });
-            if (replacement != std::end(menu_hotkey_options)) menu_hotkey_secondary_ = *replacement;
+        load_hotkeys();
+    }
+
+    void load_hotkeys() {
+        hotkeys::StoredValues stored{};
+        for (std::size_t i = 0; i < hotkeys::kActionCount; ++i) {
+            DWORD value{};
+            DWORD value_size = sizeof(value);
+            if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", hotkeys::hotkey_specs[i].registry_name,
+                    RRF_RT_REG_DWORD, nullptr, &value, &value_size) == ERROR_SUCCESS)
+                stored[i] = value;
         }
-        if (waypoint_hotkey_ == menu_hotkey_primary_ || waypoint_hotkey_ == menu_hotkey_secondary_) {
-            const auto replacement = std::find_if(std::begin(menu_hotkey_options), std::end(menu_hotkey_options),
-                [this](UINT key) { return key != menu_hotkey_primary_ && key != menu_hotkey_secondary_; });
-            if (replacement != std::end(menu_hotkey_options)) waypoint_hotkey_ = *replacement;
-        }
+        hotkeys_ = hotkeys::resolve(stored);
     }
 
     void save_preference(const wchar_t* name, DWORD value) {
@@ -1928,38 +1966,25 @@ private:
 
     void draw_settings_tab() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
-        const auto option_index = [](UINT key) {
-            const auto found = std::find(std::begin(menu_hotkey_options), std::end(menu_hotkey_options), key);
-            return found == std::end(menu_hotkey_options) ? 0 :
-                static_cast<int>(found - std::begin(menu_hotkey_options));
-        };
-        int primary_index = option_index(menu_hotkey_primary_);
-        int secondary_index = option_index(menu_hotkey_secondary_);
-        int waypoint_index = option_index(waypoint_hotkey_);
+        // Key names for the combos; None is translated, the key names are not.
+        const std::string none = text(Text::HotkeyNone);
+        const char* names[std::size(hotkeys::key_names)];
+        std::copy(std::begin(hotkeys::key_names), std::end(hotkeys::key_names), names);
+        names[0] = none.c_str();
         bool hotkey_conflict = false;
-        if (ImGui::Combo(text(Text::MenuHotkeyPrimary), &primary_index,
-                menu_hotkey_names, static_cast<int>(std::size(menu_hotkey_names)))) {
-            const auto selected = menu_hotkey_options[primary_index];
-            if (selected != menu_hotkey_secondary_ && selected != waypoint_hotkey_) {
-                menu_hotkey_primary_ = selected;
-                save_preference(L"MenuHotkeyPrimary", selected);
-            } else hotkey_conflict = true;
-        }
-        if (ImGui::Combo(text(Text::MenuHotkeySecondary), &secondary_index,
-                menu_hotkey_names, static_cast<int>(std::size(menu_hotkey_names)))) {
-            const auto selected = menu_hotkey_options[secondary_index];
-            if (selected != menu_hotkey_primary_ && selected != waypoint_hotkey_) {
-                menu_hotkey_secondary_ = selected;
-                save_preference(L"MenuHotkeySecondary", selected);
-            } else hotkey_conflict = true;
-        }
-        if (ImGui::Combo(text(Text::WaypointHotkey), &waypoint_index,
-                menu_hotkey_names, static_cast<int>(std::size(menu_hotkey_names)))) {
-            const auto selected = menu_hotkey_options[waypoint_index];
-            if (selected != menu_hotkey_primary_ && selected != menu_hotkey_secondary_) {
-                waypoint_hotkey_ = selected;
-                save_preference(L"WaypointHotkey", selected);
-            } else hotkey_conflict = true;
+        for (const auto& row : hotkeys::hotkey_specs) {
+            const auto index = static_cast<std::size_t>(row.action);
+            // A required hotkey does not offer None, so its combo starts at the second entry.
+            const int first = row.required ? 1 : 0;
+            int selected = static_cast<int>(hotkeys::option_index(hotkeys_[index])) - first;
+            if (ImGui::Combo(text(hotkey_labels[index]), &selected, names + first,
+                    static_cast<int>(std::size(names)) - first)) {
+                const auto key = hotkeys::key_options[static_cast<std::size_t>(selected + first)];
+                if (hotkeys::can_assign(hotkeys_, row.action, key)) {
+                    hotkeys_[index] = key;
+                    save_preference(row.registry_name, key);
+                } else hotkey_conflict = true;
+            }
         }
         if (hotkey_conflict) ImGui::TextColored(ImVec4(0.95f, 0.55f, 0.30f, 1.0f),
             "%s", text(Text::HotkeyConflict));
@@ -2416,11 +2441,9 @@ private:
     bool spawn_enter_vehicle_{};
     bool spawn_unlocked_{};
     int speed_unit_{1};
-    UINT menu_hotkey_primary_{VK_INSERT};
+    hotkeys::Bindings hotkeys_{hotkeys::resolve({})};
     bool close_requested_{}; // Set by the X button in draw(), handled by run().
     bool paused_by_menu_{};  // The menu sent Esc to pause the game when it opened.
-    UINT menu_hotkey_secondary_{VK_HOME};
-    UINT waypoint_hotkey_{VK_END};
     const WeaponPreset* selected_weapon_{};
     int weapon_category_{-1};
     int weapon_ammo_amount_{30};

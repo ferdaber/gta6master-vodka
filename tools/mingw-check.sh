@@ -55,7 +55,7 @@ trap cleanup EXIT
 rm -rf "$WINEPREFIX"
 wineboot -i >/dev/null 2>&1
 
-for test in gta6master_native_context_test gta6master_focus_lock_test gta6master_game_speed_hook_test gta6master_fault_guard_test; do
+for test in gta6master_native_context_test gta6master_focus_lock_test gta6master_game_speed_hook_test gta6master_fault_guard_test gta6master_hotkeys_test; do
     if wine "$bin/$test.exe" >/dev/null 2>&1; then echo "PASS: $test"
     else fail "$test (exit $?)"; fi
 done
