@@ -4,6 +4,7 @@
 #include "game_features.hpp"
 #include "focus_lock.hpp"
 #include "game_speed_hook.hpp"
+#include "fitness_features.hpp"
 #include "fault_guard.hpp"
 
 #include <Windows.h>
@@ -445,6 +446,7 @@ bool initialize() {
     }
     focus_lock::prepare(image_base, g_runtime.text_start, g_runtime.text_end);
     game_speed_hook::prepare(image_base, g_runtime.text_start, g_runtime.text_end);
+    fitness_features::prepare(image_base, g_runtime.text_start, g_runtime.text_end);
     gta6master_log::write(game_speed_hook::available() ? "Frame timer code verified; game speeds above 1x are available." :
         "Frame timer code did not match; game speeds above 1x are unavailable.");
     g_runtime.image_base = image_base;
@@ -473,6 +475,10 @@ bool shutdown() {
         set_status(L"The game speed hook could not be disabled. The DLL must remain loaded.");
         return false;
     }
+    if (!fitness_features::disable_hook()) {
+        set_status(L"The Fitness hook could not be disabled. The DLL must remain loaded.");
+        return false;
+    }
     if (g_runtime.hook_installed) {
         const auto disabled = MH_DisableHook(reinterpret_cast<void*>(g_runtime.update_all));
         if (disabled != MH_OK) {
@@ -483,7 +489,7 @@ bool shutdown() {
         unsigned idle_samples = 0;
         while (idle_samples < 10) {
             if (g_active_hook_calls.load(std::memory_order_acquire) == 0 && focus_lock::idle() &&
-                game_speed_hook::idle()) {
+                game_speed_hook::idle() && fitness_features::idle()) {
                 ++idle_samples;
             } else {
                 idle_samples = 0;
@@ -502,6 +508,10 @@ bool shutdown() {
         }
         if (!game_speed_hook::remove_hook()) {
             set_status(L"The game speed hook could not be removed. The DLL must remain loaded.");
+            return false;
+        }
+        if (!fitness_features::remove_hook()) {
+            set_status(L"The Fitness hook could not be removed. The DLL must remain loaded.");
             return false;
         }
         g_runtime.hook_installed = false;
@@ -699,6 +709,67 @@ ScriptThreadScope::~ScriptThreadScope() {
     auto* slot = slot_;
     const auto previous = previous_;
     fault_guard::guarded([slot, previous] { *slot = previous; });
+}
+
+std::uintptr_t find_script_thread_for_program(std::uint32_t program_hash) noexcept {
+    if (!g_ready.load(std::memory_order_acquire) || !g_runtime.thread_hash_count ||
+        !g_runtime.thread_hash_table) return 0;
+    std::uint32_t capacity{};
+    void* table{};
+    if (!read_integer(reinterpret_cast<std::uintptr_t>(g_runtime.thread_hash_count), &capacity) ||
+        !read_pointer(reinterpret_cast<std::uintptr_t>(g_runtime.thread_hash_table), &table) ||
+        !capacity || capacity > 4096 || !table)
+        return 0;
+
+    auto thread_imports_program = [program_hash](std::uintptr_t thread) noexcept {
+        bool matches = false;
+        fault_guard::guarded([&] {
+            const auto root = *reinterpret_cast<const std::uintptr_t*>(thread + 0x20);
+            if (root < 0x10000) return;
+            const auto root_hash = *reinterpret_cast<const std::uint32_t*>(root + 0x10);
+            if (root_hash == program_hash) {
+                matches = true;
+                return;
+            }
+            const auto import_count = *reinterpret_cast<const std::uint32_t*>(root + 0x144);
+            const auto import_table = *reinterpret_cast<const std::uintptr_t*>(root + 0x148);
+            if (!import_table || import_count == 0 || import_count > 512) return;
+            for (std::uint32_t j = 0; j < import_count; ++j) {
+                const auto entry_hash = *reinterpret_cast<const std::uint32_t*>(import_table + j * 24ull + 8);
+                if (entry_hash == program_hash) {
+                    matches = true;
+                    return;
+                }
+            }
+        });
+        return matches;
+    };
+
+    std::uintptr_t matched{};
+    std::uint32_t matched_id{};
+    std::uintptr_t fallback{};
+    std::uint32_t fallback_id{};
+    for (std::uint32_t i = 0; i < capacity; ++i) {
+        NativeHandlerEntry entry{};
+        if (!fault_guard::guarded([&] {
+                entry = static_cast<const NativeHandlerEntry*>(table)[i];
+            })) break;
+        if (!entry.thread_id || !entry.thread) continue;
+        const auto candidate = reinterpret_cast<std::uintptr_t>(entry.thread);
+        std::string reason;
+        if (!valid_script_thread(candidate, entry.thread_id, reason)) continue;
+        if (thread_imports_program(candidate)) {
+            if (!matched || entry.thread_id < matched_id) {
+                matched = candidate;
+                matched_id = entry.thread_id;
+            }
+        }
+        if (!fallback || entry.thread_id < fallback_id) {
+            fallback = candidate;
+            fallback_id = entry.thread_id;
+        }
+    }
+    return matched ? matched : fallback;
 }
 
 } // namespace native_invoker

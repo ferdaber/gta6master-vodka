@@ -13,7 +13,7 @@ namespace updater {
 // The release tag this build ships as. Set it to the new tag before building a release (see
 // CLAUDE.md). A build that installs a newer tag but still reports an older version here would
 // offer the same update again, so the loader skips that tag after such an update.
-inline constexpr wchar_t current_version[] = L"2026-12-15.2";
+inline constexpr wchar_t current_version[] = L"2026-12-15.3";
 inline constexpr char package_name[] = "gta6master-vodka-x64.zip";
 
 struct Release {
