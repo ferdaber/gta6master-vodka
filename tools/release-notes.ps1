@@ -91,3 +91,4 @@ if ($OutFile) {
 } else {
     $notes
 }
+exit 0

@@ -63,7 +63,7 @@ Set-Output 'previous' $previous
 if (Get-GhJsonOrNull "repos/$Repo/releases/tags/$tag") {
     Write-Host "Release $tag already exists; nothing to publish."
     Set-Output 'publish' 'false'
-    return
+    exit 0
 }
 if (Get-GhJsonOrNull "repos/$Repo/git/ref/tags/$tag") {
     throw "Tag $tag exists without a release. Delete the tag or bump current_version."
@@ -76,3 +76,6 @@ if ($previous) {
 }
 Write-Host "Release $tag will be published."
 Set-Output 'publish' 'true'
+# The 404 checks above leave $LASTEXITCODE at 1, and the Actions pwsh shell
+# exits with $LASTEXITCODE, so end with an explicit success.
+exit 0
