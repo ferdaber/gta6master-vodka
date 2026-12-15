@@ -719,3 +719,6 @@ TRANSLATION(FitnessDisableCardioCooldown, "心肺機能のクールダウンを�
 TRANSLATION(FitnessLevelApplied, "フィットネスレベルを上げました。")
 TRANSLATION(FitnessAlreadyMax, "このフィットネススキルはすでに最大レベルです。")
 TRANSLATION(FitnessMultiplierFailed, "フィットネス上昇倍率を有効にできませんでした。詳細はログを確認してください。")
+TRANSLATION(MoveSavedLocationUp, "上へ移動###move_saved_up")
+TRANSLATION(MoveSavedLocationDown, "下へ移動###move_saved_down")
+TRANSLATION(SavedLocationsReorderHint, "場所を別の場所へドラッグすると順番を並べ替えられます。")

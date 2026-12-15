@@ -733,3 +733,6 @@ MESSAGE(FitnessDisableCardioCooldown, "Disable Cardio cooldown", "禁用心肺�
 MESSAGE(FitnessLevelApplied, "Fitness level increased.", "体能等级已提升。")
 MESSAGE(FitnessAlreadyMax, "That fitness skill is already at its maximum level.", "该体能技能已达到最高等级。")
 MESSAGE(FitnessMultiplierFailed, "Fitness gain multipliers could not be enabled. The log has the details.", "无法启用体能增长倍率，详情请查看日志。")
+MESSAGE(MoveSavedLocationUp, "Move up###move_saved_up", "上移###move_saved_up")
+MESSAGE(MoveSavedLocationDown, "Move down###move_saved_down", "下移###move_saved_down")
+MESSAGE(SavedLocationsReorderHint, "Drag a location onto another to reorder the list.", "将地点拖到另一个地点上即可调整顺序。")
