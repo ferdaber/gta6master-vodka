@@ -1553,7 +1553,14 @@ private:
         if (ImGui::Button(text(Text::ApplyAttributes)))
             player_progress::set_attributes(progress_character_, attribute_ranks_[progress_character_]);
         ImGui::EndDisabled();
-        ImGui::SliderInt(text(Text::CriminalRecord), &criminal_record_[progress_character_], 0, 3);
+        // Levels 0-3 are the game's Criminal Profile tiers from most to least violent; the slider shows the tier name.
+        const Text criminal_tiers[]{Text::CriminalProfilePsycho, Text::CriminalProfileViolent,
+            Text::CriminalProfileHardened, Text::CriminalProfileProfessional};
+        auto& criminal_level = criminal_record_[progress_character_];
+        criminal_level = std::clamp(criminal_level, 0, 3);
+        ImGui::SliderInt(text(Text::CriminalRecord), &criminal_level, 0, 3, text(criminal_tiers[criminal_level]),
+            ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput);
+        ImGui::TextDisabled("%s", text(Text::CriminalProfileHint));
         ImGui::BeginDisabled(!player_progress::criminal_record_available());
         if (ImGui::Button(text(Text::ApplyCriminalRecord)))
             player_progress::set_criminal_record(progress_character_, criminal_record_[progress_character_]);
