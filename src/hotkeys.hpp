@@ -21,7 +21,8 @@ inline constexpr Key kPageUp = 0x21, kPageDown = 0x22, kEnd = 0x23, kHome = 0x24
     kF10 = 0x79;
 
 enum class HotkeyAction : std::size_t {
-    MenuPrimary, MenuSecondary, Waypoint, GameSpeed, ClearWanted, BringSecondCharacter, Count
+    MenuPrimary, MenuSecondary, Waypoint, GameSpeed, ClearWanted, BringSecondCharacter,
+    CopyCoordinates, GoToCoordinates, Count
 };
 inline constexpr std::size_t kActionCount = static_cast<std::size_t>(HotkeyAction::Count);
 
@@ -41,6 +42,8 @@ inline constexpr HotkeySpec hotkey_specs[]{
     {HotkeyAction::GameSpeed, L"GameSpeedHotkey", kNone, false},
     {HotkeyAction::ClearWanted, L"ClearWantedHotkey", kNone, false},
     {HotkeyAction::BringSecondCharacter, L"BringSecondCharacterHotkey", kNone, false},
+    {HotkeyAction::CopyCoordinates, L"CopyCoordinatesHotkey", kNone, false},
+    {HotkeyAction::GoToCoordinates, L"GoToCoordinatesHotkey", kNone, false},
 };
 static_assert(std::size(hotkey_specs) == kActionCount);
 constexpr bool hotkey_specs_in_order() {

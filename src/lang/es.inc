@@ -722,3 +722,5 @@ TRANSLATION(FitnessMultiplierFailed, "No se pudieron activar los multiplicadores
 TRANSLATION(MoveSavedLocationUp, "Subir###move_saved_up")
 TRANSLATION(MoveSavedLocationDown, "Bajar###move_saved_down")
 TRANSLATION(SavedLocationsReorderHint, "Arrastra una ubicación sobre otra para reordenar la lista.")
+TRANSLATION(CopyCoordinatesHotkey, "Tecla: Copiar coordenadas actuales del objetivo")
+TRANSLATION(GoToCoordinatesHotkey, "Tecla: Ir a las coordenadas")

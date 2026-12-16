@@ -736,3 +736,5 @@ MESSAGE(FitnessMultiplierFailed, "Fitness gain multipliers could not be enabled.
 MESSAGE(MoveSavedLocationUp, "Move up###move_saved_up", "上移###move_saved_up")
 MESSAGE(MoveSavedLocationDown, "Move down###move_saved_down", "下移###move_saved_down")
 MESSAGE(SavedLocationsReorderHint, "Drag a location onto another to reorder the list.", "将地点拖到另一个地点上即可调整顺序。")
+MESSAGE(CopyCoordinatesHotkey, "Copy current target coordinates key", "读取当前目标坐标按键")
+MESSAGE(GoToCoordinatesHotkey, "Go to coordinates key", "传送到坐标按键")

@@ -29,6 +29,8 @@ int main() {
         expect(bindings[at(HotkeyAction::GameSpeed)] == kNone, "game speed key defaults to None");
         expect(bindings[at(HotkeyAction::ClearWanted)] == kNone, "clear wanted key defaults to None");
         expect(bindings[at(HotkeyAction::BringSecondCharacter)] == kNone, "bring key defaults to None");
+        expect(bindings[at(HotkeyAction::CopyCoordinates)] == kNone, "copy coordinates key defaults to None");
+        expect(bindings[at(HotkeyAction::GoToCoordinates)] == kNone, "go to coordinates key defaults to None");
     }
     {
         StoredValues stored{};
@@ -37,12 +39,16 @@ int main() {
         stored[at(HotkeyAction::Waypoint)] = kNone;
         stored[at(HotkeyAction::GameSpeed)] = kPageUp;
         stored[at(HotkeyAction::ClearWanted)] = kNumpad0 + 5;
+        stored[at(HotkeyAction::CopyCoordinates)] = kF6;
+        stored[at(HotkeyAction::GoToCoordinates)] = kF8;
         const auto bindings = resolve(stored);
         expect(bindings[at(HotkeyAction::MenuPrimary)] == kInsert, "menu key 1 cannot be None");
         expect(bindings[at(HotkeyAction::MenuSecondary)] == kNone, "menu key 2 keeps None");
         expect(bindings[at(HotkeyAction::Waypoint)] == kNone, "waypoint key keeps None");
         expect(bindings[at(HotkeyAction::GameSpeed)] == kPageUp, "stored Page Up is used");
         expect(bindings[at(HotkeyAction::ClearWanted)] == kNumpad0 + 5, "stored Numpad 5 is used");
+        expect(bindings[at(HotkeyAction::CopyCoordinates)] == kF6, "stored F6 is used");
+        expect(bindings[at(HotkeyAction::GoToCoordinates)] == kF8, "stored F8 is used");
     }
     {
         StoredValues stored{};
@@ -57,11 +63,15 @@ int main() {
         stored[at(HotkeyAction::MenuPrimary)] = kF7;
         stored[at(HotkeyAction::MenuSecondary)] = kF7;
         stored[at(HotkeyAction::ClearWanted)] = kEnd;
+        stored[at(HotkeyAction::CopyCoordinates)] = kInsert;
+        stored[at(HotkeyAction::GoToCoordinates)] = kInsert;
         const auto bindings = resolve(stored);
         expect(bindings[at(HotkeyAction::MenuPrimary)] == kF7, "first holder keeps a shared key");
         expect(bindings[at(HotkeyAction::MenuSecondary)] == kNone, "optional duplicate becomes None");
         expect(bindings[at(HotkeyAction::Waypoint)] == kEnd, "waypoint keeps End");
         expect(bindings[at(HotkeyAction::ClearWanted)] == kNone, "later duplicate of End becomes None");
+        expect(bindings[at(HotkeyAction::CopyCoordinates)] == kInsert, "unique Insert is kept");
+        expect(bindings[at(HotkeyAction::GoToCoordinates)] == kNone, "later duplicate of Insert becomes None");
     }
     {
         const auto bindings = resolve({});
@@ -72,6 +82,9 @@ int main() {
         expect(can_assign(bindings, HotkeyAction::Waypoint, kNone), "None is allowed for the waypoint key");
         expect(can_assign(bindings, HotkeyAction::ClearWanted, kNone), "None never conflicts");
         expect(!can_assign(bindings, HotkeyAction::ClearWanted, 0x41), "a key outside the list is refused");
+        expect(can_assign(bindings, HotkeyAction::CopyCoordinates, kNumpad0 + 1), "copy coordinates accepts a free key");
+        expect(!can_assign(bindings, HotkeyAction::GoToCoordinates, kHome), "go to coordinates refuses a key in use");
+        expect(can_assign(bindings, HotkeyAction::GoToCoordinates, kNone), "go to coordinates allows None");
     }
     expect(option_index(kNone) == 0, "None is the first option");
     expect(option_index(kNumpad0 + 9) == std::size(key_options) - 1, "Numpad 9 is the last option");

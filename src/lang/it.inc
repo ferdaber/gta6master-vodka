@@ -722,3 +722,5 @@ TRANSLATION(FitnessMultiplierFailed, "Impossibile attivare i moltiplicatori di g
 TRANSLATION(MoveSavedLocationUp, "Sposta su###move_saved_up")
 TRANSLATION(MoveSavedLocationDown, "Sposta giù###move_saved_down")
 TRANSLATION(SavedLocationsReorderHint, "Trascina un luogo su un altro per riordinare l'elenco.")
+TRANSLATION(CopyCoordinatesHotkey, "Tasto: Copia le coordinate attuali del bersaglio")
+TRANSLATION(GoToCoordinatesHotkey, "Tasto: Vai alle coordinate")

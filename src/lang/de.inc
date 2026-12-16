@@ -724,3 +724,5 @@ TRANSLATION(FitnessMultiplierFailed, "Die Fitness-Zuwachsmultiplikatoren konnten
 TRANSLATION(MoveSavedLocationUp, "Nach oben###move_saved_up")
 TRANSLATION(MoveSavedLocationDown, "Nach unten###move_saved_down")
 TRANSLATION(SavedLocationsReorderHint, "Ziehe einen Ort auf einen anderen, um die Liste neu zu ordnen.")
+TRANSLATION(CopyCoordinatesHotkey, "Taste: Aktuelle Zielkoordinaten kopieren")
+TRANSLATION(GoToCoordinatesHotkey, "Taste: Zu Koordinaten gehen")
