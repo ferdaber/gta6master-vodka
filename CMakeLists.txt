@@ -3,7 +3,7 @@ project(gta6master LANGUAGES C CXX)
 
 set(GTA6MASTER_VERSION "" CACHE STRING "Override updater::current_version (YYYY-MM-DD or YYYY-MM-DD.N)")
 if(NOT GTA6MASTER_VERSION STREQUAL "")
-    if(NOT GTA6MASTER_VERSION MATCHES "^[0-9]{4}-[0-9]{2}-[0-9]{2}(\\.[1-9][0-9]*)?$")
+    if(NOT GTA6MASTER_VERSION MATCHES "^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9](\\.[1-9][0-9]*)?$")
         message(FATAL_ERROR "GTA6MASTER_VERSION ('${GTA6MASTER_VERSION}') must be YYYY-MM-DD or YYYY-MM-DD.N")
     endif()
 endif()
