@@ -738,3 +738,8 @@ MESSAGE(MoveSavedLocationDown, "Move down###move_saved_down", "下移###move_sav
 MESSAGE(SavedLocationsReorderHint, "Drag a location onto another to reorder the list.", "将地点拖到另一个地点上即可调整顺序。")
 MESSAGE(CopyCoordinatesHotkey, "Copy current target coordinates key", "读取当前目标坐标按键")
 MESSAGE(GoToCoordinatesHotkey, "Go to coordinates key", "传送到坐标按键")
+MESSAGE(CheatsSection, "Built-in Cheats", "内置秘籍")
+MESSAGE(CheatsKeepSavingAndProgress, "Keep saving & progress with cheats", "启用秘籍时保留存档与进度")
+MESSAGE(CheatsUnlockBeforeStoryEnd, "Unlock cheats before beating story", "通关前启用内置秘籍")
+MESSAGE(CheatsUnlockAll, "Unlock all built-in cheats", "解锁全部内置秘籍")
+MESSAGE(CheatsHint, "Applies to GTA VI's built-in Cheats menu in Story Mode.", "作用于故事模式中 GTA VI 自带的秘籍菜单。")

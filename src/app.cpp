@@ -10,6 +10,7 @@
 #include "vehicle_spawn.hpp"
 #include "focus_lock.hpp"
 #include "fitness_features.hpp"
+#include "cheat_features.hpp"
 #include "host_input.hpp"
 #include "menu_search.hpp"
 #include "hotkeys.hpp"
@@ -108,7 +109,8 @@ enum class Option {
     InfiniteAmmoClip, InfiniteAmmo, AutoWaypoint, FollowSystemClock, ClockPause, RandomPedsFlee,
     NoRandomPolice, NoRandomTrains, NoRandomBoats, PauseGame, Blackout, GameSpeed,
     DisableStrengthDecay, DisableCardioDecay, DisableHunger, DisableTiredness,
-    DisableStrengthCooldown, DisableCardioCooldown, Count
+    DisableStrengthCooldown, DisableCardioCooldown,
+    CheatsKeepSavingAndProgress, CheatsUnlockBeforeStoryEnd, CheatsUnlockAll, Count
 };
 
 struct OptionSpec {
@@ -267,6 +269,18 @@ constexpr OptionSpec option_specs[]{
         fitness_features::toggles_available,
         [] { return fitness_features::toggle_enabled(fitness_features::Toggle::DisableCardioCooldown); },
         [](bool value) { return fitness_features::set_toggle(fitness_features::Toggle::DisableCardioCooldown, value); }},
+    {Option::CheatsKeepSavingAndProgress, "cheats_keep_saving_and_progress", Text::CheatsKeepSavingAndProgress,
+        cheat_features::available,
+        [] { return cheat_features::toggle_enabled(cheat_features::Toggle::KeepSavingAndProgress); },
+        [](bool value) { return cheat_features::set_toggle(cheat_features::Toggle::KeepSavingAndProgress, value); }},
+    {Option::CheatsUnlockBeforeStoryEnd, "cheats_unlock_before_story_end", Text::CheatsUnlockBeforeStoryEnd,
+        cheat_features::available,
+        [] { return cheat_features::toggle_enabled(cheat_features::Toggle::UnlockBeforeStoryEnd); },
+        [](bool value) { return cheat_features::set_toggle(cheat_features::Toggle::UnlockBeforeStoryEnd, value); }},
+    {Option::CheatsUnlockAll, "cheats_unlock_all", Text::CheatsUnlockAll,
+        cheat_features::available,
+        [] { return cheat_features::toggle_enabled(cheat_features::Toggle::UnlockAll); },
+        [](bool value) { return cheat_features::set_toggle(cheat_features::Toggle::UnlockAll, value); }},
 };
 
 #undef TRAINER_TOGGLE
@@ -1885,6 +1899,17 @@ private:
         ImGui::BeginDisabled(!player_progress::relationship_available());
         if (ImGui::Button(text(Text::ApplyRelationship))) player_progress::set_relationship(relationship_points_);
         ImGui::EndDisabled();
+
+        section(text(Text::CheatsSection));
+        for (const auto option : {
+                Option::CheatsKeepSavingAndProgress,
+                Option::CheatsUnlockBeforeStoryEnd,
+                Option::CheatsUnlockAll}) {
+            option_checkbox(option);
+        }
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextDisabled("%s", text(Text::CheatsHint));
+        ImGui::PopTextWrapPos();
     }
 
     void draw_vehicle_tab() {

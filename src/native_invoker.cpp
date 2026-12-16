@@ -5,6 +5,7 @@
 #include "focus_lock.hpp"
 #include "game_speed_hook.hpp"
 #include "fitness_features.hpp"
+#include "cheat_features.hpp"
 #include "fault_guard.hpp"
 
 #include <Windows.h>
@@ -447,6 +448,7 @@ bool initialize() {
     focus_lock::prepare(image_base, g_runtime.text_start, g_runtime.text_end);
     game_speed_hook::prepare(image_base, g_runtime.text_start, g_runtime.text_end);
     fitness_features::prepare(image_base, g_runtime.text_start, g_runtime.text_end);
+    cheat_features::prepare(image_base, g_runtime.text_start, g_runtime.text_end);
     gta6master_log::write(game_speed_hook::available() ? "Frame timer code verified; game speeds above 1x are available." :
         "Frame timer code did not match; game speeds above 1x are unavailable.");
     g_runtime.image_base = image_base;
