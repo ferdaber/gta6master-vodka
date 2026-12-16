@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
+#include <iterator>
 
 namespace cheat_features {
 
@@ -18,6 +20,31 @@ inline constexpr std::uint32_t kFlagWarningToastShown = 0x00000010u;
 inline constexpr std::uint32_t kFlagBypassStoryGate = 0x00000080u;
 inline constexpr std::uint32_t kFlagBypassChallengeGate = 0x00000100u;
 inline constexpr std::uint32_t kT829Slot8InitOffset = 0x09B068u;
+
+inline constexpr std::uint32_t kStoryCompleteUnlockHash = 0xCA39875Fu;
+
+// Sorted 61-entry table of built-in cheat challenge unlock hashes from c3607fd5:f_043b04.
+inline constexpr std::uint32_t kCheatUnlockHashes[]{
+    0x008ED056u, 0x04D370A8u, 0x0E0AC767u, 0x139E9B12u, 0x17F89863u, 0x19129EC4u,
+    0x1DBF68A3u, 0x1E0527B4u, 0x2429A411u, 0x26404EC9u, 0x2891BFCCu, 0x298F1645u,
+    0x2F1E4968u, 0x3ADB11E6u, 0x469E81ECu, 0x474DB6D9u, 0x56BB6E7Cu, 0x5B080184u,
+    0x5B9E0288u, 0x64957D65u, 0x65F55E03u, 0x6A5DE5C5u, 0x6C8E9CD4u, 0x6CD2A519u,
+    0x6F326B08u, 0x7EC5C8FFu, 0x7F287FC1u, 0x8053CBF3u, 0x813BB5B8u, 0x853F816Fu,
+    0x8D026B8Au, 0x90676C42u, 0x91E96F1Eu, 0x92817186u, 0x980126F2u, 0x9B194B6Fu,
+    0x9CD9EBEFu, 0x9DEE5781u, 0xA43F93F2u, 0xA7AD0FDAu, 0xA8D04890u, 0xAA4633E9u,
+    0xAFBB1143u, 0xB4D6E48Eu, 0xB5FE376Fu, 0xB92C5887u, 0xBB1B89C4u, 0xBB75EDDFu,
+    0xBB7EEDEDu, 0xC6D9590Bu, 0xC8EBD173u, 0xD0A22D4Cu, 0xD32171B5u, 0xD5998D92u,
+    0xD6B40416u, 0xE117791Cu, 0xE13DE1D8u, 0xF0623E2Au, 0xF1BBDA66u, 0xF57F51BFu,
+    0xFDE0F9EEu,
+};
+
+[[nodiscard]] inline bool should_override_unlock(
+    std::uint32_t hash, bool unlock_before_story, bool unlock_all) noexcept {
+    if ((unlock_before_story || unlock_all) && hash == kStoryCompleteUnlockHash) return true;
+    if (unlock_all && std::binary_search(std::begin(kCheatUnlockHashes), std::end(kCheatUnlockHashes), hash))
+        return true;
+    return false;
+}
 
 // Computes the updated T829 flags value while preserving unrelated engine bits
 // and only clearing bits that this module previously set.
@@ -58,6 +85,12 @@ inline constexpr std::uint32_t kT829Slot8InitOffset = 0x09B068u;
 
 // Runtime lifecycle.
 void prepare(std::uintptr_t image_base, std::uintptr_t text_start, std::uintptr_t text_end) noexcept;
+
+// IsUnlockFlagSet hook (menu thread owns install/remove via apply_hook_request / shutdown).
+bool apply_hook_request() noexcept;
+bool disable_hook() noexcept;
+[[nodiscard]] bool idle() noexcept;
+bool remove_hook() noexcept;
 
 [[nodiscard]] bool available() noexcept;
 [[nodiscard]] bool toggle_enabled(Toggle toggle) noexcept;

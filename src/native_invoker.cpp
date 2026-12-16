@@ -481,6 +481,10 @@ bool shutdown() {
         set_status(L"The Fitness hook could not be disabled. The DLL must remain loaded.");
         return false;
     }
+    if (!cheat_features::disable_hook()) {
+        set_status(L"The Cheats hook could not be disabled. The DLL must remain loaded.");
+        return false;
+    }
     if (g_runtime.hook_installed) {
         const auto disabled = MH_DisableHook(reinterpret_cast<void*>(g_runtime.update_all));
         if (disabled != MH_OK) {
@@ -491,7 +495,7 @@ bool shutdown() {
         unsigned idle_samples = 0;
         while (idle_samples < 10) {
             if (g_active_hook_calls.load(std::memory_order_acquire) == 0 && focus_lock::idle() &&
-                game_speed_hook::idle() && fitness_features::idle()) {
+                game_speed_hook::idle() && fitness_features::idle() && cheat_features::idle()) {
                 ++idle_samples;
             } else {
                 idle_samples = 0;
@@ -514,6 +518,10 @@ bool shutdown() {
         }
         if (!fitness_features::remove_hook()) {
             set_status(L"The Fitness hook could not be removed. The DLL must remain loaded.");
+            return false;
+        }
+        if (!cheat_features::remove_hook()) {
+            set_status(L"The Cheats hook could not be removed. The DLL must remain loaded.");
             return false;
         }
         g_runtime.hook_installed = false;

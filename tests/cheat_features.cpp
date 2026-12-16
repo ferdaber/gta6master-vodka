@@ -1,6 +1,8 @@
 #include "cheat_features.hpp"
 
+#include <algorithm>
 #include <cstdio>
+#include <iterator>
 
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #expr); return 1; } } while (false)
 
@@ -56,6 +58,29 @@ int main() {
     CHECK(is_valid_t829_vtable(0x09B068u));
     CHECK(!is_valid_t829_vtable(0x000000u));
     CHECK(!is_valid_t829_vtable(0x09B060u));
+
+    // 5. Cheat unlock hash table is strictly sorted and unlock override logic is exact.
+    {
+        CHECK(std::size(kCheatUnlockHashes) == 61);
+        CHECK(std::is_sorted(std::begin(kCheatUnlockHashes), std::end(kCheatUnlockHashes)));
+        for (std::size_t i = 1; i < std::size(kCheatUnlockHashes); ++i) {
+            CHECK(kCheatUnlockHashes[i - 1] < kCheatUnlockHashes[i]);
+        }
+
+        CHECK(!should_override_unlock(kStoryCompleteUnlockHash, false, false));
+        CHECK(should_override_unlock(kStoryCompleteUnlockHash, true, false));
+        CHECK(should_override_unlock(kStoryCompleteUnlockHash, false, true));
+
+        CHECK(!should_override_unlock(0x008ED056u, false, false));
+        CHECK(!should_override_unlock(0x008ED056u, true, false));
+        CHECK(should_override_unlock(0x008ED056u, false, true));
+
+        CHECK(!should_override_unlock(0xFDE0F9EEu, true, false));
+        CHECK(should_override_unlock(0xFDE0F9EEu, false, true));
+
+        CHECK(!should_override_unlock(0x12345678u, true, true));
+        CHECK(!should_override_unlock(0u, true, true));
+    }
 
     std::printf("cheat_features_logic: all checks passed.\n");
     return 0;
