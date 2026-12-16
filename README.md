@@ -26,20 +26,20 @@ Inject into `vodka.exe`, not `vodka-launcher.exe`. While the menu is open, the g
 - **Unload on close.** Closing `gta6master.exe` unloads the trainer from the games it injected.
 - **Trainer icon.** The programs use the GTA VI icon with a red "T" badge.
 - The menu keys avoid vodka's F5–F10 hotkeys: **Insert**/**Home** open the menu and **End** teleports to the waypoint. You can change them in **Settings**.
-- **God mode** checkbox in the Health section, and **Infinite ammo (all weapons)** on the Weapons tab.
+- **God mode** checkbox on the Player tab, and **Infinite ammo (all weapons)** on the Weapons tab.
 
 ## Features
 
 | Tab | Highlights |
 | --- | --- |
 | Player | God mode, health and armour, unlimited stamina, wanted level and never wanted, noclip, fast run, invisibility, no ragdoll, one-shot kill, teleport gun |
-| Attributes | Character ranks, criminal profile, relationships and cash |
-| Vehicle | Spawn from 329 models by category, with favorites and recent, paint (primary and secondary colour), repair and auto-repair, boost, nitro, bulletproof tyres, infinite fuel, doors, lights, extras, speedometer overlay |
+| Vehicle | Spawn from 329 models by category, with favorites and recent, paint (primary and secondary colour), repair and auto-repair, boost, nitro, bulletproof tyres, infinite fuel, doors, lights, extras |
 | Weapons | Get and equip weapons, weapon collections, ammo refill and infinite ammo |
-| Map | Waypoint teleport and auto-teleport, saved locations, coordinates, undo teleport |
+| Teleport | Waypoint teleport and auto-teleport, saved locations, coordinates, undo teleport |
 | World | Time and weather control, game speed (0.1x-2x), traffic and pedestrian density, blackout, nearby-area actions |
+| Progress | Character ranks, criminal profile, relationships and cash |
 | Scripts | Your own Lua tabs and automations |
-| Settings | Language, menu keys and the waypoint key |
+| Settings | Language, menu keys and the waypoint key, speedometer overlay and speed unit, the log |
 
 The interface is available in English, Simplified Chinese, German, French, Spanish, Italian, Brazilian Portuguese, Dutch, Japanese and Arabic. By default it follows your Windows display language and falls back to English. To pick another one, use **Language** in the loader. Your choice, favorites and settings are saved for your Windows account.
 
@@ -57,7 +57,7 @@ Put `.lua` files in `%LOCALAPPDATA%\gta6master\scripts` and click **Reload scrip
 
 ## Troubleshooting
 
-- Logs are in `%LOCALAPPDATA%\gta6master\logs\gta6master-<PID>.log`. The **Logs** tab shows the latest messages.
+- Logs are in `%LOCALAPPDATA%\gta6master\logs\gta6master-<PID>.log`. The **Log** section of the **Settings** tab shows the latest messages.
 - If options stay greyed out, the game is still loading. Wait a moment. The trainer keeps retrying for a few minutes after injection.
 - Many features have not been fully tested in game. Please report anything that misbehaves.
 

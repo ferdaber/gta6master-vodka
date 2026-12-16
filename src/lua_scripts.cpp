@@ -10,6 +10,7 @@
 #include "process_memory.hpp"
 #include "saved_locations.hpp"
 #include "trainer_features.hpp"
+#include "ui_style.hpp"
 #include "vehicle_spawn.hpp"
 #include "world_features.hpp"
 
@@ -1771,7 +1772,7 @@ int ui_checkbox(lua_State* state) {
     std::size_t length{};
     const char* label = luaL_checklstring(state, 1, &length);
     bool value = lua_toboolean(state, 2) != 0;
-    const bool changed = ImGui::Checkbox(std::string(label, length).c_str(), &value);
+    const bool changed = ui_style::checkbox(std::string(label, length).c_str(), &value);
     lua_pushboolean(state, changed);
     lua_pushboolean(state, value);
     return 2;
@@ -2184,22 +2185,29 @@ void shutdown() {
     g_initialized = false;
 }
 
-void draw_manager_tab(i18n::Language language) {
+// Places the next item `unscaled` px below the one above, like Menu::gap.
+static void gap(float unscaled) {
+    const auto& style = ImGui::GetStyle();
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() - style.ItemSpacing.y + unscaled * style.FontScaleDpi);
+}
+
+// The manager page. The caller holds g_scripts_mutex.
+static void draw_manager_locked(i18n::Language language) {
     using i18n::Text;
     const auto text = [language](Text key) { return i18n::utf8(language, key); };
-    std::lock_guard lock(g_scripts_mutex);
     if (!g_initialized) {
         ImGui::TextDisabled("%s", text(Text::LuaUnavailable));
         return;
     }
     const auto directory = path_utf8(g_script_directory);
     ImGui::TextWrapped(text(Text::ScriptsDirectory), directory.c_str());
+    gap(ui_style::kSpaceM);
     if (ImGui::Button(text(Text::ReloadScripts))) load_all_scripts();
-    ImGui::Separator();
+    gap(ui_style::kSpaceM);
     if (g_scripts.empty()) ImGui::TextDisabled("%s", text(Text::NoLuaFiles));
     for (auto& script : g_scripts) {
         ImGui::PushID(script->name.c_str());
-        ImGui::Checkbox(script->name.c_str(), &script->enabled);
+        ui_style::checkbox(script->name.c_str(), &script->enabled);
         ImGui::SameLine();
         if (!script->error.empty()) ImGui::TextColored(ImVec4(1.0f, 0.42f, 0.38f, 1.0f), "%s", script->error.c_str());
         else ImGui::TextDisabled("%s", text(script->enabled ? Text::Loaded : Text::ScriptDisabled));
@@ -2207,23 +2215,65 @@ void draw_manager_tab(i18n::Language language) {
     }
 }
 
-void draw_registered_tabs() {
+// A script page scrolls on its own but sits in the tab's already bordered page, so it has no border
+// or padding of its own. The caller always calls EndChild.
+static bool begin_script_page() {
+    gap(ui_style::kSpaceM); // Below the line of the tab bar.
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    const bool open = ImGui::BeginChild("ScriptPage", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None);
+    ImGui::PopStyleVar();
+    return open;
+}
+
+// The Scripts tab: the manager, plus a nested tab bar when scripts registered tabs. Each sub-tab
+// scrolls in its own child, so the bar stays put. While indexing for search only the manager is
+// drawn: script tab callbacks never run then.
+void draw_scripts_page(i18n::Language language, bool indexing, bool select_manager, float tab_padding_x) {
     std::lock_guard lock(g_scripts_mutex);
+    const bool has_tabs = std::any_of(g_scripts.begin(), g_scripts.end(), [](const auto& script) {
+        return script->enabled && script->error.empty() && script->state && !script->tabs.empty();
+    });
+    if (indexing || !g_initialized || !has_tabs) {
+        draw_manager_locked(language);
+        return;
+    }
+    ImGui::PushStyleVarX(ImGuiStyleVar_FramePadding, tab_padding_x);
+    const bool bar = ImGui::BeginTabBar("ScriptTabs", ImGuiTabBarFlags_FittingPolicyScroll);
+    ImGui::PopStyleVar();
+    if (!bar) return;
+    ImGui::PushStyleVarX(ImGuiStyleVar_FramePadding, tab_padding_x);
+    const bool manager_open = ImGui::BeginTabItem(i18n::utf8(language, i18n::Text::ScriptsTab), nullptr,
+        select_manager ? ImGuiTabItemFlags_SetSelected : 0);
+    ImGui::PopStyleVar();
+    if (manager_open) {
+        if (begin_script_page()) draw_manager_locked(language);
+        ImGui::EndChild();
+        ImGui::EndTabItem();
+    }
     for (auto& script : g_scripts) {
         if (!script->enabled || !script->error.empty() || !script->state) continue;
         for (const auto& tab : script->tabs) {
             const std::string label = script->name + " / " + tab.title;
-            if (ImGui::BeginTabItem(label.c_str())) {
-                ImGui::PushID(script->name.c_str());
-                ImGui::PushID(tab.title.c_str());
-                invoke_tab(*script, tab);
-                ImGui::PopID();
-                ImGui::PopID();
+            ImGui::PushStyleVarX(ImGuiStyleVar_FramePadding, tab_padding_x);
+            const bool open = ImGui::BeginTabItem(label.c_str());
+            ImGui::PopStyleVar();
+            if (open) {
+                if (begin_script_page()) {
+                    ImGui::PushID(script->name.c_str());
+                    ImGui::PushID(tab.title.c_str());
+                    invoke_tab(*script, tab);
+                    ImGui::PopID();
+                    ImGui::PopID();
+                }
+                ImGui::EndChild();
                 ImGui::EndTabItem();
             }
             if (!script->enabled) break;
         }
     }
+    ImGui::PushStyleVarX(ImGuiStyleVar_FramePadding, tab_padding_x);
+    ImGui::EndTabBar();
+    ImGui::PopStyleVar();
 }
 
 void emit_event(std::string_view name) {

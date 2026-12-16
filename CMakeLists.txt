@@ -169,6 +169,27 @@ if(BUILD_TESTING)
     add_executable(gta6master_saved_locations_test tests/saved_locations.cpp src/saved_locations.cpp)
     target_include_directories(gta6master_saved_locations_test PRIVATE src)
     add_test(NAME saved_locations_reorder COMMAND gta6master_saved_locations_test)
+    # Draws the real menu without the game (docs/ui-validation.md). preview.cpp includes app.cpp.
+    if(MSVC)
+    add_executable(gta6master_ui_preview tests/ui/preview.cpp tests/ui/search_hooks.cpp tests/ui/fake_runtime.cpp
+        src/game_features.cpp src/logger.cpp src/lua_scripts.cpp src/process_memory.cpp src/saved_locations.cpp
+        src/world_features.cpp src/trainer_features.cpp src/player_progress.cpp src/vehicle_spawn.cpp
+        src/vehicle_paint.cpp src/focus_lock.cpp src/fitness_features.cpp src/cheat_features.cpp
+        src/game_speed_hook.cpp src/fault_guard.cpp src/host_input.cpp src/hotkeys.cpp
+        "${imgui_SOURCE_DIR}/imgui.cpp"
+        "${imgui_SOURCE_DIR}/imgui_draw.cpp"
+        "${imgui_SOURCE_DIR}/imgui_tables.cpp"
+        "${imgui_SOURCE_DIR}/imgui_widgets.cpp"
+        "${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp"
+        "${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp")
+    target_include_directories(gta6master_ui_preview PRIVATE src "${imgui_SOURCE_DIR}")
+    target_compile_definitions(gta6master_ui_preview PRIVATE IMGUI_ENABLE_TEST_ENGINE)
+    target_link_libraries(gta6master_ui_preview PRIVATE d3d11 dxgi dwmapi windowscodecs ole32 minhook lua54
+        gta6master_i18n)
+    add_test(NAME ui_layout_has_no_new_issues COMMAND gta6master_ui_preview --check
+        --known "${CMAKE_CURRENT_SOURCE_DIR}/tests/ui/known_issues.txt")
+    set_tests_properties(ui_layout_has_no_new_issues PROPERTIES TIMEOUT 180)
+    endif()
     add_test(NAME load_menu_and_unload
         COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke.ps1"

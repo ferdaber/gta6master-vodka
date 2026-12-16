@@ -1,0 +1,120 @@
+#pragma once
+
+// Fixed values for what the menu normally reads from the running game.
+//
+// Each shim namespace pulls in the real module and replaces a few functions; the #defines at the
+// end make app.cpp use the shims. Everything not listed is the real code. Add a function here only
+// when the menu shows a live value, or when available() needs more than Native handlers (game
+// memory, code patterns) and the option would otherwise be greyed out in the "live" state.
+
+#include "../../src/cheat_features.hpp"
+#include "../../src/fitness_features.hpp"
+#include "../../src/focus_lock.hpp"
+#include "../../src/game_features.hpp"
+#include "../../src/logger.hpp"
+#include "../../src/trainer_features.hpp"
+#include "../../src/vehicle_paint.hpp"
+#include "../../src/vehicle_spawn.hpp"
+#include "../../src/world_features.hpp"
+#include "fake_runtime.hpp"
+
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace shim_game_features {
+using namespace ::game_features;
+inline std::optional<PlayerHealth> player_health() {
+    if (!ui_preview::game_ready()) return std::nullopt;
+    return PlayerHealth{164, 200, 71.0f, 100.0f};
+}
+inline std::optional<int> player_wanted_level() {
+    return ui_preview::game_ready() ? std::optional<int>(2) : std::nullopt;
+}
+inline std::optional<Position> current_target_position() {
+    return ui_preview::game_ready() ? std::optional<Position>(Position{-1234.5f, 2345.6f, 31.2f}) : std::nullopt;
+}
+inline i18n::Text status() noexcept {
+    return ui_preview::game_ready() ? i18n::Text::ModifiersApplied : i18n::Text::RuntimeStarting;
+}
+} // namespace shim_game_features
+
+namespace shim_trainer_features {
+using namespace ::trainer_features;
+inline bool available(Toggle) noexcept { return ui_preview::game_ready(); }
+// A few switches on, so checked boxes and the rows they reveal (noclip speed) are drawn.
+inline bool enabled(Toggle toggle) noexcept {
+    return ui_preview::game_ready() && (toggle == Toggle::Noclip || toggle == Toggle::NoRagdoll ||
+        toggle == Toggle::AutoRepair);
+}
+inline std::optional<float> current_vehicle_speed_kmh() noexcept {
+    return ui_preview::game_ready() ? std::optional<float>(142.0f) : std::nullopt;
+}
+inline std::optional<VehicleEngineCondition> current_vehicle_engine_condition() noexcept {
+    return ui_preview::game_ready() ? std::optional<VehicleEngineCondition>({870.0f, 1000.0f}) : std::nullopt;
+}
+} // namespace shim_trainer_features
+
+namespace shim_fitness_features {
+using namespace ::fitness_features;
+inline bool multiplier_available() noexcept { return ui_preview::game_ready(); }
+inline bool toggles_available() noexcept { return ui_preview::game_ready(); }
+inline bool level_up_available() noexcept { return ui_preview::game_ready(); }
+// One skill part way, one at its maximum, one at the start.
+inline CharacterSnapshot character_snapshot(int) noexcept {
+    if (!ui_preview::game_ready()) return {};
+    return {true, 1, 3, 2, 3, 0, 0};
+}
+} // namespace shim_fitness_features
+
+namespace shim_cheat_features {
+using namespace ::cheat_features;
+inline bool available() noexcept { return ui_preview::game_ready(); }
+} // namespace shim_cheat_features
+
+namespace shim_focus_lock {
+using namespace ::focus_lock;
+inline bool available() noexcept { return ui_preview::game_ready(); }
+} // namespace shim_focus_lock
+
+namespace shim_vehicle_spawn {
+using namespace ::vehicle_spawn;
+inline bool available() noexcept { return ui_preview::game_ready(); }
+inline bool unlocked_spawn_available() noexcept { return ui_preview::game_ready(); }
+inline bool warp_nearest_available() noexcept { return ui_preview::game_ready(); }
+inline bool runtime_catalog_available() noexcept { return ui_preview::game_ready(); }
+inline bool collect_nearby_vehicle_models_available() noexcept { return ui_preview::game_ready(); }
+} // namespace shim_vehicle_spawn
+
+namespace shim_vehicle_paint {
+using namespace ::vehicle_paint;
+inline CatalogState catalog_state() noexcept {
+    return ui_preview::game_ready() ? CatalogState::Ready : CatalogState::NotLoaded;
+}
+inline std::size_t catalog_count() noexcept { return ui_preview::game_ready() ? 4012 : 0; }
+} // namespace shim_vehicle_paint
+
+namespace shim_world_features {
+using namespace ::world_features;
+inline float time_scale_max() noexcept { return kMaxTimeScale; }
+inline std::optional<WorldState> state() {
+    if (!ui_preview::game_ready()) return std::nullopt;
+    // joaat of clear, clouds, overcast, rain, thunder, foggy.
+    return WorldState{14, 35, 2000, {0x36A83D84u, 0x30FDAF5Cu, 0xBB898D2Du, 0x54A69840u, 0xB677829Fu, 0xAE737644u}};
+}
+} // namespace shim_world_features
+
+// Real log lines carry timestamps and the process id, which would make every comparison differ.
+namespace shim_gta6master_log {
+using namespace ::gta6master_log;
+inline std::vector<std::string> recent(std::size_t = 160) {
+    return {"12:00:01.120  gta6master session started in runner PID 4242.\n",
+        "12:00:01.310  Loaded menu font: msyh.ttc\n",
+        "12:00:04.870  Native runtime ready: 6000 handlers resolved from the Scarlett 1.0.2.1 image; "
+        "the script update hook is installed and the first tick was received.\n",
+        "12:00:09.004  Menu search indexed 214 controls.\n"};
+}
+inline std::wstring file_path() {
+    return L"C:\\Users\\Player\\AppData\\Local\\gta6master\\logs\\gta6master-4242.log";
+}
+} // namespace shim_gta6master_log

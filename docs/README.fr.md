@@ -33,13 +33,13 @@ Injectez dans `vodka.exe`, pas dans `vodka-launcher.exe`. Tant que le menu est o
 | Onglet | Points forts |
 | --- | --- |
 | Joueur | Mode dieu, santé et armure, endurance illimitée, niveau de recherche et jamais recherché, noclip, course rapide, invisibilité, pas de ragdoll, mort en un tir, pistolet de téléportation |
-| Attributs | Rangs du personnage, profil criminel, relations et argent |
-| Véhicule | Apparition parmi 329 modèles par catégorie, avec favoris et récents, peinture (couleur principale et secondaire), réparation et réparation automatique, boost, nitro, pneus pare-balles, carburant infini, portes, phares, extras, compteur de vitesse en surimpression |
+| Véhicule | Apparition parmi 329 modèles par catégorie, avec favoris et récents, peinture (couleur principale et secondaire), réparation et réparation automatique, boost, nitro, pneus pare-balles, carburant infini, portes, phares, extras |
 | Armes | Obtenir et équiper des armes, collections d’armes, recharge et munitions infinies |
-| Carte | Téléportation au point de passage et automatique, lieux enregistrés, coordonnées, annulation de téléportation |
+| Téléportation | Téléportation au point de passage et automatique, lieux enregistrés, coordonnées, annulation de téléportation |
 | Monde | Heure et météo, vitesse du jeu (0.1x-2x), densité de la circulation et des piétons, panne de courant, actions sur la zone proche |
+| Progression | Rangs du personnage, profil criminel, relations et argent |
 | Scripts | Vos propres onglets et automatisations Lua |
-| Paramètres | Langue, touches du menu et touche du point de passage |
+| Paramètres | Langue, touches du menu et touche du point de passage, compteur de vitesse en surimpression et unité, journal |
 
 L’interface est disponible en anglais, chinois simplifié, allemand, français, espagnol, italien, portugais du Brésil, néerlandais, japonais et arabe. Par défaut, elle suit la langue d’affichage de Windows et se rabat sur l’anglais. Pour en choisir une autre, utilisez **Langue** dans le loader. Votre choix, vos favoris et vos paramètres sont enregistrés pour votre compte Windows.
 
@@ -57,7 +57,7 @@ Placez des fichiers `.lua` dans `%LOCALAPPDATA%\gta6master\scripts` puis cliquez
 
 ## Dépannage
 
-- Les journaux se trouvent dans `%LOCALAPPDATA%\gta6master\logs\gta6master-<PID>.log`. L’onglet **Journaux** affiche les derniers messages.
+- Les journaux se trouvent dans `%LOCALAPPDATA%\gta6master\logs\gta6master-<PID>.log`. La section **Journal** de l’onglet **Paramètres** affiche les derniers messages.
 - Si des options restent grisées, le jeu est encore en chargement. Patientez un instant. Le trainer réessaie pendant quelques minutes après l’injection.
 - Beaucoup de fonctionnalités n’ont pas été entièrement testées en jeu. Signalez tout ce qui ne fonctionne pas correctement.
 

@@ -33,13 +33,13 @@ Injecteer in `vodka.exe`, niet in `vodka-launcher.exe`. Zolang het menu open is,
 | Tabblad | Hoogtepunten |
 | --- | --- |
 | Speler | Godmodus, gezondheid en pantser, onbeperkt uithoudingsvermogen, wanted-niveau en nooit gezocht, noclip, snel rennen, onzichtbaarheid, geen ragdoll, in één schot dood, teleportgeweer |
-| Attributen | Rangen van het personage, crimineel profiel, relaties en geld |
-| Voertuig | Spawnen uit 329 modellen per categorie, met favorieten en recent, lak (primaire en secundaire kleur), reparatie en automatische reparatie, boost, nitro, kogelvrije banden, oneindige brandstof, deuren, lichten, extra's, snelheidsmeter-overlay |
+| Voertuig | Spawnen uit 329 modellen per categorie, met favorieten en recent, lak (primaire en secundaire kleur), reparatie en automatische reparatie, boost, nitro, kogelvrije banden, oneindige brandstof, deuren, lichten, extra's |
 | Wapens | Wapens krijgen en uitrusten, wapencollecties, munitie bijvullen en oneindige munitie |
-| Kaart | Teleporteren naar het waypoint en automatisch, opgeslagen locaties, coördinaten, teleport ongedaan maken |
+| Teleport | Teleporteren naar het waypoint en automatisch, opgeslagen locaties, coördinaten, teleport ongedaan maken |
 | Wereld | Tijd en weer, spelsnelheid (0.1x-2x), verkeers- en voetgangersdichtheid, stroomuitval, acties in de omgeving |
+| Voortgang | Rangen van het personage, crimineel profiel, relaties en geld |
 | Scripts | Je eigen Lua-tabbladen en automatiseringen |
-| Instellingen | Taal, menutoetsen en waypoint-toets |
+| Instellingen | Taal, menutoetsen en waypoint-toets, snelheidsmeter-overlay en eenheid, log |
 
 De interface is beschikbaar in het Engels, vereenvoudigd Chinees, Duits, Frans, Spaans, Italiaans, Braziliaans Portugees, Nederlands, Japans en Arabisch. Standaard volgt hij de weergavetaal van Windows en anders Engels. Kies een andere taal via **Taal** in de loader. Je keuze, favorieten en instellingen worden voor je Windows-account opgeslagen.
 
@@ -57,7 +57,7 @@ Zet `.lua`-bestanden in `%LOCALAPPDATA%\gta6master\scripts` en klik op **Scripts
 
 ## Problemen oplossen
 
-- De logs staan in `%LOCALAPPDATA%\gta6master\logs\gta6master-<PID>.log`. Het tabblad **Logboeken** toont de nieuwste berichten.
+- De logs staan in `%LOCALAPPDATA%\gta6master\logs\gta6master-<PID>.log`. Het onderdeel **Log** op het tabblad **Instellingen** toont de nieuwste berichten.
 - Als opties grijs blijven, is het spel nog aan het laden. Wacht even. De trainer blijft na het injecteren nog een paar minuten opnieuw proberen.
 - Veel functies zijn nog niet volledig in het spel getest. Meld alles wat niet goed werkt.
 

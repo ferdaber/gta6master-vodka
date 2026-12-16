@@ -18,9 +18,12 @@ struct State {
     bool capturing{};
     int scope{-1};
     std::string section;
+    std::string header;
+    std::string alias;
     std::vector<menu_search::Item> items;
     int jump_tab{-1};
     std::string jump_label;
+    std::string jump_header;
     double jump_deadline{};
     ImGuiID flash_id{};
     double flash_start{};
@@ -151,6 +154,7 @@ void begin_capture() {
     state.capturing = true;
     state.items.clear();
     state.section.clear();
+    state.header.clear();
     // Logging also stops ImGui from skipping clipped widgets and child windows. Depth 0 keeps
     // collapsed headers closed, so every result can be shown by switching tabs.
     ImGui::LogToBuffer(0);
@@ -164,6 +168,7 @@ std::vector<Item> end_capture() {
     state.capturing = false;
     state.scope = -1;
     state.section.clear();
+    state.header.clear();
     std::vector<Item> result;
     result.reserve(state.items.size());
     for (auto& item : state.items) {
@@ -178,22 +183,45 @@ std::vector<Item> end_capture() {
 void set_scope(int tab) {
     state.scope = tab;
     state.section.clear();
+    state.header.clear();
     if (!state.capturing) set_unclipped(tab >= 0 && tab == pending_jump_tab());
 }
 
 void set_section(std::string_view label) {
-    if (state.capturing) state.section = visible_label(label);
+    if (state.capturing) {
+        state.section = visible_label(label);
+        state.header.clear();
+    }
 }
 
-void request_jump(int tab, std::string_view label) {
+void set_alias(std::string_view label) { state.alias = visible_label(label); }
+
+void clear_alias() { state.alias.clear(); }
+
+void request_jump(int tab, std::string_view label, std::string_view header) {
     state.jump_tab = tab;
     state.jump_label = visible_label(label);
+    state.jump_header = visible_label(header);
     state.jump_deadline = now() + jump_timeout;
 }
 
 int pending_jump_tab() {
     if (state.jump_tab >= 0 && now() > state.jump_deadline) state.jump_tab = -1;
     return state.jump_tab;
+}
+
+bool collapsing_header(const char* label) {
+    const auto visible = visible_label(label);
+    if (state.capturing) {
+        ImGui::SetNextItemOpen(true);
+        const bool open = ImGui::CollapsingHeader(label);
+        state.header = visible;
+        return open;
+    }
+    if (state.jump_tab >= 0 && state.jump_tab == state.scope && !state.jump_header.empty() &&
+        state.jump_header == visible && now() <= state.jump_deadline)
+        ImGui::SetNextItemOpen(true);
+    return ImGui::CollapsingHeader(label);
 }
 
 } // namespace menu_search
@@ -203,13 +231,15 @@ void ImGuiTestEngineHook_ItemAdd(ImGuiContext*, ImGuiID, const ImRect&, const Im
 
 void ImGuiTestEngineHook_ItemInfo(ImGuiContext* context, ImGuiID id, const char* label, ImGuiItemStatusFlags) {
     if (!context || !label || state.scope < 0) return;
+    // A button drawn as a short "Set" is indexed and jumped to under its full label.
+    if (!state.alias.empty()) label = state.alias.c_str();
     ImGuiContext& g = *context;
     ImGuiWindow* window = g.CurrentWindow;
     // Begin() reports windows through the same hook; only widgets are wanted.
     if (!window || ImGui::FindWindowByID(id)) return;
     if (state.capturing) {
         const auto visible = menu_search::visible_label(label);
-        if (!visible.empty()) state.items.push_back({state.scope, std::string(visible), state.section});
+        if (!visible.empty()) state.items.push_back({state.scope, std::string(visible), state.section, state.header});
         return;
     }
     const double time = g.Time;

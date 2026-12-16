@@ -32,6 +32,7 @@ struct Item {
     int tab{};
     std::string label;   // As drawn.
     std::string section; // Section header above the widget, or empty.
+    std::string header;  // Collapsing header (menu_search::collapsing_header) it sits under, or empty.
 };
 
 // Call inside an ImGui window. Until end_capture(), every labelled widget drawn while a scope is
@@ -45,9 +46,19 @@ void set_scope(int tab);
 // The section header drawn above the following widgets.
 void set_section(std::string_view label);
 
+// Until clear_alias(), the next widget is indexed and jumped to under `label` instead of the text it
+// shows: a short "Set" button that stands for "Apply opacity". Wrap one widget call, clear right after.
+void set_alias(std::string_view label);
+void clear_alias();
+
 // The next time `tab` draws a widget with this label (within a second), its window scrolls to
 // it and the widget flashes.
-void request_jump(int tab, std::string_view label);
+// `header` is the collapsing header the widget sits under; it is opened so the widget is drawn.
+void request_jump(int tab, std::string_view label, std::string_view header = {});
+// ImGui::CollapsingHeader that is forced open while capturing (so its widgets are indexed, in the
+// off-screen window only) and while a jump to one of its widgets is pending. Use it for every
+// collapsing header or tree node that hides searchable widgets.
+bool collapsing_header(const char* label);
 // The tab of a jump still looking for its widget, or -1.
 [[nodiscard]] int pending_jump_tab();
 
