@@ -172,6 +172,108 @@ void jump_in_child() {
     check(root_scroll == 0.0f, "a jump never scrolls the root window");
 }
 
+// A tab whose only widget sits under a closed header drawn with menu_search::collapsing_header.
+bool draw_header_tab(int tab) {
+    bool drawn = false;
+    menu_search::set_scope(tab);
+    menu_search::set_section("Group##sec");
+    if (menu_search::collapsing_header("Folded##h")) {
+        static float value = 0.0f;
+        ImGui::SliderFloat("Folded slider", &value, 0.0f, 1.0f);
+        drawn = true;
+    }
+    menu_search::set_scope(-1);
+    return drawn;
+}
+
+void header_search() {
+    new_frame();
+    ImGui::SetNextWindowPos(ImVec2(-5000.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(400.0f, 200.0f));
+    ImGui::Begin("##index2", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+        ImGuiWindowFlags_NoSavedSettings);
+    menu_search::begin_capture();
+    draw_header_tab(7);
+    const auto items = menu_search::end_capture();
+    ImGui::End();
+    end_frame();
+    check(has_item(items, "Folded slider", 7, "Group"), "widgets under a closed header are indexed");
+    const auto found = std::find_if(items.begin(), items.end(),
+        [](const menu_search::Item& item) { return item.label == "Folded slider"; });
+    check(found != items.end() && found->header == "Folded", "an indexed widget records its header");
+
+    // The real window keeps the header closed until a jump asks for its widget.
+    bool drawn = false;
+    for (int frame = 0; frame < 3; ++frame) {
+        new_frame();
+        ImGui::Begin("Real", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        drawn = draw_header_tab(7);
+        ImGui::End();
+        end_frame();
+    }
+    check(!drawn, "the header stays closed in the real window");
+    menu_search::request_jump(7, "Folded slider", "Folded");
+    for (int frame = 0; frame < 3; ++frame) {
+        new_frame();
+        ImGui::Begin("Real", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        drawn = draw_header_tab(7);
+        ImGui::End();
+        end_frame();
+    }
+    check(drawn, "a jump opens the header");
+    check(menu_search::pending_jump_tab() == -1, "a jump into a header finds its widget");
+}
+
+// A short "Set" button drawn under an alias is indexed and jumped to under its full label, and many of them
+// do not fill the index with identical "Set" results.
+void draw_alias_tab(int tab) {
+    menu_search::set_scope(tab);
+    for (int i = 0; i < 40; ++i) {
+        char full[48];
+        std::snprintf(full, sizeof(full), "Apply value %d", i);
+        ImGui::PushID(i);
+        menu_search::set_alias(full);
+        ImGui::Button("Set");
+        menu_search::clear_alias();
+        ImGui::PopID();
+    }
+    ImGui::Button("Set");
+    menu_search::set_scope(-1);
+}
+
+void alias_search() {
+    new_frame();
+    ImGui::SetNextWindowPos(ImVec2(-5000.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(400.0f, 200.0f));
+    ImGui::Begin("##index3", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+        ImGuiWindowFlags_NoSavedSettings);
+    menu_search::begin_capture();
+    draw_alias_tab(8);
+    const auto items = menu_search::end_capture();
+    ImGui::End();
+    end_frame();
+    check(has_item(items, "Apply value 0", 8, ""), "an aliased button is indexed under its full label");
+    check(has_item(items, "Apply value 39", 8, ""), "every aliased button is indexed");
+    check(has_label(items, "Set"), "a button drawn after the alias was cleared keeps its own label");
+    check(std::count_if(items.begin(), items.end(), [](const menu_search::Item& item) { return item.label == "Set"; }) == 1,
+        "identical short labels are not indexed once per button");
+
+    menu_search::request_jump(8, "Apply value 30");
+    float scroll = 0.0f;
+    for (int frame = 0; frame < 4; ++frame) {
+        new_frame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(400.0f, 200.0f));
+        ImGui::Begin("Menu", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        draw_alias_tab(8);
+        scroll = ImGui::GetScrollY();
+        ImGui::End();
+        end_frame();
+    }
+    check(scroll > 100.0f, "a jump to an aliased button scrolls to it");
+    check(menu_search::pending_jump_tab() == -1, "a jump finds the aliased button by its full label");
+}
+
 } // namespace
 
 int main() {
@@ -188,6 +290,8 @@ int main() {
     capture();
     jump();
     jump_in_child();
+    header_search();
+    alias_search();
     ImGui::DestroyContext();
 
     if (failures == 0) std::printf("menu search tests passed\n");

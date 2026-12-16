@@ -33,13 +33,13 @@ Inyecta en `vodka.exe`, no en `vodka-launcher.exe`. Mientras el menú está abie
 | Pestaña | Destacado |
 | --- | --- |
 | Jugador | Modo dios, salud y blindaje, resistencia ilimitada, nivel de búsqueda y nunca buscado, noclip, correr rápido, invisibilidad, sin ragdoll, muerte de un disparo, pistola de teletransporte |
-| Atributos | Rangos del personaje, perfil criminal, relaciones y dinero |
-| Vehículo | Generar entre 329 modelos por categoría, con favoritos y recientes, pintura (color principal y secundario), reparación y reparación automática, impulso, nitro, neumáticos antibalas, combustible infinito, puertas, luces, extras, velocímetro superpuesto |
+| Vehículo | Generar entre 329 modelos por categoría, con favoritos y recientes, pintura (color principal y secundario), reparación y reparación automática, impulso, nitro, neumáticos antibalas, combustible infinito, puertas, luces, extras |
 | Armas | Obtener y equipar armas, colecciones de armas, recarga de munición y munición infinita |
-| Mapa | Teletransporte al punto de ruta y automático, ubicaciones guardadas, coordenadas, deshacer teletransporte |
+| Teletransporte | Teletransporte al punto de ruta y automático, ubicaciones guardadas, coordenadas, deshacer teletransporte |
 | Mundo | Hora y clima, velocidad del juego (0.1x-2x), densidad de tráfico y peatones, apagón, acciones en la zona cercana |
+| Progreso | Rangos del personaje, perfil criminal, relaciones y dinero |
 | Scripts | Tus propias pestañas y automatizaciones en Lua |
-| Ajustes | Idioma, teclas del menú y tecla del punto de ruta |
+| Ajustes | Idioma, teclas del menú y tecla del punto de ruta, velocímetro superpuesto y unidad, registro |
 
 La interfaz está disponible en inglés, chino simplificado, alemán, francés, español, italiano, portugués de Brasil, neerlandés, japonés y árabe. Por defecto sigue el idioma de visualización de Windows y, si no está disponible, usa inglés. Para elegir otro, usa **Idioma** en el loader. Tu elección, tus favoritos y tus ajustes se guardan para tu cuenta de Windows.
 
@@ -57,7 +57,7 @@ Coloca archivos `.lua` en `%LOCALAPPDATA%\gta6master\scripts` y haz clic en **Re
 
 ## Solución de problemas
 
-- Los registros están en `%LOCALAPPDATA%\gta6master\logs\gta6master-<PID>.log`. La pestaña **Registros** muestra los últimos mensajes.
+- Los registros están en `%LOCALAPPDATA%\gta6master\logs\gta6master-<PID>.log`. La sección **Registro** de la pestaña **Ajustes** muestra los últimos mensajes.
 - Si las opciones siguen en gris, el juego aún está cargando. Espera un momento. El trainer sigue reintentando durante unos minutos tras la inyección.
 - Muchas funciones no se han probado a fondo en el juego. Informa de cualquier cosa que no funcione bien.
 

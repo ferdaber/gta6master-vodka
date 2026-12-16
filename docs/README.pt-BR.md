@@ -33,13 +33,13 @@ Injete no `vodka.exe`, não no `vodka-launcher.exe`. Enquanto o menu está abert
 | Aba | Destaques |
 | --- | --- |
 | Jogador | Modo deus, vida e colete, fôlego infinito, nível de procurado e nunca procurado, noclip, corrida rápida, invisibilidade, sem ragdoll, morte com um tiro, arma de teleporte |
-| Atributos | Níveis do personagem, perfil criminal, relacionamentos e dinheiro |
-| Veículo | Gerar entre 329 modelos por categoria, com favoritos e recentes, pintura (cor primária e secundária), reparo e reparo automático, boost, nitro, pneus à prova de balas, combustível infinito, portas, luzes, extras, velocímetro na tela |
+| Veículo | Gerar entre 329 modelos por categoria, com favoritos e recentes, pintura (cor primária e secundária), reparo e reparo automático, boost, nitro, pneus à prova de balas, combustível infinito, portas, luzes, extras |
 | Armas | Pegar e equipar armas, coleções de armas, recarga de munição e munição infinita |
-| Mapa | Teleporte para o waypoint e automático, locais salvos, coordenadas, desfazer teleporte |
+| Teletransporte | Teleporte para o waypoint e automático, locais salvos, coordenadas, desfazer teleporte |
 | Mundo | Hora e clima, velocidade do jogo (0.1x-2x), densidade de trânsito e pedestres, apagão, ações na área próxima |
+| Progresso | Níveis do personagem, perfil criminal, relacionamentos e dinheiro |
 | Scripts | Suas próprias abas e automações em Lua |
-| Configurações | Idioma, teclas do menu e tecla do waypoint |
+| Configurações | Idioma, teclas do menu e tecla do waypoint, velocímetro na tela e unidade, log |
 
 A interface está disponível em inglês, chinês simplificado, alemão, francês, espanhol, italiano, português do Brasil, holandês, japonês e árabe. Por padrão ela segue o idioma de exibição do Windows e, se não houver, usa inglês. Para escolher outro, use **Idioma** no loader. Sua escolha, seus favoritos e suas configurações ficam salvos na sua conta do Windows.
 
@@ -57,7 +57,7 @@ Coloque arquivos `.lua` em `%LOCALAPPDATA%\gta6master\scripts` e clique em **Rec
 
 ## Solução de problemas
 
-- Os logs ficam em `%LOCALAPPDATA%\gta6master\logs\gta6master-<PID>.log`. A aba **Logs** mostra as mensagens mais recentes.
+- Os logs ficam em `%LOCALAPPDATA%\gta6master\logs\gta6master-<PID>.log`. A seção **Log** da aba **Configurações** mostra as mensagens mais recentes.
 - Se as opções continuarem cinza, o jogo ainda está carregando. Espere um pouco. O trainer continua tentando por alguns minutos depois da injeção.
 - Muitos recursos ainda não foram totalmente testados no jogo. Por favor, avise sobre qualquer coisa que não funcione direito.
 
