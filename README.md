@@ -34,7 +34,7 @@ Inject into `vodka.exe`, not `vodka-launcher.exe`. While the menu is open, the g
 | --- | --- |
 | Player | God mode, health and armour, unlimited stamina, wanted level and never wanted, noclip, fast run, invisibility, no ragdoll, one-shot kill, teleport gun |
 | Attributes | Character ranks, criminal profile, relationships and cash |
-| Vehicle | Spawn from 329 models, repair and auto-repair, boost, nitro, bulletproof tyres, infinite fuel, doors, lights, extras, speedometer overlay |
+| Vehicle | Spawn from 329 models by category, with favorites and recent, paint (primary and secondary colour), repair and auto-repair, boost, nitro, bulletproof tyres, infinite fuel, doors, lights, extras, speedometer overlay |
 | Weapons | Get and equip weapons, weapon collections, ammo refill and infinite ammo |
 | Map | Waypoint teleport and auto-teleport, saved locations, coordinates, undo teleport |
 | World | Time and weather control, game speed (0.1x-2x), traffic and pedestrian density, blackout, nearby-area actions |

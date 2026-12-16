@@ -34,7 +34,7 @@ Inietta in `vodka.exe`, non in `vodka-launcher.exe`. Mentre il menu è aperto, i
 | --- | --- |
 | Giocatore | Modalità dio, salute e armatura, stamina illimitata, livello di ricercato e mai ricercato, noclip, corsa veloce, invisibilità, niente ragdoll, uccisione con un colpo, pistola teletrasporto |
 | Attributi | Gradi del personaggio, profilo criminale, relazioni e denaro |
-| Veicolo | Generazione tra 329 modelli, riparazione e riparazione automatica, boost, nitro, gomme antiproiettile, carburante infinito, portiere, luci, extra, tachimetro in sovrimpressione |
+| Veicolo | Generazione tra 329 modelli per categoria, con preferiti e recenti, verniciatura (colore primario e secondario), riparazione e riparazione automatica, boost, nitro, gomme antiproiettile, carburante infinito, portiere, luci, extra, tachimetro in sovrimpressione |
 | Armi | Ottieni ed equipaggia armi, collezioni di armi, ricarica e munizioni infinite |
 | Mappa | Teletrasporto al waypoint e automatico, posizioni salvate, coordinate, annulla teletrasporto |
 | Mondo | Ora e meteo, velocità di gioco (0.1x-2x), densità di traffico e pedoni, blackout, azioni nella zona vicina |

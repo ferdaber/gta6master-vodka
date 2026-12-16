@@ -8,6 +8,7 @@
 #include "trainer_features.hpp"
 #include "player_progress.hpp"
 #include "vehicle_spawn.hpp"
+#include "vehicle_paint.hpp"
 #include "fitness_features.hpp"
 #include "cheat_features.hpp"
 
@@ -789,6 +790,7 @@ bool queue_action(Text queued_status, std::function<Text()> action) {
 void tick() {
     world_features::tick();
     vehicle_spawn::tick();
+    vehicle_paint::tick();
     player_progress::tick();
     fitness_features::tick();
     cheat_features::tick();
@@ -1220,6 +1222,7 @@ bool shutdown() {
             gta6master_log::write("Never-wanted cleanup restored max wanted level to 5.");
         }
         vehicle_spawn::shutdown();
+        vehicle_paint::shutdown();
         trainer_features::restore();
         player_progress::shutdown();
         fitness_features::shutdown();

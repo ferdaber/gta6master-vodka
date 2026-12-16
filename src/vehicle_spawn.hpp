@@ -2,6 +2,7 @@
 #include "i18n.hpp"
 #include "native_invoker.hpp"
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
 #include <vector>
 
@@ -25,6 +26,10 @@ const char* preset_name(std::size_t index, i18n::Language language);
 const char* preset_internal_name(std::size_t index);
 std::size_t preset_category(std::size_t index) noexcept;
 bool preset_matches(std::size_t index, std::string_view search);
+// Model key of a preset; 0 for index 0 or an unknown index.
+std::uint64_t preset_model(std::size_t index);
+// Preset index of a model key, or 0 when it is not in the catalog (yet).
+std::size_t find_preset(std::uint64_t model);
 std::size_t category_count() noexcept;
 i18n::Text category_name(std::size_t category) noexcept;
 bool runtime_catalog_available() noexcept;
@@ -34,6 +39,8 @@ bool refresh_runtime_catalog();
 [[nodiscard]] bool collect_nearby_vehicle_models_available() noexcept;
 bool collect_nearby_vehicle_models();
 bool spawn(std::size_t preset, float distance, bool enter_when_ready = false, bool unlock_when_ready = false);
+// Model 0 copies the occupied or nearest vehicle's model.
+bool spawn_model(std::uint64_t model, float distance, bool enter_when_ready = false, bool unlock_when_ready = false);
 bool cancel();
 void tick(); // Script thread only.
 void shutdown(); // Script thread only; submitted requests remain owned by the game.
