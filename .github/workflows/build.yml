@@ -47,9 +47,12 @@ jobs:
       - name: Compute version
         id: version
         run: |
-          $scriptArgs = @('-Repo', '${{ github.repository }}', '-Sha', '${{ github.sha }}')
-          if ('${{ inputs.ignore_skip }}' -eq 'true') { $scriptArgs += '-IgnoreSkip' }
-          & ./tools/release-version.ps1 @scriptArgs
+          $scriptParams = @{
+            Repo = '${{ github.repository }}'
+            Sha  = '${{ github.sha }}'
+          }
+          if ('${{ inputs.ignore_skip }}' -eq 'true') { $scriptParams['IgnoreSkip'] = $true }
+          & ./tools/release-version.ps1 @scriptParams
 
   build:
     name: Windows x64 Release

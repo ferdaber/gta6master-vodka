@@ -48,10 +48,18 @@ function ConvertTo-VersionKey([string] $Tag) {
 
 # Returns the parsed JSON, or $null when GitHub answers 404.
 function Get-GhJsonOrNull([string] $Path) {
-    $output = gh api -H 'Accept: application/vnd.github+json' $Path 2>&1
-    if ($LASTEXITCODE -eq 0) { return ($output | Out-String) | ConvertFrom-Json }
-    if (($output | Out-String) -match 'HTTP 404|Not Found') { return $null }
-    throw "gh api $Path failed: $output"
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = gh api -H 'Accept: application/vnd.github+json' $Path 2>&1
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+    $text = ($output | Out-String)
+    if ($code -eq 0) { return $text | ConvertFrom-Json }
+    if ($text -match 'HTTP 404|Not Found') { return $null }
+    throw "gh api $Path failed: $text"
 }
 
 function Set-Output([string] $Name, [string] $Value) {
