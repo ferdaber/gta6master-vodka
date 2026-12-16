@@ -2,6 +2,8 @@
 
 `gta6master_ui_preview` draws the real menu (`src/app.cpp`) with a fake game behind it, saves every page as a PNG, and checks the layout. It needs no game, no injection and no GPU, and it never touches your own favorites, hotkeys, scripts or saved locations. It covers the in-game ImGui menu, not the Win32 loader window.
 
+This file is about checking a change. What a good change looks like, where controls belong and how to review someone else's change are in [ui-design.md](ui-design.md).
+
 ## Workflow for every menu change
 
 1. **Before editing**, save the current look: `tools/ui-check.ps1 -Before`
@@ -59,7 +61,7 @@ The checks cannot judge these. Answer each one from the images:
 - Is help text short, dimmed, and next to what it explains?
 - Can you tell on from off, and enabled from disabled, at a glance?
 - Does the new part look like the rest of the menu (spacing, colours, button style)?
-- Does every gap come from the spacing scale (4, 8, 12, 16, 24 px in `ui_style.hpp`) and the layout helpers of `Menu` (`section`, `group_gap`, `help`, `readout`, `flow_button`, `option_grid`, `value_button`), with no `Spacing()`, `Dummy()` or pixel offsets in page code?
+- Does every gap come from the spacing scale (4, 8, 12, 16, 24 px in `ui_style.hpp`) and the layout helpers of `Menu` (`section`, `group_gap`, `help`, `readout`, `flow_button`, `option_grid`, `value_slot` with `value_button`), with no `Spacing()`, `Dummy()` or pixel offsets in page code?
 - Is a long help text a dimmed "(?)" with a tooltip (`hint`), while short hints, warnings and anything about losing progress stay visible?
 
 ## Adding features
