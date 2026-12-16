@@ -603,6 +603,8 @@ public:
             if (!world_features::sync_time_scale_hook()) game_features::report_status(Text::GameSpeedFastFailed);
             // Fitness gain multipliers: the GetSkillTuning hook also belongs to this thread.
             if (!fitness_features::apply_hook_request()) game_features::report_status(Text::FitnessMultiplierFailed);
+            // Built-in Cheats unlock hook also belongs to this thread.
+            cheat_features::apply_hook_request();
             apply_autostart();
             poll_coordinate_copy();
             const auto foreground = GetForegroundWindow();
@@ -1745,6 +1747,16 @@ private:
             player_progress::cash_busy() || cash_amount_ <= 0 || cash_amount_ > 10000000);
         if (ImGui::Button(text(Text::AddCash))) player_progress::add_cash(cash_amount_);
         ImGui::EndDisabled();
+        section(text(Text::CheatsSection));
+        for (const auto option : {
+                Option::CheatsKeepSavingAndProgress,
+                Option::CheatsUnlockBeforeStoryEnd,
+                Option::CheatsUnlockAll}) {
+            option_checkbox(option);
+        }
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextDisabled("%s", text(Text::CheatsHint));
+        ImGui::PopTextWrapPos();
         const auto runtime_status = utf8(native_invoker::status());
         ImGui::TextWrapped(text(Text::NativeRuntime), runtime_status.c_str());
     }
@@ -1905,17 +1917,6 @@ private:
         ImGui::BeginDisabled(!player_progress::relationship_available());
         if (ImGui::Button(text(Text::ApplyRelationship))) player_progress::set_relationship(relationship_points_);
         ImGui::EndDisabled();
-
-        section(text(Text::CheatsSection));
-        for (const auto option : {
-                Option::CheatsKeepSavingAndProgress,
-                Option::CheatsUnlockBeforeStoryEnd,
-                Option::CheatsUnlockAll}) {
-            option_checkbox(option);
-        }
-        ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextDisabled("%s", text(Text::CheatsHint));
-        ImGui::PopTextWrapPos();
     }
 
     // Vehicle browser: Favorites, Recent, All and the catalog's classes on the left, the matching
