@@ -34,7 +34,7 @@ Injectez dans `vodka.exe`, pas dans `vodka-launcher.exe`. Tant que le menu est o
 | --- | --- |
 | Joueur | Mode dieu, santé et armure, endurance illimitée, niveau de recherche et jamais recherché, noclip, course rapide, invisibilité, pas de ragdoll, mort en un tir, pistolet de téléportation |
 | Attributs | Rangs du personnage, profil criminel, relations et argent |
-| Véhicule | Apparition parmi 329 modèles, réparation et réparation automatique, boost, nitro, pneus pare-balles, carburant infini, portes, phares, extras, compteur de vitesse en surimpression |
+| Véhicule | Apparition parmi 329 modèles par catégorie, avec favoris et récents, peinture (couleur principale et secondaire), réparation et réparation automatique, boost, nitro, pneus pare-balles, carburant infini, portes, phares, extras, compteur de vitesse en surimpression |
 | Armes | Obtenir et équiper des armes, collections d’armes, recharge et munitions infinies |
 | Carte | Téléportation au point de passage et automatique, lieux enregistrés, coordonnées, annulation de téléportation |
 | Monde | Heure et météo, vitesse du jeu (0.1x-2x), densité de la circulation et des piétons, panne de courant, actions sur la zone proche |

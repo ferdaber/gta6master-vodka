@@ -4,6 +4,7 @@
 #include "native_invoker.hpp"
 #include "process_memory.hpp"
 #include "trainer_features.hpp"
+#include "vehicle_paint.hpp"
 #include "logger.hpp"
 #include <Windows.h>
 #include <algorithm>
@@ -811,17 +812,42 @@ std::size_t preset_category(std::size_t index) noexcept {
     if (index > 0 && index <= std::size(presets)) return presets[index - 1].category;
     return std::size(categories) - 1;
 }
+// Every space-separated word must occur in the display or internal name, in any order.
 bool preset_matches(std::size_t index, std::string_view search) {
     if (index == 0) return false;
-    if (index <= std::size(presets)) {
-        return search.empty() || contains(presets[index - 1].display_name, search) ||
-            contains(presets[index - 1].internal_name, search);
-    }
+    const auto words_match = [search](std::string_view display, std::string_view internal) {
+        std::size_t start = 0;
+        while (start < search.size()) {
+            const auto end = std::min(search.find(' ', start), search.size());
+            const auto word = search.substr(start, end - start);
+            if (!word.empty() && !contains(display, word) && !contains(internal, word)) return false;
+            start = end + 1;
+        }
+        return true;
+    };
+    if (index <= std::size(presets))
+        return words_match(presets[index - 1].display_name, presets[index - 1].internal_name);
     std::lock_guard lock(runtime_presets_mutex);
     const auto dynamic_index = index - std::size(presets) - 1;
     if (dynamic_index >= runtime_presets.size()) return false;
     const auto& preset = runtime_presets[dynamic_index];
-    return search.empty() || contains(preset.display_name, search) || contains(preset.internal_name, search);
+    return words_match(preset.display_name, preset.internal_name);
+}
+std::uint64_t preset_model(std::size_t index) {
+    if (index == 0) return 0;
+    if (index <= std::size(presets)) return presets[index - 1].model;
+    std::lock_guard lock(runtime_presets_mutex);
+    const auto dynamic_index = index - std::size(presets) - 1;
+    return dynamic_index < runtime_presets.size() ? runtime_presets[dynamic_index].model : 0;
+}
+std::size_t find_preset(std::uint64_t model) {
+    if (!model) return 0;
+    for (std::size_t i = 0; i < std::size(presets); ++i)
+        if (presets[i].model == model) return i + 1;
+    std::lock_guard lock(runtime_presets_mutex);
+    for (std::size_t i = 0; i < runtime_presets.size(); ++i)
+        if (runtime_presets[i].model == model) return std::size(presets) + i + 1;
+    return 0;
 }
 std::size_t category_count() noexcept { return std::size(categories); }
 Text category_name(std::size_t category) noexcept {
@@ -893,26 +919,21 @@ bool collect_nearby_vehicle_models() {
     });
 }
 bool spawn(std::size_t preset, float distance, bool enter_when_ready, bool unlock_when_ready) {
+    if (preset >= preset_count()) return false;
+    const auto model = preset_model(preset);
+    if (preset > 0 && !model) return false;
+    return spawn_model(model, distance, enter_when_ready, unlock_when_ready);
+}
+bool spawn_model(std::uint64_t requested_model, float distance, bool enter_when_ready, bool unlock_when_ready) {
     if (!available() || busy() || (enter_when_ready && !seat_available()) ||
-        (unlock_when_ready && !unlocked_spawn_available()) ||
-        preset >= preset_count() || !std::isfinite(distance)) return false;
+        (unlock_when_ready && !unlocked_spawn_available()) || !std::isfinite(distance)) return false;
     distance = std::clamp(distance, 5.0f, 30.0f);
     return game_features::queue_action(Text::ActionQueued,
-        [preset, distance, enter_when_ready, unlock_when_ready] {
+        [requested_model, distance, enter_when_ready, unlock_when_ready] {
         if (stopping || busy()) return Text::SpawnBusy;
         const auto ped = invoke<Ped>(get_player, 0);
         if (!ped.IsValid() || !invoke<bool>(exists, ped)) return Text::LocalPlayerNotReady;
-        std::uint64_t model{};
-        if (preset > 0) {
-            if (preset <= std::size(presets)) {
-                model = presets[preset - 1].model;
-            } else {
-                std::lock_guard lock(runtime_presets_mutex);
-                const auto dynamic_index = preset - std::size(presets) - 1;
-                if (dynamic_index < runtime_presets.size()) model = runtime_presets[dynamic_index].model;
-            }
-        }
-        if (preset > 0 && !model) return Text::SpawnInvalidModel;
+        auto model = requested_model;
         if (!model) {
             auto vehicle = invoke<Entity>(current_vehicle, ped, false);
             if (!vehicle.IsValid()) {
@@ -1009,6 +1030,7 @@ void tick() {
     else if (match == 1) {
         gta6master_log::write("New matching vehicle detected for request " + std::to_string(work.request_id) +
             ": GUID low=" + std::to_string(result.Low) + ", high=" + std::to_string(result.High));
+        vehicle_paint::vehicle_spawned(result);
         if (!work.enter_when_ready && !work.unlock_when_ready) {
             finish(Text::SpawnDetected);
         } else {
