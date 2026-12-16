@@ -1,6 +1,7 @@
 #include "fitness_features.hpp"
 
 #include "fault_guard.hpp"
+#include "script_call.hpp"
 #include "game_features.hpp"
 #include "logger.hpp"
 #include "native_invoker.hpp"
@@ -30,13 +31,6 @@ namespace {
 constexpr const char* kGcCheckPattern =
     "48 8B 05 ?? ?? ?? ?? 48 89 1E 48 8D 88 FF FF 1F 00 48 39 D8 0F 96 C0 48 39 D9 0F 93 C1 "
     "20 C1 80 F9 01 75 ?? 48 2B 35 ?? ?? ?? ??";
-// kScriptCall locates script_call(thread, &{u32 off, u64 prog}, argc, args, ret, retc).
-// The 9-byte wildcard covers gs:[0x58], which runners may rewrite into a TLS thunk call.
-constexpr const char* kScriptCallPattern =
-    "41 57 41 56 41 54 56 57 55 53 48 83 EC 30 48 8B 41 08 48 89 CE "
-    "?? ?? ?? ?? ?? ?? ?? ?? ?? "
-    "4C 89 CB 44 89 C5 49 89 D6 44 8B B8 48 03 00 00";
-
 constexpr std::uint64_t kGetSkillTuningHash = 0x55413AD8FBD994C2ull;
 constexpr std::uint64_t kHasUnlockTagHash = 0xD0D3FDB70A5FEE95ull;
 constexpr std::uint32_t kLuciaStrengthUnlockTag = 0x8BC45883u;
@@ -78,10 +72,6 @@ constexpr std::size_t kTypeRecordVtableOffset = 0x58;
 constexpr std::size_t kTypeRecordVtableCountOffset = 0x7E;
 constexpr std::size_t kProgramNameHashOffset = 0x10;
 
-constexpr std::size_t kThreadStateOffset = 0x10;
-constexpr std::uint8_t kThreadStateRunning = 1;
-constexpr std::uint8_t kThreadStateDone = 2;
-
 struct CharacterSpec {
     const char* name;
     std::uint64_t ctrl_type_hash;
@@ -107,25 +97,15 @@ struct NativeCallFrame {
     std::uint32_t reserved;
 };
 
-struct ScriptFnRef {
-    std::uint32_t offset;
-    std::uint32_t pad;
-    std::uint64_t program;
-};
-
 using NativeHandlerFn = void (*)(NativeCallFrame*);
-using ScriptCallFn = void (*)(void*, ScriptFnRef*, std::uint32_t, const std::uint64_t*, std::uint64_t*, std::uint32_t);
 
 // Resolved engine targets.
 std::atomic<std::uintptr_t> g_young_space_global{};
 std::atomic<std::uintptr_t> g_old_space_global{};
-std::atomic<std::uintptr_t> g_script_call_addr{};
 std::atomic<std::uintptr_t> g_tuning_handler_addr{};
 
 std::atomic<bool> g_heap_available{};
-std::atomic<bool> g_script_call_available{};
 std::atomic<bool> g_multiplier_available{};
-std::atomic<bool> g_vm_suspect{};
 
 // GetSkillTuning hook state (installed/removed by menu thread or shutdown).
 std::atomic<NativeHandlerFn> g_original_tuning_handler{};
@@ -410,38 +390,6 @@ SkillTuningInfo query_unscaled_tuning(std::uint32_t char_hash, std::int32_t skil
     return out;
 }
 
-bool invoke_script_method(std::uintptr_t thread, const ScriptFnRef& fn,
-                          std::uint32_t argc, const std::uint64_t* args) noexcept {
-    const auto call_addr = g_script_call_addr.load(std::memory_order_acquire);
-    if (!call_addr || !thread || g_vm_suspect.load(std::memory_order_acquire)) return false;
-
-    std::uint8_t saved_state{};
-    if (!safe_read(thread + kThreadStateOffset, saved_state)) return false;
-
-    std::uint64_t ret_buf[4]{};
-    ScriptFnRef fn_copy = fn;
-    std::uint8_t after_state = 0;
-    const bool ok = fault_guard::guarded_with_cleanup([&] {
-        *reinterpret_cast<std::uint8_t*>(thread + kThreadStateOffset) = kThreadStateRunning;
-        reinterpret_cast<ScriptCallFn>(call_addr)(
-            reinterpret_cast<void*>(thread), &fn_copy, argc, args, ret_buf, 0);
-        after_state = *reinterpret_cast<std::uint8_t*>(thread + kThreadStateOffset);
-    }, [&] {
-        safe_write(thread + kThreadStateOffset, saved_state);
-    });
-
-    if (!ok || after_state != kThreadStateDone) {
-        g_vm_suspect.store(true, std::memory_order_release);
-        char msg[160];
-        std::snprintf(msg, sizeof(msg),
-            "Fitness: script_call did not return cleanly (ok=%d, state=%u); disabling script_call for this session.",
-            ok ? 1 : 0, static_cast<unsigned>(after_state));
-        gta6master_log::write(msg);
-        return false;
-    }
-    return true;
-}
-
 const char* skill_name(Skill skill) noexcept {
     switch (skill) {
         case Skill::Strength: return "Strength";
@@ -468,12 +416,9 @@ const char* toggle_name(Toggle toggle) noexcept {
 
 void prepare(std::uintptr_t image_base, std::uintptr_t text_start, std::uintptr_t text_end) noexcept {
     g_heap_available.store(false, std::memory_order_release);
-    g_script_call_available.store(false, std::memory_order_release);
     g_multiplier_available.store(false, std::memory_order_release);
-    g_vm_suspect.store(false, std::memory_order_release);
     g_young_space_global.store(0, std::memory_order_release);
     g_old_space_global.store(0, std::memory_order_release);
-    g_script_call_addr.store(0, std::memory_order_release);
     g_tuning_handler_addr.store(0, std::memory_order_release);
 
     if (!image_base || text_end <= text_start) return;
@@ -490,14 +435,6 @@ void prepare(std::uintptr_t image_base, std::uintptr_t text_start, std::uintptr_
                 g_old_space_global.store(old, std::memory_order_release);
                 g_heap_available.store(true, std::memory_order_release);
             }
-        }
-    }
-
-    if (const auto sc_pat = process_memory::parse_pattern(kScriptCallPattern)) {
-        const auto m = process_memory::find_matches(text_span, *sc_pat);
-        if (m.count == 1) {
-            g_script_call_addr.store(text_start + m.first, std::memory_order_release);
-            g_script_call_available.store(true, std::memory_order_release);
         }
     }
 
@@ -520,7 +457,7 @@ void prepare(std::uintptr_t image_base, std::uintptr_t text_start, std::uintptr_
     std::snprintf(msg, sizeof(msg),
         "Fitness runtime prepared: heap=%s, script_call=%s, multiplier_hook=%s.",
         g_heap_available.load() ? "ok" : "unavailable",
-        g_script_call_available.load() ? "ok" : "unavailable",
+        script_call::available() ? "ok" : "unavailable",
         g_multiplier_available.load() ? "ok" : "unavailable");
     gta6master_log::write(msg);
 }
@@ -628,8 +565,7 @@ CharacterSnapshot character_snapshot(int character) noexcept {
 bool level_up_available() noexcept {
     return native_invoker::ready() &&
         g_heap_available.load(std::memory_order_acquire) &&
-        g_script_call_available.load(std::memory_order_acquire) &&
-        !g_vm_suspect.load(std::memory_order_acquire) &&
+        script_call::usable() &&
         native_invoker::find_handler(kGetSkillTuningHash) != nullptr;
 }
 
@@ -733,7 +669,6 @@ bool increase_level(int character, Skill skill) {
         // Pass 2x req (clamped internally to req) so 0.75x hunger/fatigue penalty cannot leave a pass short.
         constexpr auto kMaxInt32 = (std::numeric_limits<std::int32_t>::max)();
         const std::int32_t pts = tuning.req <= (kMaxInt32 / 2) ? tuning.req * 2 : kMaxInt32;
-        const ScriptFnRef fn{code_off, 0, static_cast<std::uint64_t>(program)};
         const std::uint64_t args[3]{
             static_cast<std::uint64_t>(ctrl),
             static_cast<std::uint64_t>(static_cast<std::uint32_t>(pts)),
@@ -743,7 +678,8 @@ bool increase_level(int character, Skill skill) {
         for (int pass = 0; pass < passes; ++pass) {
             if (clear_cd.strip_strength_cooldown || clear_cd.strip_cardio_cooldown)
                 maintain_character_timers(save, clear_cd);
-            if (!invoke_script_method(thread, fn, argc, args)) {
+            if (script_call::invoke(thread, code_off, static_cast<std::uint64_t>(program), argc, args, "Fitness") !=
+                script_call::Result::Ok) {
                 refresh_snapshots();
                 return i18n::Text::ProgressFailed;
             }

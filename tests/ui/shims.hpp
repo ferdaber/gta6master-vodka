@@ -7,9 +7,9 @@
 // when the menu shows a live value, or when available() needs more than Native handlers (game
 // memory, code patterns) and the option would otherwise be greyed out in the "live" state.
 
+#include "../../src/builtin_cheats.hpp"
 #include "../../src/cheat_features.hpp"
 #include "../../src/fitness_features.hpp"
-#include "../../src/focus_lock.hpp"
 #include "../../src/game_features.hpp"
 #include "../../src/logger.hpp"
 #include "../../src/trainer_features.hpp"
@@ -37,6 +37,7 @@ inline std::optional<Position> current_target_position() {
 inline i18n::Text status() noexcept {
     return ui_preview::game_ready() ? i18n::Text::ModifiersApplied : i18n::Text::RuntimeStarting;
 }
+inline bool infinite_focus_available() noexcept { return ui_preview::game_ready(); }
 } // namespace shim_game_features
 
 namespace shim_trainer_features {
@@ -72,10 +73,13 @@ using namespace ::cheat_features;
 inline bool available() noexcept { return ui_preview::game_ready(); }
 } // namespace shim_cheat_features
 
-namespace shim_focus_lock {
-using namespace ::focus_lock;
-inline bool available() noexcept { return ui_preview::game_ready(); }
-} // namespace shim_focus_lock
+namespace shim_builtin_cheats {
+using namespace ::builtin_cheats;
+inline bool game_cheats_available() noexcept { return ui_preview::game_ready(); }
+inline bool vehicle_available() noexcept { return ui_preview::game_ready(); }
+inline bool toggle_available(Toggle) noexcept { return ui_preview::game_ready(); }
+inline bool action_available(Action) noexcept { return ui_preview::game_ready(); }
+} // namespace shim_builtin_cheats
 
 namespace shim_vehicle_spawn {
 using namespace ::vehicle_spawn;

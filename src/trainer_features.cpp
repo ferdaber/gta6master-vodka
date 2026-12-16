@@ -63,7 +63,10 @@ constexpr std::uint64_t delete_entity = 0x18DF83E9A16B15F6;
 constexpr std::uint64_t is_entity_a_ped = 0xD225B15A307E896E;
 constexpr std::uint64_t mod_add = 0xF8D9720AB9633C40, mod_remove = 0xBAF45734DD937C4E;
 constexpr std::uint64_t nitro_fill = 0xF8608BD96BB7A1E7;
-constexpr std::uint32_t nitro_category = 0xCF237743, nitro_part = 0x587B20F4;
+constexpr std::uint32_t nitro_part = 0x587B20F4;
+// Unlimited Nitrous, as the game's built-in cheat does it (script c3607fd5, f_0693a0 / f_068025 / f_068308).
+constexpr std::uint64_t has_nitro_capacity = 0xCAC43A3DF62352DD, nitro_state = 0xB45E11C68DBF9030,
+    vehicle_fuel_value = 0x27AF2B2CB362AC7B;
 constexpr std::uint64_t tracker_burst_check = 0x0522993D57192214;
 constexpr std::uint64_t tracker_tyre_fix = 0xE96DF8FD94B93678;
 constexpr std::uint32_t tracker_category = 0x8C570222;
@@ -147,10 +150,7 @@ struct TeleportUndo {
 } last_teleport;
 std::atomic<bool> has_teleport_undo{};
 struct Nitro {
-    Entity vehicle{};
-    std::uint32_t original{};
-    enum class Phase { Idle, Installing, Active, Restoring } phase{};
-    ULONGLONG submitted{};
+    Entity vehicle{};  // The vehicle the cheat's entry steps ran on; invalid while none.
 } nitro;
 
 template<class T> bool read(std::uintptr_t address, T& value) noexcept {
@@ -204,17 +204,6 @@ std::uintptr_t component(Entity guid, std::uintptr_t getter) noexcept {
         result = reinterpret_cast<std::uintptr_t (*)(std::uint32_t)>(game_image_base() + getter)(id);
     });
     return result;
-}
-bool vehicle_part(Entity guid, std::uint32_t category, std::uint32_t& part) noexcept {
-    const auto entity = resolve(guid);
-    std::uint32_t id{};
-    if (!read(entity ? entity + 0x9C : 0, id) || !component(guid, 0x04E681D0) ||
-        !executable(0x01244DC0)) return false;
-    return fault_guard::guarded([&] {
-        // Scarlett's accessor reads the part at +0x20, unlike the PS5 menu's +0x1C.
-        reinterpret_cast<void (*)(std::uint32_t*, std::uint32_t, std::uint32_t)>(
-            game_image_base() + 0x01244DC0)(&part, id, category);
-    });
 }
 enum class TrackerScan { Failed, Absent, Found, NotRemovable };
 struct TrackerPart { std::uint32_t id{}; bool removable{}; };
@@ -416,56 +405,32 @@ void tracker_tick(Ped ped, Entity vehicle) {
     invoke<void>(mod_remove, vehicle, tracker_removal.part);
     gta6master_log::write("Tracker removal retry sent. attempt=" + std::to_string(tracker_removal.attempts));
 }
+// Leaving the vehicle or switching off: the game's 0xB45E11C6(vehicle, true). The nitro part stays
+// installed, as in the game.
 void restore_nitro() {
-    if (nitro.phase == Nitro::Phase::Idle || nitro.phase == Nitro::Phase::Restoring) return;
-    if (!invoke<bool>(exists, nitro.vehicle) || nitro.original == nitro_part) { nitro = {}; return; }
-    invoke<void>(mod_remove, nitro.vehicle, nitro_part);
-    if (nitro.original) invoke<void>(mod_add, nitro.vehicle, nitro.original);
-    nitro.phase = Nitro::Phase::Restoring;
-    nitro.submitted = GetTickCount64();
-    gta6master_log::write("Original nitro part restoration requested.");
+    if (!nitro.vehicle.IsValid()) return;
+    if (invoke<bool>(exists, nitro.vehicle)) invoke<void>(nitro_state, nitro.vehicle, true);
+    gta6master_log::write("Unlimited Nitrous released the vehicle.");
+    nitro = {};
 }
 void nitro_tick(Entity vehicle) {
-    auto& wanted = desired[static_cast<std::size_t>(Toggle::Nitro)];
-    const auto now = GetTickCount64();
-    if (!wanted.load() || !(nitro.vehicle == vehicle)) restore_nitro();
-    if (nitro.phase == Nitro::Phase::Restoring) {
-        std::uint32_t actual{};
-        if (!invoke<bool>(exists, nitro.vehicle) ||
-            (now - nitro.submitted >= 100 && vehicle_part(nitro.vehicle, nitro_category, actual) && actual == nitro.original)) {
-            nitro = {};
-        } else if (now - nitro.submitted > 5000) {
-            gta6master_log::write("Nitro part restoration could not be confirmed; no retry submitted.");
-            game_features::report_status(Text::NitroFailed);
-            wanted.store(false);
-            nitro = {};
-        }
+    const bool wanted = desired[static_cast<std::size_t>(Toggle::Nitro)].load();
+    const bool present = vehicle.IsValid() && invoke<bool>(exists, vehicle);
+    if (nitro.vehicle.IsValid() && (!wanted || !present || !(nitro.vehicle == vehicle))) restore_nitro();
+    if (!wanted || !present) return;
+    if (!nitro.vehicle.IsValid()) {
+        // Entering a vehicle: the spec's steps 2a-2d.
+        if (!invoke<bool>(has_nitro_capacity, vehicle)) invoke<void>(mod_add, vehicle, nitro_part);
+        invoke<void>(nitro_fill, vehicle, 1.0f);
+        invoke<void>(nitro_state, vehicle, false);
+        invoke<void>(vehicle_fuel_value, vehicle, 1.0f);
+        nitro.vehicle = vehicle;
+        gta6master_log::write("Unlimited Nitrous applied to the current vehicle.");
+        game_features::report_status(Text::NitroApplied);
         return;
     }
-    if (!wanted.load() || !vehicle.IsValid() || !invoke<bool>(exists, vehicle)) return;
-    if (nitro.phase == Nitro::Phase::Idle) {
-        std::uint32_t original{};
-        if (!vehicle_part(vehicle, nitro_category, original)) return;
-        nitro = {vehicle, original, Nitro::Phase::Installing, now};
-        if (original != nitro_part) {
-            if (original) invoke<void>(mod_remove, vehicle, original);
-            invoke<void>(mod_add, vehicle, nitro_part);
-        }
-        game_features::report_status(Text::NitroPending);
-    }
-    std::uint32_t actual{};
-    if (vehicle_part(vehicle, nitro_category, actual) && actual == nitro_part) {
-        if (nitro.phase == Nitro::Phase::Installing) {
-            nitro.phase = Nitro::Phase::Active;
-            game_features::report_status(Text::NitroApplied);
-        }
-        // Verified handler 0x04A907B0 -> worker 0x04AA0F10: current = capacity * ratio.
-        invoke<void>(nitro_fill, vehicle, 1.0f);
-    } else if (nitro.phase == Nitro::Phase::Active || now - nitro.submitted > 5000) {
-        wanted.store(false);
-        restore_nitro();
-        game_features::report_status(Text::NitroFailed);
-    }
+    // Verified handler 0x04A907B0 -> worker 0x04AA0F10: current = capacity * ratio.
+    invoke<void>(nitro_fill, vehicle, 1.0f);
 }
 void restore_one(Toggle feature) {
     auto& state = applied[static_cast<std::size_t>(feature)];
@@ -937,8 +902,8 @@ bool available(Toggle feature) noexcept {
             tracker_burst_check, tracker_tyre_fix});
     case Toggle::Noclip: return handlers({current_vehicle, freeze, is_frozen, collision, collision_disabled,
         velocity, coordinates, move, heading_get, camera_rotation});
-    case Toggle::Nitro: return handlers({current_vehicle, mod_add, mod_remove, nitro_fill}) &&
-        executable(0x007BA630) && executable(0x04E681D0) && executable(0x01244DC0);
+    case Toggle::Nitro: return handlers({player, exists, current_vehicle, mod_add, nitro_fill, has_nitro_capacity,
+        nitro_state, vehicle_fuel_value}) && executable(0x007BA630) && executable(0x04E681D0);
     default: return false;
     }
 }
@@ -953,8 +918,8 @@ bool set_enabled(Toggle feature, bool value) {
         desired[index].store(value);
         if (!value) restore_one(feature);
         tick();
-        if (feature == Toggle::Nitro) return value ? (!desired[index].load() ? Text::NitroFailed :
-            nitro.phase == Nitro::Phase::Active ? Text::NitroApplied : Text::NitroPending) : Text::VehicleActionSent;
+        if (feature == Toggle::Nitro) return value ? (nitro.vehicle.IsValid() ? Text::NitroApplied : Text::NitroPending) :
+            Text::VehicleActionSent;
         if (feature == Toggle::Noclip && value)
             return applied[index].active ? Text::NoclipEnabled : Text::NoclipWaiting;
         if (feature == Toggle::InfiniteBreath && value)
@@ -1103,7 +1068,7 @@ void tick() {
 
     bool needed = false;
     for (std::size_t i = 0; i < count; ++i) needed |= desired[i].load() || applied[i].active;
-    needed |= nitro.phase != Nitro::Phase::Idle;
+    needed |= nitro.vehicle.IsValid();
     needed |= tracker_is_pending.load(std::memory_order_acquire);
     if (!needed) return;
     if (!ped.IsValid()) ped = invoke<Ped>(player, 0);

@@ -23,7 +23,7 @@ function(gta6master_mingw_fixups)
     # folders and PATH, so LoadLibraryW fails. --exclude-libs keeps winpthread's symbols out of
     # the DLL's auto-exports.
     foreach(target gta6master_module gta6master_app gta6master_cli victory-gta6master-test-host
-            gta6master_native_context_test gta6master_focus_lock_test gta6master_fault_guard_test)
+            gta6master_native_context_test gta6master_fault_guard_test)
         if(TARGET ${target})
             target_link_options(${target} PRIVATE -static-libgcc -static-libstdc++
                 -Wl,--exclude-libs,libwinpthread.a)

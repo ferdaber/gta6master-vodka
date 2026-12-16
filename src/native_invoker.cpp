@@ -2,7 +2,7 @@
 #include "logger.hpp"
 #include "process_memory.hpp"
 #include "game_features.hpp"
-#include "focus_lock.hpp"
+#include "script_call.hpp"
 #include "game_speed_hook.hpp"
 #include "fitness_features.hpp"
 #include "cheat_features.hpp"
@@ -445,8 +445,8 @@ bool initialize() {
         g_handler_count.store(0, std::memory_order_release);
         return false;
     }
-    focus_lock::prepare(image_base, g_runtime.text_start, g_runtime.text_end);
     game_speed_hook::prepare(image_base, g_runtime.text_start, g_runtime.text_end);
+    script_call::prepare(g_runtime.text_start, g_runtime.text_end);
     fitness_features::prepare(image_base, g_runtime.text_start, g_runtime.text_end);
     cheat_features::prepare(image_base, g_runtime.text_start, g_runtime.text_end);
     gta6master_log::write(game_speed_hook::available() ? "Frame timer code verified; game speeds above 1x are available." :
@@ -469,10 +469,6 @@ bool shutdown() {
         std::lock_guard queue_lock(g_queue_mutex);
         g_queue.clear();
     }
-    if (!focus_lock::disable_hook()) {
-        set_status(L"The Focus hook could not be disabled. The DLL must remain loaded.");
-        return false;
-    }
     if (!game_speed_hook::disable_hook()) {
         set_status(L"The game speed hook could not be disabled. The DLL must remain loaded.");
         return false;
@@ -494,7 +490,7 @@ bool shutdown() {
         g_hook_active.store(false, std::memory_order_release);
         unsigned idle_samples = 0;
         while (idle_samples < 10) {
-            if (g_active_hook_calls.load(std::memory_order_acquire) == 0 && focus_lock::idle() &&
+            if (g_active_hook_calls.load(std::memory_order_acquire) == 0 &&
                 game_speed_hook::idle() && fitness_features::idle() && cheat_features::idle()) {
                 ++idle_samples;
             } else {
@@ -506,10 +502,6 @@ bool shutdown() {
         const auto removed = MH_RemoveHook(reinterpret_cast<void*>(g_runtime.update_all));
         if (removed != MH_OK) {
             set_status(L"The script-update hook could not be removed. The DLL must remain loaded.");
-            return false;
-        }
-        if (!focus_lock::remove_hook()) {
-            set_status(L"The Focus hook could not be removed. The DLL must remain loaded.");
             return false;
         }
         if (!game_speed_hook::remove_hook()) {

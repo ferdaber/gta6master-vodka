@@ -96,6 +96,17 @@ bool remove_hook() noexcept;
 [[nodiscard]] bool toggle_enabled(Toggle toggle) noexcept;
 bool set_toggle(Toggle toggle, bool value) noexcept;
 
+// The located and validated cheat manager (c3607fd5:T829), for calling the game's own cheat handlers.
+struct Manager {
+    std::uintptr_t object{};   // Object start; VM field +N is at object + 8 + N.
+    std::uintptr_t program{};  // Program object of c3607fd5, as script_call wants it.
+    std::uint32_t flags{};     // VM +600 at the time of the call.
+};
+// Game script thread only. Revalidates the cached manager on every call (object header must still
+// name the T829 type record of program c3607fd5) and scans the heap when none is cached. Returns
+// false, with `failure` naming the step, when the manager cannot be used.
+bool locate_manager(Manager& out, const char*& failure, bool force_scan) noexcept;
+
 void tick();
 void shutdown();
 

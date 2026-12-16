@@ -39,6 +39,7 @@ Ask what the player is thinking about, not which source file implements it.
 | Player | The character right now: health, wanted level, movement, abilities, companions |
 | Vehicle | The current vehicle, and spawning and painting vehicles |
 | Weapons | Weapons, ammo and how weapons behave |
+| In-Game Cheats | The game's own cheats in one place: its cheat buttons, stackable switches, screen filters and vehicle spawns. An option that also has a home on another page is drawn on both with the same option id. |
 | Teleport | Moving to a place |
 | World | Everything around the player: time, weather, speed, traffic, nearby area, screen and audio |
 | Progress | What the story or the save remembers: ranks, profile, fitness, relationship, cash, built-in cheats |
@@ -47,7 +48,7 @@ Ask what the player is thinking about, not which source file implements it.
 
 - **Use an existing section** when its heading still describes everything in it afterwards.
 - **Add a section** when a group has its own purpose and several controls. Do not name a section after its only control.
-- **Add a category** only with the maintainer's agreement. Nine is already a full sidebar.
+- **Add a category** only with the maintainer's agreement. Ten is already a full sidebar.
 - **Moving something** that players know is a visible change: mention it in the PR's "What's new", and check whether a recent PR put it there on purpose.
 
 ## Which control to use

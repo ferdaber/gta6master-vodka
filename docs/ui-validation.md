@@ -24,7 +24,7 @@ They are in `build/ui/after` (and `build/ui/before`); `index.html` shows them al
 | `player-en.issues1.png`, ... | The same slices with the issues outlined in red |
 | `player-en.before-after1.png`, ... | Old on the left, new on the right |
 
-Options: `-Langs en,de,fr` or `-Langs all`, `-Scales 1,1.5,2`, `-States live,loading` (`loading` is the menu before the game is ready), `-Click "Category"` (clicks the control with that label first, to see an open list), `-Search "paint"` (text for the search page). Pages are the nine categories (`favorites`, `player`, `vehicle`, `weapons`, `teleport`, `world`, `progress`, `scripts`, `settings`) plus `search` and `recent`; `teleport` and `progress` were `map` and `attributes`, and Session and Logs now live on `settings`.
+Options: `-Langs en,de,fr` or `-Langs all`, `-Scales 1,1.5,2`, `-States live,loading` (`loading` is the menu before the game is ready), `-Click "Category"` (clicks the control with that label first, to see an open list), `-Search "paint"` (text for the search page). Pages are the ten categories (`favorites`, `player`, `vehicle`, `weapons`, `ingamecheats`, `teleport`, `world`, `progress`, `scripts`, `settings`) plus `search` and `recent`; `teleport` and `progress` were `map` and `attributes`, and Session and Logs now live on `settings`.
 
 ## What the checks find
 

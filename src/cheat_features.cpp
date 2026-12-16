@@ -628,6 +628,38 @@ void tick() {
     g_managed_unlock_all = unlock_all;
 }
 
+bool locate_manager(Manager& out, const char*& failure, bool force_scan) noexcept {
+    out = {};
+    failure = nullptr;
+    if (!g_heap_available.load(std::memory_order_acquire)) {
+        failure = "the GC heap globals were not found at startup";
+        return false;
+    }
+    if (!ensure_manager_located(force_scan) || !g_manager_obj) {
+        failure = "the cheat manager object was not found (not in Story Mode?)";
+        return false;
+    }
+    if (!validate_manager_obj(g_manager_obj)) {
+        failure = "the cached cheat manager no longer matches its type record";
+        g_manager_obj = 0;
+        return false;
+    }
+    std::uintptr_t program{};
+    std::uint32_t program_hash{};
+    if (!safe_read(g_cached_type_record + kTypeRecordProgramOffset, program) ||
+        !safe_read(program + kProgramNameHashOffset, program_hash) || program_hash != kCheatsProgramHash) {
+        failure = "the cheat manager's program is not c3607fd5";
+        return false;
+    }
+    std::uint32_t flags{};
+    if (!safe_read(g_manager_obj + kObjFlagsOffset, flags)) {
+        failure = "the cheat manager flags could not be read";
+        return false;
+    }
+    out = {g_manager_obj, program, flags};
+    return true;
+}
+
 void shutdown() {
     for (auto& t : g_toggles) t.store(false, std::memory_order_release);
     g_cleanup_requested.store(false, std::memory_order_release);
