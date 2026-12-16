@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      ignore_skip:
+        description: 'Publish even if the commit or PR contains [skip release]'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,8 +22,39 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  version:
+    name: Compute release version
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      publish: ${{ steps.version.outputs.publish }}
+      tag: ${{ steps.version.outputs.tag }}
+      previous: ${{ steps.version.outputs.previous }}
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Compute version
+        id: version
+        run: |
+          $scriptArgs = @('-Repo', '${{ github.repository }}', '-Sha', '${{ github.sha }}')
+          if ('${{ inputs.ignore_skip }}' -eq 'true') { $scriptArgs += '-IgnoreSkip' }
+          & ./tools/release-version.ps1 @scriptArgs
+
   build:
     name: Windows x64 Release
+    needs: version
+    if: always() && !cancelled() && (needs.version.result == 'success' || needs.version.result == 'skipped')
     runs-on: windows-2022
     timeout-minutes: 20
     defaults:
@@ -29,7 +66,13 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Configure
-        run: cmake -S . -B build/ci -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTING=OFF
+        run: |
+          $cmakeArgs = @('-S', '.', '-B', 'build/ci', '-G', 'Visual Studio 17 2022', '-A', 'x64', '-DBUILD_TESTING=OFF')
+          if ('${{ needs.version.outputs.publish }}' -eq 'true' -and '${{ needs.version.outputs.tag }}') {
+            $cmakeArgs += '-DGTA6MASTER_VERSION=${{ needs.version.outputs.tag }}'
+          }
+          & cmake @cmakeArgs
+          if ($LASTEXITCODE -ne 0) { throw "cmake configure failed" }
 
       - name: Build
         run: cmake --build build/ci --config Release --parallel
@@ -83,10 +126,9 @@ jobs:
 
   release:
     name: Publish release
-    needs: build
-    # Only main publishes. A merge that does not bump updater::current_version
-    # finds its release already there and stops after the version check.
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: [version, build]
+    # Only main publishes, unless skipped via [skip release] or already released.
+    if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -102,29 +144,22 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Check version
-        id: version
-        run: ./tools/release-version.ps1 -Repo '${{ github.repository }}'
-
       - name: Download package
-        if: steps.version.outputs.publish == 'true'
         uses: actions/download-artifact@v4
         with:
           name: gta6master-vodka-windows-x64
           path: dist
 
       - name: Write release notes
-        if: steps.version.outputs.publish == 'true'
         run: >
           ./tools/release-notes.ps1 -Repo '${{ github.repository }}' -Sha '${{ github.sha }}'
-          -Tag '${{ steps.version.outputs.tag }}' -PreviousTag '${{ steps.version.outputs.previous }}'
+          -Tag '${{ needs.version.outputs.tag }}' -PreviousTag '${{ needs.version.outputs.previous }}'
           -OutFile dist/notes.md
 
       - name: Publish release
-        if: steps.version.outputs.publish == 'true'
         run: |
           $ErrorActionPreference = 'Stop'
-          $tag = '${{ steps.version.outputs.tag }}'
+          $tag = '${{ needs.version.outputs.tag }}'
           gh release create $tag dist/gta6master-vodka-x64.zip --repo '${{ github.repository }}' `
             --target '${{ github.sha }}' --title $tag --notes-file dist/notes.md --latest
           if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }

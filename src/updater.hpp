@@ -10,10 +10,19 @@
 // Loader self-update from the GitHub releases of ferdaber/gta6master-vodka.
 namespace updater {
 
-// The release tag this build ships as. Set it to the new tag before building a release (see
-// CLAUDE.md). A build that installs a newer tag but still reports an older version here would
-// offer the same update again, so the loader skips that tag after such an update.
+// The release tag this build ships as. CI injects GTA6MASTER_VERSION automatically on release
+// builds; local and PR builds fall back to the default literal below. A build that installs a
+// newer tag but still reports an older version here would offer the same update again, so the
+// loader skips that tag after such an update.
+#ifdef GTA6MASTER_VERSION
+#define GTA6MASTER_VERSION_STR_(x) #x
+#define GTA6MASTER_VERSION_STR(x) GTA6MASTER_VERSION_STR_(x)
+inline constexpr wchar_t current_version[] = L"" GTA6MASTER_VERSION_STR(GTA6MASTER_VERSION);
+#undef GTA6MASTER_VERSION_STR
+#undef GTA6MASTER_VERSION_STR_
+#else
 inline constexpr wchar_t current_version[] = L"2026-12-15.4";
+#endif
 inline constexpr char package_name[] = "gta6master-vodka-x64.zip";
 
 struct Release {
