@@ -1,6 +1,13 @@
 cmake_minimum_required(VERSION 3.24)
 project(gta6master LANGUAGES C CXX)
 
+set(GTA6MASTER_VERSION "" CACHE STRING "Override updater::current_version (YYYY-MM-DD or YYYY-MM-DD.N)")
+if(NOT GTA6MASTER_VERSION STREQUAL "")
+    if(NOT GTA6MASTER_VERSION MATCHES "^[0-9]{4}-[0-9]{2}-[0-9]{2}(\\.[1-9][0-9]*)?$")
+        message(FATAL_ERROR "GTA6MASTER_VERSION ('${GTA6MASTER_VERSION}') must be YYYY-MM-DD or YYYY-MM-DD.N")
+    endif()
+endif()
+
 include(CTest)
 
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -72,6 +79,9 @@ add_library(gta6master_i18n STATIC src/i18n.cpp)
 target_link_libraries(gta6master_i18n PRIVATE advapi32)
 
 add_executable(gta6master_app WIN32 src/loader_gui.cpp src/updater.cpp src/app_icon.rc)
+if(NOT GTA6MASTER_VERSION STREQUAL "")
+    target_compile_definitions(gta6master_app PRIVATE "GTA6MASTER_VERSION=${GTA6MASTER_VERSION}")
+endif()
 set_target_properties(gta6master_app PROPERTIES OUTPUT_NAME gta6master)
 target_link_libraries(gta6master_app PRIVATE comctl32 shell32 winhttp bcrypt gta6master_i18n)
 add_executable(gta6master_cli src/loader.cpp src/app_icon.rc)

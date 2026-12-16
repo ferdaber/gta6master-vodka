@@ -27,8 +27,8 @@ Keep this list current when you add fork-only changes, because it is the checkli
 | Area | Files | Fork-only change |
 | --- | --- | --- |
 | Auto-updater source | `src/updater.cpp` (`latest_release_url`, `download_prefix`), `tests/updater.cpp` | Points at this repository's releases instead of upstream's. |
-| Version | `src/updater.hpp` (`current_version`) | Has its own release history (first fork version `2026-12-15`). See "Version numbers" below. |
-| Release automation | `.github/workflows/build.yml` (`release` job), `tools/release-version.ps1`, `tools/release-notes.ps1`, `.github/pull_request_template.md` | CI publishes releases. Upstream only builds and uploads an artifact. |
+| Version | `src/updater.hpp` (`current_version`), `CMakeLists.txt` (`GTA6MASTER_VERSION`) | Has its own release history (first fork version `2026-12-15`). CI injects `GTA6MASTER_VERSION` at compile time. See "Version numbers" below. |
+| Release automation | `.github/workflows/build.yml` (`version` & `release` jobs), `tools/release-version.ps1`, `tools/release-notes.ps1`, `.github/pull_request_template.md` | CI auto-computes the next date tag and publishes releases on merge to `main` (unless `[skip release]` is present). Upstream only builds and uploads an artifact. |
 | Map tab | `src/app.cpp`, `src/trainer_features.*`, `src/translations.inc`, `src/lang/*.inc` | "Disable water avoidance" and "Disable street-finding" switches for the waypoint teleport (registry `TeleportDisableWaterAvoidance` and `TeleportDisableStreetFinding`). |
 | Hotkeys | `src/hotkeys.*`, `tests/hotkeys.cpp`, `src/app.cpp` (`run`, `run_hotkey_action`, `draw_settings_tab`), `src/loader_gui.cpp` (`menu_hotkey_name`), `CMakeLists.txt`, `src/translations.inc`, `src/lang/*.inc` | Hotkey table with a None choice; optional keys for Change game speed, Clear wanted level and Bring the second character here (registry `GameSpeedHotkey`, `ClearWantedHotkey`, `BringSecondCharacterHotkey`); Page Up, Page Down and Numpad 0-9 added to the key list. |
 | Favorites autostart | `src/app.cpp` (`autostart_excluded_options`) | "Change game speed" is never switched on by "Turn on favorite options on startup", even when it is a favorite. More options can be added to the list. |
@@ -57,21 +57,21 @@ Upstream ships often (several releases a day at times), and most fixes land ther
 
 3. Resolve the usual conflicts:
    - `src/updater.cpp` and `tests/updater.cpp`: keep this repository's URLs (`ferdaber/gta6master-vodka`). Take any other upstream change to the updater.
-   - `src/updater.hpp`: see "Version numbers". Never take upstream's version as is if this repository has already released that tag.
+   - `src/updater.hpp`: keep the `GTA6MASTER_VERSION` `#ifdef` block so CI can inject the release tag at compile time. Take upstream's fallback literal or leave ours; it is only used for local/PR builds.
    - `src/translations.inc` and `src/lang/*.inc`: both sides append new keys at the end. Keep both blocks. Run `python tools/translations.py check` afterwards.
-   - `.github/workflows/build.yml`: keep the `release` job and its `permissions`. If upstream added files to `$packageFiles`, take them.
+   - `.github/workflows/build.yml`: keep the `version` and `release` jobs, their `permissions`, and the `-DGTA6MASTER_VERSION` configure step. If upstream added files to `$packageFiles`, take them.
    - `CLAUDE.md`: take upstream's code guidance and keep the fork's release section and pointers.
 
-4. Build and run the tests (see CLAUDE.md), then open the PR. If the sync should ship, bump the version in the same PR and fill in `## What's new`. If the PR body has no such bullets, the release notes list the commit subjects since the previous release, which for a sync means upstream's commit subjects.
+4. Build and run the tests (see CLAUDE.md), then open the PR. Merging to `main` will automatically compute the next date tag and publish a release with `## What's new` (or the commit subjects since the previous release). If the sync is non-functional and should not ship, add `[skip release]` to the PR title or body.
 
 ## Version numbers
 
 Tags are dates, `YYYY-MM-DD` or `YYYY-MM-DD.N` for later releases on the same day. The loader parses that exact format (`updater` tag ordering, covered by `tests/updater.cpp`), so a fork suffix such as `2026-12-15-ferdaber` is not possible.
 
-The versions of this repository and of upstream are independent: each loader only compares against releases of the repository it was built to check. The release job only requires the new version to be newer than this repository's latest release. In practice:
+The versions of this repository and of upstream are independent: each loader only compares against releases of the repository it was built to check. On every release build on `main`, `tools/release-version.ps1` automatically computes the next tag from the UTC date and the repository's latest release:
 
-- Use today's date for a release. If this repository already released today, add or bump `.N`.
-- After an upstream sync, if upstream's version is newer than this repository's latest release, you can take it, unless this repository already released that tag; then bump `.N`.
+- Uses today's UTC date (`YYYY-MM-DD`) if no release exists for today yet.
+- If a release already exists for today (or if the latest release has a future date due to timezone differences), increments `.N`.
 
 A user who installed upstream's ZIP keeps updating from upstream, and a user who installed this repository's ZIP keeps updating from here. Switching is a manual download of the other repository's ZIP once.
 
@@ -80,11 +80,11 @@ A user who installed upstream's ZIP keeps updating from upstream, and a user who
 The mechanics are in CLAUDE.md under "Release workflow". The following is not visible from the code:
 
 - **GitHub Actions had to be enabled by hand.** GitHub disables workflows on a new fork until the owner turns them on in the repository's Actions tab. If a push or PR shows no "Windows build" run, check that first.
-- **One workflow, two jobs.** `build` runs on every PR to `main`, on every push to `main` and on `workflow_dispatch`. `release` runs only on `main` for push and dispatch events, after `build`, and downloads the ZIP artifact that `build` produced. PR runs are cancelled when a newer commit arrives; runs on `main` are never cancelled, because they may be publishing.
+- **One workflow, three jobs.** `version` runs on `main` for push and `workflow_dispatch` events, checks for `[skip release]` (in the commit message or merged PR title/body), and computes the next `YYYY-MM-DD[.N]` tag. `build` runs on every PR to `main`, on every push to `main` and on `workflow_dispatch` (passing `-DGTA6MASTER_VERSION=<tag>` to CMake when publishing). `release` runs only when `version` sets `publish=true`, after `build`, and downloads the ZIP artifact that `build` produced. PR runs are cancelled when a newer commit arrives; runs on `main` are never cancelled, because they may be publishing.
 - **Releases are made by `github-actions[bot]`** with the workflow's `GITHUB_TOKEN` (`contents: write`). No personal token or secret is involved, and releases made this way do not start other workflows.
 - **CI builds with Visual Studio 2022** on `windows-2022`, while local builds use Visual Studio 18 (2026). A change that only compiles with the newer toolset fails CI.
 - **PowerShell exit codes.** The Actions `pwsh` shell fails a step when the script's last `$LASTEXITCODE` is non-zero, even if the script handled the error. The release scripts call `gh api` and expect some lookups to answer 404, so they must end with `exit 0`. The first release run failed for exactly this reason.
-- **Retrying a release.** Fix the cause, then re-run the workflow on `main` (Actions tab, "Run workflow"). Nothing is published twice: the version check stops when the release exists. A tag left without a release makes the check fail on purpose; delete that tag or bump the version.
+- **Retrying a release.** Fix the cause, then re-run the workflow on `main` (Actions tab, "Run workflow"). Nothing is published twice: if the commit is already the latest release, `publish` is `false`. To force a release on a commit whose PR/message had `[skip release]`, run `workflow_dispatch` with `ignore_skip` enabled.
 - **Binaries are not code-signed.** Windows SmartScreen and some antivirus products may warn about the ZIP's executables. Code signing has been considered but not set up.
 
 ## Repository settings
