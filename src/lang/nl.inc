@@ -722,3 +722,5 @@ TRANSLATION(FitnessMultiplierFailed, "De conditie-groeimultipliers konden niet w
 TRANSLATION(MoveSavedLocationUp, "Omhoog###move_saved_up")
 TRANSLATION(MoveSavedLocationDown, "Omlaag###move_saved_down")
 TRANSLATION(SavedLocationsReorderHint, "Sleep een locatie naar een andere om de lijst te herschikken.")
+TRANSLATION(CopyCoordinatesHotkey, "Toets: Huidige doelcoördinaten kopiëren")
+TRANSLATION(GoToCoordinatesHotkey, "Toets: Naar coördinaten gaan")

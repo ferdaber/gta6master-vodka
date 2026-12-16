@@ -722,3 +722,5 @@ TRANSLATION(FitnessMultiplierFailed, "フィットネス上昇倍率を有効に
 TRANSLATION(MoveSavedLocationUp, "上へ移動###move_saved_up")
 TRANSLATION(MoveSavedLocationDown, "下へ移動###move_saved_down")
 TRANSLATION(SavedLocationsReorderHint, "場所を別の場所へドラッグすると順番を並べ替えられます。")
+TRANSLATION(CopyCoordinatesHotkey, "「現在の対象の座標をコピー」キー")
+TRANSLATION(GoToCoordinatesHotkey, "「座標へ移動」キー")

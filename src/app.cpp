@@ -73,7 +73,8 @@ static_assert(hotkeys::kInsert == VK_INSERT && hotkeys::kHome == VK_HOME && hotk
 using hotkeys::HotkeyAction;
 // Settings tab labels, indexed by HotkeyAction. Action hotkeys are named "<option name> key".
 constexpr Text hotkey_labels[]{Text::MenuHotkeyPrimary, Text::MenuHotkeySecondary, Text::WaypointHotkey,
-    Text::GameSpeedHotkey, Text::ClearWantedHotkey, Text::BringSecondCharacterHotkey};
+    Text::GameSpeedHotkey, Text::ClearWantedHotkey, Text::BringSecondCharacterHotkey,
+    Text::CopyCoordinatesHotkey, Text::GoToCoordinatesHotkey};
 static_assert(std::size(hotkey_labels) == hotkeys::kActionCount);
 
 std::string utf8(const std::wstring& text) {
@@ -585,6 +586,7 @@ public:
             // Fitness gain multipliers: the GetSkillTuning hook also belongs to this thread.
             if (!fitness_features::apply_hook_request()) game_features::report_status(Text::FitnessMultiplierFailed);
             apply_autostart();
+            poll_coordinate_copy();
             const auto foreground = GetForegroundWindow();
             std::array<bool, hotkeys::kActionCount> pressed{};
             for (std::size_t i = 0; i < hotkeys::kActionCount; ++i) {
@@ -681,6 +683,55 @@ private:
             gta6master_log::write("Bring second character hotkey pressed.");
             game_features::bring_secondary_player(spawn_distance_);
             break;
+        case HotkeyAction::CopyCoordinates:
+            if (!game_features::coordinate_teleport_available()) {
+                gta6master_log::write("Copy coordinates hotkey: coordinate teleport is not available yet.");
+                break;
+            }
+            if (coordinate_copy_pending_) {
+                gta6master_log::write("Copy coordinates hotkey: a coordinate copy is already pending.");
+                break;
+            }
+            gta6master_log::write("Copy coordinates hotkey pressed.");
+            request_copy_coordinates();
+            break;
+        case HotkeyAction::GoToCoordinates:
+            poll_coordinate_copy();
+            if (!game_features::coordinate_teleport_available()) {
+                gta6master_log::write("Go to coordinates hotkey: coordinate teleport is not available yet.");
+                break;
+            }
+            if (coordinate_copy_pending_) {
+                gta6master_log::write("Go to coordinates hotkey: waiting for coordinate copy to finish.");
+                break;
+            }
+            gta6master_log::write("Go to coordinates hotkey pressed.");
+            game_features::teleport_current_target(coordinate_x_, coordinate_y_, coordinate_z_);
+            break;
+        }
+    }
+
+    void request_copy_coordinates() {
+        if (!game_features::coordinate_teleport_available() || coordinate_copy_pending_) return;
+        coordinate_copy_pending_ = true;
+        coordinate_copy_started_ = GetTickCount64();
+        game_features::refresh_current_target_position();
+    }
+
+    void poll_coordinate_copy() {
+        if (!coordinate_copy_pending_) return;
+        if (const auto position = game_features::current_target_position()) {
+            coordinate_x_ = position->x;
+            coordinate_y_ = position->y;
+            coordinate_z_ = position->z;
+            coordinate_copy_pending_ = false;
+            char msg[128]{};
+            std::snprintf(msg, sizeof(msg), "Copied target coordinates: %.1f, %.1f, %.1f.",
+                coordinate_x_, coordinate_y_, coordinate_z_);
+            gta6master_log::write(msg);
+        } else if (GetTickCount64() - coordinate_copy_started_ > 2000) {
+            coordinate_copy_pending_ = false;
+            gta6master_log::write("Copy target coordinates timed out.");
         }
     }
 
@@ -1157,16 +1208,6 @@ private:
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::TeleportQuick));
         const auto now = GetTickCount64();
-        if (coordinate_copy_pending_) {
-            if (const auto position = game_features::current_target_position()) {
-                coordinate_x_ = position->x;
-                coordinate_y_ = position->y;
-                coordinate_z_ = position->z;
-                coordinate_copy_pending_ = false;
-            } else if (now - coordinate_copy_started_ > 2000) {
-                coordinate_copy_pending_ = false;
-            }
-        }
         if (now >= next_location_load_) {
             location_file_error_ = !saved_locations::load(locations_);
             next_location_load_ = now + 1000;
@@ -1215,11 +1256,7 @@ private:
         ImGui::SliderFloat(text(Text::CoordinateY), &coordinate_y_, -20000.0f, 20000.0f, "%.1f");
         ImGui::SliderFloat(text(Text::CoordinateZ), &coordinate_z_, -500.0f, 5000.0f, "%.1f");
         ImGui::BeginDisabled(!game_features::coordinate_teleport_available() || coordinate_copy_pending_);
-        if (ImGui::Button(text(Text::CopyTargetCoordinates))) {
-            coordinate_copy_pending_ = true;
-            coordinate_copy_started_ = now;
-            game_features::refresh_current_target_position();
-        }
+        if (ImGui::Button(text(Text::CopyTargetCoordinates))) request_copy_coordinates();
         ImGui::SameLine();
         if (ImGui::Button(text(Text::ApplyCoordinates)))
             game_features::teleport_current_target(coordinate_x_, coordinate_y_, coordinate_z_);

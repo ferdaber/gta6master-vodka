@@ -722,3 +722,5 @@ TRANSLATION(FitnessMultiplierFailed, "تعذر تفعيل مضاعفات تقد�
 TRANSLATION(MoveSavedLocationUp, "نقل لأعلى###move_saved_up")
 TRANSLATION(MoveSavedLocationDown, "نقل لأسفل###move_saved_down")
 TRANSLATION(SavedLocationsReorderHint, "اسحب موقعًا فوق موقع آخر لإعادة ترتيب القائمة.")
+TRANSLATION(CopyCoordinatesHotkey, "مفتاح: نسخ إحداثيات الهدف الحالي")
+TRANSLATION(GoToCoordinatesHotkey, "مفتاح: الانتقال إلى الإحداثيات")
