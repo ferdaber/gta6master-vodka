@@ -113,6 +113,8 @@ bool stopping{};
 std::atomic<bool> teleport_active{};
 std::atomic<bool> water_avoidance_off{};
 std::atomic<bool> street_finding_off{};
+std::uint32_t teleport_finished{};
+Text teleport_last_result{Text::TeleportCancelled};
 std::atomic<bool> tracker_is_pending{};
 struct TrackerRemoval {
     Ped ped{};
@@ -140,8 +142,9 @@ struct Teleport {
     bool moved{};
     bool origin_valid{};
     bool undo{};
-    ULONGLONG started{}, placed{};
+    ULONGLONG started{}, placed{}, focused{};
     unsigned ready_samples{};
+    bool ground_found{};
 } teleport;
 struct TeleportUndo {
     Ped ped{};
@@ -518,6 +521,8 @@ void finish_teleport(Text result) {
     }
     invoke<void>(clear_focus);
     teleport = {};
+    teleport_last_result = result;
+    ++teleport_finished;
     teleport_active.store(false);
     game_features::report_status(result);
 }
@@ -829,7 +834,17 @@ void teleport_tick() {
         finish_teleport(Text::TeleportCancelled); return;
     }
     const auto now = GetTickCount64();
-    if (now - teleport.started > 12000) { finish_teleport(Text::TeleportTimedOut); return; }
+    if (now - teleport.started > 12000) {
+        char details[192];
+        std::snprintf(details, sizeof(details),
+            "Teleport to (%.2f, %.2f, %.2f) timed out: ground %s, collision ready samples %u.",
+            teleport.target.x, teleport.target.y, teleport.target.z,
+            !teleport.ground ? "not needed" : teleport.ground_found ? "found" : "never found",
+            teleport.ready_samples);
+        gta6master_log::write(details);
+        finish_teleport(Text::TeleportTimedOut);
+        return;
+    }
     if (teleport.moved) {
         if (now - teleport.placed < 100) return;
         const auto after = invoke<Vector3>(coordinates, target, true);
@@ -837,12 +852,19 @@ void teleport_tick() {
             after.z - teleport.target.z) < 5.0f ? Text::TeleportVerified : Text::TeleportCheckLogs);
         return;
     }
+    // The game can move the streaming focus back to the player while we wait (seen on the first
+    // teleport after loading a save, which then never loaded); keep pointing it at the target.
+    if (now - teleport.focused >= 1000) {
+        invoke<void>(focus, teleport.target, Vector3{});
+        teleport.focused = now;
+    }
     invoke<void>(collision_request, teleport.target);
     const float clearance = target == ped ? 0.5f : 1.0f;
     float ground_z{};
     if (teleport.ground) {
         const auto z = ground_height(teleport.target.x, teleport.target.y);
         if (!z) return;
+        teleport.ground_found = true;
         ground_z = *z;
         teleport.target.z = ground_z + clearance;
     }
@@ -1229,6 +1251,7 @@ bool undo_teleport(Ped ped, Entity entity) {
     result.ground = false;
     result.undo = true;
     result.started = GetTickCount64();
+    result.focused = result.started;
     teleport = result;
     invoke<void>(focus, result.target, Vector3{});
     invoke<void>(collision_request, result.target);
@@ -1248,6 +1271,7 @@ Text begin_teleport(Ped ped, Entity entity, Vector3 position, float heading, boo
     teleport.ground = ground;
     teleport.approach = ground && std::isfinite(approach) ? std::max(approach, 0.0f) : 0.0f;
     teleport.started = GetTickCount64();
+    teleport.focused = teleport.started;
     teleport.origin = invoke<Vector3>(coordinates, entity, true);
     teleport.origin_heading = invoke<float>(heading_get, entity);
     teleport.origin_valid = finite(teleport.origin) && std::isfinite(teleport.origin_heading);
@@ -1260,4 +1284,6 @@ bool cancel_teleport() {
     if (!ready() || !teleport_active.load()) return false;
     return queue([] { if (teleport_active.load()) finish_teleport(Text::TeleportCancelled); });
 }
+std::uint32_t teleport_finish_count() noexcept { return teleport_finished; }
+Text last_teleport_result() noexcept { return teleport_last_result; }
 } // namespace trainer_features

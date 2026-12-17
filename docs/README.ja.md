@@ -4,6 +4,11 @@
 
 Windows x64 向けの GTA VI シングルプレイヤー用トレーナーです。[vodka](https://github.com/skuza-oss/vodka)（larp）と [VIctory](https://github.com/Marvisak/VIctory) のランナーで動作し、Scarlett `1.0.2.1` ビルドに対応しています。[oakboat/gta6master](https://github.com/oakboat/gta6master) のフォークで、vodka 向けに調整しています。
 
+<p align="center">
+  <img src="images/menu-favorites.png" alt="お気に入り" width="49%">
+  <img src="images/menu-vehicle.png" alt="車両" width="49%">
+</p>
+
 ## クイックスタート
 
 1. `vodka.exe` を起動し、ストーリーモードを読み込みます。

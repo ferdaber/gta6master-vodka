@@ -6,6 +6,11 @@
 
 مدرب (Trainer) للعب الفردي في GTA VI على Windows x64، يعمل مع مشغّلَي [vodka](https://github.com/skuza-oss/vodka) (larp) و[VIctory](https://github.com/Marvisak/VIctory). وهو مخصص لإصدار Scarlett `1.0.2.1`. هذا المشروع نسخة متفرعة (fork) من [oakboat/gta6master](https://github.com/oakboat/gta6master) معدّلة لتعمل مع vodka.
 
+<p align="center">
+  <img src="images/menu-favorites.png" alt="المفضلة" width="49%">
+  <img src="images/menu-vehicle.png" alt="المركبة" width="49%">
+</p>
+
 ## البدء السريع
 
 1. شغّل `vodka.exe` وحمّل وضع القصة.
