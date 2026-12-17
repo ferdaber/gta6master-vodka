@@ -837,3 +837,4 @@ TRANSLATION(GameCheatSpawnRunning, "Un véhicule de cheat est déjà en cours d�
 TRANSLATION(GameCheatNeedsCall, "Nécessite l’appel de cheat du jeu, indisponible. Voir le journal.")
 TRANSLATION(AutoMinimizeLoader, "Réduire le loader après l’injection")
 TRANSLATION(SelectedLoadedAsMod, "PID {} : trainer chargé depuis le dossier de mods. Fermez le jeu pour le retirer.")
+TRANSLATION(PedSpawnOff, "La création de personnages n'est pas encore disponible : elle fait planter le jeu.")

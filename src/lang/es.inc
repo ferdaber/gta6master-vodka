@@ -837,3 +837,4 @@ TRANSLATION(GameCheatSpawnRunning, "Ya se está generando un vehículo de truco.
 TRANSLATION(GameCheatNeedsCall, "Requiere la llamada de trucos del juego, que no está disponible. Consulta el registro.")
 TRANSLATION(AutoMinimizeLoader, "Minimizar el loader después de inyectar")
 TRANSLATION(SelectedLoadedAsMod, "PID {}: trainer cargado desde la carpeta de mods. Cierra el juego para quitarlo.")
+TRANSLATION(PedSpawnOff, "Generar personas aún no está disponible: hace que el juego se cierre.")

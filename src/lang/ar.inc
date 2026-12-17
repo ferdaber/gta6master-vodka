@@ -837,3 +837,4 @@ TRANSLATION(GameCheatSpawnRunning, "جارٍ بالفعل إنشاء مركبة 
 TRANSLATION(GameCheatNeedsCall, "يحتاج إلى استدعاء الغشّ في اللعبة وهو غير متاح. راجع السجل.")
 TRANSLATION(AutoMinimizeLoader, "تصغير المُحمِّل بعد الحقن")
 TRANSLATION(SelectedLoadedAsMod, "PID {}: حُمّل المدرب من مجلد التعديلات. أغلق اللعبة لإزالته.")
+TRANSLATION(PedSpawnOff, "إنشاء الأشخاص غير متاح بعد: فهو يتسبب في تعطل اللعبة.")

@@ -534,6 +534,18 @@ void release_ped_spawn_model() noexcept {
     ped_spawn_work = {};
     ped_spawn_pending_state.store(false, std::memory_order_release);
 }
+// Person spawning is switched off: CREATE_PED crashes the game (in-game test, 21:48:30, fault at RVA
+// 0x0192D41A reading 0x148, then the deliberate crash at 0x029E0880 thirty seconds later). The
+// native at 0x0192D3C0 asks the active thread for its current program (vtable +0x20 = 0x03DD2E0,
+// which walks the frames from thread+0x48 and returns [frame+8]) and looks up a type index in that
+// program's type table (+0x144/+0x148). A borrowed thread with no script call on it has no
+// program, and the type index is a later CREATE_PED argument (handler 0x04BC8DC0 reads [args+0x60])
+// that we leave at 0. A real fix needs a real script frame of the right program AND that index;
+// only the story script e8bbb61c255327b4_48391b87 calls this native (3 uses). Until then no path
+// may reach CREATE_PED: spawn_ped, spawn_player_clone, begin_ped_spawn and ped_spawn_tick all stop
+// at this switch (Lua and the menu only call those). Deleting stays in place; with spawning off
+// there is nothing tracked to delete.
+constexpr bool kPedSpawnEnabled = false;
 enum class FrameResult { Ok, Refused, Faulted };
 // CREATE_PED and DELETE_ENTITY allocate script objects (heap at TLS+0x1470, null in our hook) and
 // register with the running script (they read the active thread's context id through RVA
@@ -577,6 +589,7 @@ FrameResult delete_in_frame(const std::vector<Ped>& peds, const char* what) {
     return in_story_frame(what, body);
 }
 Text begin_ped_spawn(std::uint64_t model, Ped ped) {
+    if (!kPedSpawnEnabled) return Text::PedSpawnOff;
     if (ped_spawn_faulted_state.load(std::memory_order_acquire)) return Text::PedSpawnFaulted;
     if (ped_spawn_pending_state.load(std::memory_order_acquire) || ped_spawn_work.active)
         return Text::PedSpawnBusy;
@@ -620,6 +633,10 @@ void remove_tracked_peds() noexcept {
         ", still present=" + std::to_string(spawned_peds.size()));
 }
 void ped_spawn_tick() {
+    if (!kPedSpawnEnabled) {
+        if (ped_spawn_work.active) release_ped_spawn_model();
+        return;
+    }
     if (!ped_spawn_work.active) return;
     const auto now = GetTickCount64();
     if (!(invoke<Ped>(player, 0) == ped_spawn_work.player) || !invoke<bool>(exists, ped_spawn_work.player)) {
@@ -1017,7 +1034,9 @@ bool remove_vehicle_tracker() {
         return Text::TrackerPending;
     });
 }
+bool ped_spawn_off() noexcept { return !kPedSpawnEnabled; }
 bool ped_spawn_available() noexcept {
+    if (!kPedSpawnEnabled) return false;
     return handlers({player, exists, coordinates, heading_get, model_is_ped, model_request,
         model_loaded, model_release, create_ped, delete_entity, is_entity_a_ped});
 }
@@ -1031,6 +1050,10 @@ std::size_t spawned_ped_count() noexcept {
     return spawned_ped_count_state.load(std::memory_order_acquire);
 }
 bool spawn_ped(std::string_view model_key_hex) {
+    if (!kPedSpawnEnabled) {
+        game_features::report_status(Text::PedSpawnOff);
+        return false;
+    }
     std::uint64_t model{};
     if (!parse_model_key(model_key_hex, model)) {
         game_features::report_status(Text::PedSpawnInvalidModelKey);
@@ -1050,6 +1073,10 @@ bool spawn_player_clone_available() noexcept {
     return ped_spawn_available() && handlers({model_get});
 }
 bool spawn_player_clone() {
+    if (!kPedSpawnEnabled) {
+        game_features::report_status(Text::PedSpawnOff);
+        return false;
+    }
     if (ped_spawn_blocked()) {
         game_features::report_status(Text::PedSpawnFaulted);
         return false;

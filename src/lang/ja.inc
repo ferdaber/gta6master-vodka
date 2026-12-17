@@ -837,3 +837,4 @@ TRANSLATION(GameCheatSpawnRunning, "チートの乗り物をすでに生成中�
 TRANSLATION(GameCheatNeedsCall, "ゲームのチート呼び出しが必要ですが、使用できません。ログを参照してください。")
 TRANSLATION(AutoMinimizeLoader, "注入後にローダーを最小化する")
 TRANSLATION(SelectedLoadedAsMod, "PID {}: トレーナーはmodsフォルダーから読み込まれています。外すにはゲームを終了してください。")
+TRANSLATION(PedSpawnOff, "人物の生成はまだ利用できません。ゲームがクラッシュします。")

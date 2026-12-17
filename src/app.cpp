@@ -2166,6 +2166,7 @@ private:
         if (ui_style::danger_button(text(Text::PedSpawnCleanup)))
             trainer_features::delete_spawned_peds();
         ImGui::EndDisabled();
+        if (trainer_features::ped_spawn_off()) help(text(Text::PedSpawnOff));
         hint(text(Text::PedSpawnHelp));
     }
 

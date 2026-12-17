@@ -873,3 +873,4 @@ MESSAGE(GameCheatSpawnRunning, "A cheat vehicle spawn is already running.", "已
 MESSAGE(GameCheatNeedsCall, "Needs the game's cheat call, which is unavailable. See the log.", "需要游戏的秘籍调用，目前不可用，请查看日志。")
 MESSAGE(AutoMinimizeLoader, "Minimize the loader after injecting", "注入后最小化加载器")
 MESSAGE(SelectedLoadedAsMod, "PID {}: Trainer loaded from the mods folder. Close the game to remove it.", "PID {}：修改器已从 mods 文件夹加载。关闭游戏即可移除。")
+MESSAGE(PedSpawnOff, "Spawning people is not available yet: it crashes the game.", "暂不支持生成人物：会导致游戏崩溃。")

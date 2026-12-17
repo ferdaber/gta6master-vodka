@@ -24,6 +24,8 @@ bool refill_armour();
 bool tracker_available() noexcept;
 bool tracker_pending() noexcept;
 bool remove_vehicle_tracker();
+// True while person spawning is switched off (CREATE_PED crashes the game); ped_spawn_available() is false then.
+bool ped_spawn_off() noexcept;
 bool ped_spawn_available() noexcept;
 bool spawn_ped(std::string_view model_key_hex);
 bool spawn_player_clone_available() noexcept;
