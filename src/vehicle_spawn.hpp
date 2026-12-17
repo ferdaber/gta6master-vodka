@@ -38,9 +38,16 @@ std::size_t runtime_catalog_count();
 bool refresh_runtime_catalog();
 [[nodiscard]] bool collect_nearby_vehicle_models_available() noexcept;
 bool collect_nearby_vehicle_models();
-bool spawn(std::size_t preset, float distance, bool enter_when_ready = false, bool unlock_when_ready = false);
+// True when the game's own cheat spawn placement can be used (see builtin_cheats::start_placed_spawn).
+bool game_placement_available() noexcept;
+// With game_placement the game picks the place and always seats the player, so the distance and
+// enter_when_ready are ignored. Trailers and trains have no driver's seat to be put in: they are
+// spawned ahead as without it.
+bool spawn(std::size_t preset, float distance, bool enter_when_ready = false, bool unlock_when_ready = false,
+    bool game_placement = false);
 // Model 0 copies the occupied or nearest vehicle's model.
-bool spawn_model(std::uint64_t model, float distance, bool enter_when_ready = false, bool unlock_when_ready = false);
+bool spawn_model(std::uint64_t model, float distance, bool enter_when_ready = false, bool unlock_when_ready = false,
+    bool game_placement = false);
 bool cancel();
 void tick(); // Script thread only.
 void shutdown(); // Script thread only; submitted requests remain owned by the game.

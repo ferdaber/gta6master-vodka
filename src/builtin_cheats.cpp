@@ -59,7 +59,9 @@ constexpr std::uint64_t kRepairPrepare = 0xE645C63385285F13;       // (vehicle, 
 constexpr ULONGLONG kReapplyMs = 750;
 
 enum class GameCheatKind { Plain, VehicleSpawn, WeatherVariantOne };
-Text run_game_cheat(const char* name, std::uint32_t offset, GameCheatKind kind = GameCheatKind::Plain);
+// placed_model (VehicleSpawn only): replaces the model the handler put in the spawn request.
+Text run_game_cheat(const char* name, std::uint32_t offset, GameCheatKind kind = GameCheatKind::Plain,
+                    std::uint64_t placed_model = 0);
 void tick_spawn_watch() noexcept;
 
 std::atomic<bool> g_enabled[kToggleCount]{};
@@ -92,7 +94,14 @@ struct SpawnWatch {
     ULONGLONG started{};
     ULONGLONG last_poll{};
     const char* name{};
+    bool placed{};          // started by start_placed_spawn
+    ULONGLONG in_state{};   // time in last_state, counted only while the polls keep coming
 } g_spawn_watch;
+// Result of the last placed spawn, until poll_placed_spawn takes it.
+struct PlacedResult {
+    PlacedSpawn status{PlacedSpawn::None};
+    Entity vehicle{};
+} g_placed;
 
 bool handlers(std::initializer_list<std::uint64_t> hashes) noexcept {
     if (!native_invoker::ready()) return false;
@@ -305,7 +314,7 @@ std::string hex(unsigned long long value) {
 
 // Runs one of the game's cheat handlers: handler(manager, true) through script_call. Script thread
 // only. Every step that fails stops with its own log line and a status message.
-Text run_game_cheat(const char* name, std::uint32_t offset, GameCheatKind kind) {
+Text run_game_cheat(const char* name, std::uint32_t offset, GameCheatKind kind, std::uint64_t placed_model) {
     const std::string label = std::string("game cheat '") + name + "' (f_" + hex(offset) + ")";
     auto stop = [&](const std::string& why, Text status) {
         note(label + " not run: " + why);
@@ -361,6 +370,9 @@ Text run_game_cheat(const char* name, std::uint32_t offset, GameCheatKind kind) 
         bool variant_restored{};
         std::int32_t spawn_state{-1};
         bool spawn_read{};
+        std::uint64_t placed_model{};
+        bool model_placed{};
+        bool spawn_withdrawn{};
     };
     auto fill_round = [](Round& r, script_call::CallSpec& spec) noexcept -> bool {
         cheat_features::Manager current;
@@ -390,7 +402,7 @@ Text run_game_cheat(const char* name, std::uint32_t offset, GameCheatKind kind) 
         spec.args[1] = 1;
         return true;
     };
-    auto after_round = [](Round& r, bool) noexcept {
+    auto after_round = [](Round& r, bool finished) noexcept {
         // Still inside the lock: r.object is valid here and nowhere else.
         if (!r.object) return;
         r.flags_read = mem_read(r.object + kManagerFlagsOffset, r.flags_after);
@@ -400,6 +412,22 @@ Text run_game_cheat(const char* name, std::uint32_t offset, GameCheatKind kind) 
             std::uintptr_t request = 0;
             r.spawn_read = mem_read(r.object + kManagerSpawnRequestOffset, request) && request >= 0x10000 &&
                            mem_read(request + kSpawnRequestStateOffset, r.spawn_state);
+            if (r.placed_model && finished && r.spawn_read) {
+                // The state machine first runs in a later script frame, so nothing has read the
+                // model yet. If it cannot be replaced, state 0 withdraws the request: the game's
+                // tick then only unregisters itself, and no Bulldozer appears.
+                SpawnRequestView view;
+                std::uint64_t written = 0;
+                view.state = r.spawn_state;
+                r.model_placed = mem_read(request + kSpawnRequestModelOffset, view.model) &&
+                                 mem_read(request + kSpawnRequestVariantOffset, view.variant) &&
+                                 mem_read(request + kSpawnRequestEnteredOffset, view.entered) &&
+                                 placement_request_fresh(view) &&
+                                 mem_write(request + kSpawnRequestModelOffset, r.placed_model) &&
+                                 mem_read(request + kSpawnRequestModelOffset, written) && written == r.placed_model;
+                if (!r.model_placed && view.state == 1)
+                    r.spawn_withdrawn = mem_write(request + kSpawnRequestStateOffset, std::int32_t{0});
+            }
         }
     };
     auto run_round = [&](Round& r, const char* caller) {
@@ -434,6 +462,7 @@ Text run_game_cheat(const char* name, std::uint32_t offset, GameCheatKind kind) 
     main_round.offset = offset;
     main_round.handler = true;
     main_round.kind = kind;
+    main_round.placed_model = placed_model;
     const auto result = run_round(main_round, "In-game cheats");
 
     std::string line = label + ": context=" + hex(context.context) + " id=" + std::to_string(context.id) + " root=" + hex(context.root_hash) +
@@ -443,9 +472,19 @@ Text run_game_cheat(const char* name, std::uint32_t offset, GameCheatKind kind) 
         note(line);
         return Text::GameCheatFailed;
     }
+    if (placed_model && !main_round.model_placed) {
+        note(line + "; the model could not be put in the spawn request" +
+             (main_round.spawn_withdrawn ? ", the request was withdrawn." : "."));
+        return Text::GameCheatFailed;
+    }
     if (kind == GameCheatKind::VehicleSpawn && main_round.spawn_read) {
         line += " spawn state=" + std::to_string(main_round.spawn_state);
-        g_spawn_watch = {true, main_round.spawn_state, GetTickCount64(), 0, name};
+        if (placed_model) line += " model=" + hex(placed_model);
+        // The game allows one spawn at a time, so a placed spawn still watched here has ended.
+        if (g_spawn_watch.active && g_spawn_watch.placed) g_placed = {PlacedSpawn::Lost, {}};
+        const auto now = GetTickCount64();
+        g_spawn_watch = {true, main_round.spawn_state, now, now, name, placed_model != 0, 0};
+        if (placed_model) g_placed = {PlacedSpawn::Running, {}};
     }
     note(line);
     return Text::CheatApplied;
@@ -453,11 +492,39 @@ Text run_game_cheat(const char* name, std::uint32_t offset, GameCheatKind kind) 
 
 // Polls the spawn state about every 100 ms. The request object can move with the GC, so its
 // pointer is read again from the validated manager on every poll and never kept.
+void end_spawn_watch(PlacedSpawn status, const Entity& vehicle = {}) noexcept {
+    if (g_spawn_watch.placed) g_placed = {status, vehicle};
+    g_spawn_watch = {};
+}
+
+// Moves a placed spawn out of a state it is stuck in, exactly as the game's own f_01242d does
+// (state, then the "entered" byte cleared), under the script VM lock so the request cannot move.
+void unstick_placed_spawn(std::int32_t from, std::int32_t to, const std::string& name) {
+    bool moved = false;
+    auto body = [&moved, from, to]() noexcept -> bool {
+        cheat_features::Manager manager;
+        const char* why = nullptr;
+        std::uintptr_t request = 0;
+        std::int32_t state = 0;
+        if (!cheat_features::revalidate_manager(manager, why) ||
+            !mem_read(manager.object + kManagerSpawnRequestOffset, request) || request < 0x10000 ||
+            !mem_read(request + kSpawnRequestStateOffset, state) || state != from) return false;
+        moved = mem_write(request + kSpawnRequestEnteredOffset, std::uint8_t{0}) &&
+                mem_write(request + kSpawnRequestStateOffset, to);
+        return moved;
+    };
+    const auto result = script_call::invoke_scope("In-game cheats (stuck spawn)", body);
+    note(name + "stuck in state " + std::to_string(from) + (moved ? ", moved to state " : ", could not be moved to state ") +
+         std::to_string(to) + " (" + script_call::describe(result) + ").");
+}
+
 void tick_spawn_watch() noexcept {
     if (!g_spawn_watch.active) return;
     const auto now = GetTickCount64();
-    if (now - g_spawn_watch.last_poll < 100) return;
+    const auto since_poll = now - g_spawn_watch.last_poll;
+    if (since_poll < 100) return;
     g_spawn_watch.last_poll = now;
+    g_spawn_watch.in_state += since_poll < 250 ? since_poll : 250;
     const std::string name = std::string("spawn '") + g_spawn_watch.name + "': ";
     const auto elapsed = now - g_spawn_watch.started;
     cheat_features::Manager manager;
@@ -466,26 +533,35 @@ void tick_spawn_watch() noexcept {
     std::int32_t state = -1;
     if (!cheat_features::locate_manager(manager, why, false)) {
         note(name + "watch ended, the manager could not be validated: " + (why ? why : "unknown") + ".");
-        g_spawn_watch.active = false;
+        end_spawn_watch(PlacedSpawn::Lost);
         return;
     }
     if (!mem_read(manager.object + kManagerSpawnRequestOffset, request) || request < 0x10000 ||
         !mem_read(request + kSpawnRequestStateOffset, state)) {
         note(name + "watch ended, the request state could not be read.");
-        g_spawn_watch.active = false;
+        end_spawn_watch(PlacedSpawn::Lost);
         return;
     }
     if (state != g_spawn_watch.last_state) {
         note(name + "state " + std::to_string(g_spawn_watch.last_state) + " -> " + std::to_string(state) + " after " +
              std::to_string(elapsed) + " ms.");
         g_spawn_watch.last_state = state;
+        g_spawn_watch.in_state = 0;
     }
     if (!spawn_running(state)) {
         note(name + "finished (state 0) after " + std::to_string(elapsed) + " ms.");
-        g_spawn_watch.active = false;
+        // The handle stays in the request until the next spawn clears it.
+        Entity vehicle{};
+        const bool read = !g_spawn_watch.placed || mem_read(request + kSpawnRequestVehicleOffset, vehicle);
+        end_spawn_watch(read ? PlacedSpawn::Finished : PlacedSpawn::Lost, vehicle);
     } else if (elapsed > 120000) {
         note(name + "still running after 120 s; no longer watched.");
-        g_spawn_watch.active = false;
+        end_spawn_watch(PlacedSpawn::Lost);
+    } else if (g_spawn_watch.placed) {
+        if (const auto next = unstick_spawn_state(state, g_spawn_watch.in_state)) {
+            unstick_placed_spawn(state, next, name);
+            g_spawn_watch.in_state = 0;
+        }
     }
 }
 
@@ -699,6 +775,23 @@ bool spawn_vehicle(std::size_t index) {
     });
 }
 
+bool start_placed_spawn(std::uint64_t model, Text& status) {
+    if (!model || !vehicle_available()) {
+        status = Text::GameCheatUnavailable;
+        return false;
+    }
+    g_placed = {};
+    status = run_game_cheat("any vehicle", kPlacementHandler, GameCheatKind::VehicleSpawn, model);
+    return g_placed.status == PlacedSpawn::Running;
+}
+
+PlacedSpawn poll_placed_spawn(Entity& vehicle) {
+    const auto result = g_placed;
+    if (result.status != PlacedSpawn::Running) g_placed = {};
+    vehicle = result.vehicle;
+    return result.status;
+}
+
 void tick() {
     if (g_stopping.load(std::memory_order_acquire)) return;
     tick_impl();
@@ -716,6 +809,7 @@ void shutdown() {
     g_filters_applied = 0;
     g_filters_ped = {};
     g_spawn_watch = {};
+    g_placed = {};
 }
 
 } // namespace builtin_cheats

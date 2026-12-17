@@ -2460,8 +2460,26 @@ private:
 
     bool favorites_tab_visible() const { return !favorites_.empty() || !vehicle_favorites_.empty(); }
 
+    // The game's own cheat spawn placement is on and can be used right now.
+    bool spawn_by_game() const { return spawn_game_placement_ && vehicle_spawn::game_placement_available(); }
+
+    // The spawn options, shared by the Vehicle and Favorites pages. The game's placement always seats
+    // the player, so "enter" then shows as on and cannot be changed.
+    std::vector<GridCell> spawn_option_cells(bool can_spawn) {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        const bool by_game = spawn_by_game();
+        spawn_seated_by_game_ = true;
+        return {check_cell(text(Text::SpawnGamePlacement), &spawn_game_placement_,
+                [this](bool on) { save_preference(L"SpawnGamePlacement", on ? 1u : 0u); },
+                can_spawn && vehicle_spawn::game_placement_available(), text(Text::SpawnGamePlacementTooltip)),
+            check_cell(text(Text::EnterSpawnedVehicle), by_game ? &spawn_seated_by_game_ : &spawn_enter_vehicle_,
+                nullptr, can_spawn && !by_game && vehicle_spawn::seat_available()),
+            check_cell(text(Text::SpawnUnlocked), &spawn_unlocked_, nullptr,
+                can_spawn && vehicle_spawn::unlocked_spawn_available())};
+    }
+
     // Favorites tab: one button per favorite vehicle, wrapped to the page width. Spawns with the
-    // Vehicle tab's distance, enter and unlocked settings.
+    // Vehicle tab's placement, distance, enter and unlocked settings.
     void draw_favorite_vehicles() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::FavoriteVehiclesSection));
@@ -2489,10 +2507,7 @@ private:
             ImGui::PopID();
         }
         group_gap();
-        option_grid({check_cell(text(Text::EnterSpawnedVehicle), &spawn_enter_vehicle_, nullptr,
-                can_spawn && vehicle_spawn::seat_available()),
-            check_cell(text(Text::SpawnUnlocked), &spawn_unlocked_, nullptr,
-                can_spawn && vehicle_spawn::unlocked_spawn_available())});
+        option_grid(spawn_option_cells(can_spawn));
         if (vehicle_spawn::busy()) {
             flow_begin();
             if (flow_button(text(Text::StopVehicleSpawn))) vehicle_spawn::cancel();
@@ -2500,7 +2515,9 @@ private:
     }
 
     void spawn_vehicle_model(std::uint64_t model) {
-        if (!vehicle_spawn::spawn_model(model, spawn_distance_, spawn_enter_vehicle_, spawn_unlocked_)) return;
+        const bool by_game = spawn_by_game();
+        if (!vehicle_spawn::spawn_model(model, spawn_distance_, spawn_enter_vehicle_ && !by_game, spawn_unlocked_,
+                by_game)) return;
         if (!model) return;
         recent_vehicles_.erase(std::remove(recent_vehicles_.begin(), recent_vehicles_.end(), model),
             recent_vehicles_.end());
@@ -2609,6 +2626,7 @@ private:
         if (const auto value = load(L"PaintSecondary"); value && *value <= 0xFFFFFF) set_paint(paint_secondary_, *value);
         if (const auto value = load(L"PaintSecondaryEnabled")) paint_secondary_enabled_ = *value != 0;
         if (const auto value = load(L"PaintSpawnedVehicles")) paint_spawned_ = *value != 0;
+        if (const auto value = load(L"SpawnGamePlacement")) spawn_game_placement_ = *value != 0;
         sync_spawn_paint();
     }
 
@@ -2820,7 +2838,8 @@ private:
         readouts_end();
         const bool spawn_ready = vehicle_spawn::available() && !vehicle_spawn::busy() && !vehicle_spawn::unlock_pending();
         flow_begin();
-        if (flow_button(text(Text::SpawnVehicle), spawn_ready && spawn_model_)) spawn_vehicle_model(spawn_model_);
+        if (flow_button(text(spawn_by_game() ? Text::SpawnVehicleByGame : Text::SpawnVehicle), spawn_ready && spawn_model_))
+            spawn_vehicle_model(spawn_model_);
         if (spawn_model_) {
             const bool favorite = is_vehicle_favorite(spawn_model_);
             if (flow_button(text(favorite ? Text::SpawnFavoriteRemoveSelected : Text::SpawnFavoriteAddSelected), spawn_ready))
@@ -2830,12 +2849,9 @@ private:
         if (vehicle_spawn::busy() && flow_button(text(Text::StopVehicleSpawn))) vehicle_spawn::cancel();
         hint(text(Text::SpawnHelp));
         group_gap();
-        option_grid({check_cell(text(Text::EnterSpawnedVehicle), &spawn_enter_vehicle_, nullptr,
-                spawn_ready && vehicle_spawn::seat_available()),
-            check_cell(text(Text::SpawnUnlocked), &spawn_unlocked_, nullptr,
-                spawn_ready && vehicle_spawn::unlocked_spawn_available())});
+        option_grid(spawn_option_cells(spawn_ready));
         group_gap();
-        ImGui::BeginDisabled(!spawn_ready);
+        ImGui::BeginDisabled(!spawn_ready || spawn_by_game());
         ImGui::SliderFloat(text(Text::SpawnDistance), &spawn_distance_, 1.0f, 50.0f, "%.0f");
         ImGui::EndDisabled();
         help(text(Text::SpawnSpecialHelp));
@@ -3933,6 +3949,8 @@ private:
     float vehicle_steer_bias_{};
     bool spawn_enter_vehicle_{};
     bool spawn_unlocked_{};
+    bool spawn_game_placement_{};
+    bool spawn_seated_by_game_{true}; // What the greyed-out "enter" box shows with the game's placement.
     int speed_unit_{1};
     hotkeys::Bindings hotkeys_{hotkeys::resolve({})};
     bool close_requested_{}; // Set by the X button in draw(), handled by run().

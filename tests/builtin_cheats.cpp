@@ -111,6 +111,39 @@ int main() {
     CHECK(kManagerSpawnRequestOffset == 32);
     CHECK(kManagerVariantOffset == 136);
     CHECK(kSpawnRequestStateOffset == 112);
+    CHECK(kSpawnRequestModelOffset == 24);
+    CHECK(kSpawnRequestVariantOffset == 32);
+    CHECK(kSpawnRequestVehicleOffset == 36);
+    CHECK(kSpawnRequestEnteredOffset == 116);
+
+    // Placing any model: the Bulldozer's handler is the template, and the model may only be
+    // replaced while the request is exactly as that handler leaves it.
+    CHECK(kPlacementHandler == 0x09A936u);
+    CHECK(std::any_of(kVehicleCheats.begin(), kVehicleCheats.end(), [](const VehicleCheat& cheat) {
+        return cheat.handler == kPlacementHandler && cheat.model == kPlacementHandlerModel;
+    }));
+    const SpawnRequestView fresh{0xDB4399E43A1C19DEull, 0, 1, 0};
+    CHECK(placement_request_fresh(fresh));
+    for (std::int32_t state : {0, 2, 6, 9, -1}) {
+        auto other = fresh;
+        other.state = state;
+        CHECK(!placement_request_fresh(other));
+    }
+    auto changed = fresh;
+    changed.entered = 1;  // the state machine has already run
+    CHECK(!placement_request_fresh(changed));
+    changed = fresh;
+    changed.variant = 0xC1E908D2u;  // another cheat's request
+    CHECK(!placement_request_fresh(changed));
+    changed = fresh;
+    changed.model = 0x4892BE1F9E76DE37ull;
+    CHECK(!placement_request_fresh(changed));
+
+    // Stuck spawns: only the states that depend on the model, and never before the limit.
+    CHECK(unstick_spawn_state(6, 29999) == 0 && unstick_spawn_state(6, 30000) == 9);
+    CHECK(unstick_spawn_state(7, 9999) == 0 && unstick_spawn_state(7, 10000) == 8);
+    CHECK(unstick_spawn_state(8, 14999) == 0 && unstick_spawn_state(8, 15000) == 9);
+    for (std::int32_t state : {-1, 0, 1, 2, 3, 4, 5, 9, 10}) CHECK(unstick_spawn_state(state, 600000) == 0);
 
     // Handler offsets from the spec.
     CHECK(kCheatsProgramHash == 0xC3607FD5u);
