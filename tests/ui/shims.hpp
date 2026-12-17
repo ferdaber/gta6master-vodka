@@ -79,6 +79,7 @@ inline bool game_cheats_available() noexcept { return ui_preview::game_ready(); 
 inline bool vehicle_available() noexcept { return ui_preview::game_ready(); }
 inline bool toggle_available(Toggle) noexcept { return ui_preview::game_ready(); }
 inline bool action_available(Action) noexcept { return ui_preview::game_ready(); }
+inline bool slot_cheats_available() noexcept { return ui_preview::game_ready(); }
 } // namespace shim_builtin_cheats
 
 namespace shim_vehicle_spawn {

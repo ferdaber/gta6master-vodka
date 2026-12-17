@@ -121,7 +121,8 @@ enum class Option {
     CheatNoFallDamage, CheatIncendiaryAmmo, CheatExplosiveShotgun,
     CheatFilter00, CheatFilter01, CheatFilter02, CheatFilter03, CheatFilter04, CheatFilter05, CheatFilter06,
     CheatFilter07, CheatFilter08, CheatFilter09, CheatFilter10, CheatFilter11, CheatFilter12, CheatFilter13,
-    CheatFilter14, CheatFilter15, Count
+    CheatFilter14, CheatFilter15,
+    CheatAttackForce, CheatVehicleForce, CheatExplodingBalls, CheatExplodingBottles, Count
 };
 
 struct OptionSpec {
@@ -155,6 +156,10 @@ using wf::RandomWorldFeature;
     {option, id, label, [] { return builtin_cheats::toggle_available(toggle); }, \
         [] { return builtin_cheats::toggle_enabled(toggle); }, \
         [](bool value) { return builtin_cheats::set_toggle(toggle, value); }}
+#define SLOT_CHEAT_TOGGLE(option, id, label, cheat) \
+    {option, id, label, [] { return builtin_cheats::slot_cheats_available(); }, \
+        [] { return builtin_cheats::slot_cheat_shown(cheat); }, \
+        [](bool value) { return builtin_cheats::set_slot_cheat(cheat, value); }}
 #define BUILTIN_CHEAT_FILTER(n, number) \
     BUILTIN_CHEAT_TOGGLE(Option::CheatFilter##n, "cheat_filter_" #n, Text::CheatFilter##n, \
         builtin_cheats::filter_toggle(number))
@@ -308,6 +313,15 @@ constexpr OptionSpec option_specs[]{
     BUILTIN_CHEAT_FILTER(09, 9), BUILTIN_CHEAT_FILTER(10, 10), BUILTIN_CHEAT_FILTER(11, 11),
     BUILTIN_CHEAT_FILTER(12, 12), BUILTIN_CHEAT_FILTER(13, 13), BUILTIN_CHEAT_FILTER(14, 14),
     BUILTIN_CHEAT_FILTER(15, 15),
+    // The four slot cheats: at most one is on; ticking another one switches (src/builtin_cheats.cpp).
+    SLOT_CHEAT_TOGGLE(Option::CheatAttackForce, "cheat_attack_force", Text::CheatAttackForce,
+        builtin_cheats::SlotCheat::AttackForce),
+    SLOT_CHEAT_TOGGLE(Option::CheatVehicleForce, "cheat_vehicle_force", Text::CheatVehicleForce,
+        builtin_cheats::SlotCheat::VehicleForce),
+    SLOT_CHEAT_TOGGLE(Option::CheatExplodingBalls, "cheat_exploding_balls", Text::CheatExplodingBalls,
+        builtin_cheats::SlotCheat::ExplodingBalls),
+    SLOT_CHEAT_TOGGLE(Option::CheatExplodingBottles, "cheat_exploding_bottles", Text::CheatExplodingBottles,
+        builtin_cheats::SlotCheat::ExplodingBottles),
 };
 
 #undef TRAINER_TOGGLE
@@ -315,6 +329,7 @@ constexpr OptionSpec option_specs[]{
 #undef RANDOM_WORLD_TOGGLE
 #undef BUILTIN_CHEAT_TOGGLE
 #undef BUILTIN_CHEAT_FILTER
+#undef SLOT_CHEAT_TOGGLE
 
 constexpr bool option_specs_ordered() {
     if (std::size(option_specs) != static_cast<std::size_t>(Option::Count)) return false;
@@ -336,6 +351,13 @@ constexpr bool autostart_allowed(Option option) {
         std::end(autostart_excluded_options);
 }
 static_assert(!autostart_allowed(Option::GameSpeed));
+
+// The four slot cheats exclude each other: autostart turns on only the first of them in the
+// favorites order, so it never switches between them.
+constexpr bool is_slot_cheat_option(Option option) {
+    return option == Option::CheatAttackForce || option == Option::CheatVehicleForce ||
+        option == Option::CheatExplodingBalls || option == Option::CheatExplodingBottles;
+}
 
 // Menu tabs in display order. Search results and jumps refer to tabs by this value.
 // Menu categories in display order (the sidebar rows). Search results and jumps refer to them by this value;
@@ -1022,10 +1044,20 @@ private:
                 RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS)
             favorites_autostart_ = value != 0;
         if (favorites_autostart_) {
+            // Of the slot cheats only the first allowed favorite is started.
+            std::vector<Option> allowed;
             for (const auto option : favorites_) {
-                if (autostart_allowed(option)) autostart_pending_.push_back({option});
+                if (autostart_allowed(option)) allowed.push_back(option);
                 else gta6master_log::write(std::string("Favorites auto-start skips ") + option_spec(option).id +
                     ": this option is never turned on at startup.");
+            }
+            std::unique_ptr<bool[]> is_slot(new bool[allowed.size() + 1]()), keep(new bool[allowed.size() + 1]());
+            for (std::size_t i = 0; i < allowed.size(); ++i) is_slot[i] = is_slot_cheat_option(allowed[i]);
+            builtin_cheats::autostart_slot_filter(is_slot.get(), keep.get(), allowed.size());
+            for (std::size_t i = 0; i < allowed.size(); ++i) {
+                if (keep[i]) autostart_pending_.push_back({allowed[i]});
+                else gta6master_log::write(std::string("Favorites auto-start skips ") + option_spec(allowed[i]).id +
+                    ": only one of the force and exploding cheats can be on, and an earlier favorite is one of them.");
             }
             if (!autostart_pending_.empty())
                 gta6master_log::write("Favorites auto-start: " + std::to_string(autostart_pending_.size()) +
@@ -3179,17 +3211,28 @@ private:
         }
     }
 
-    // The four force and exploding cheats need a method that does not exist yet.
-    void draw_cheats_unavailable() {
+    // The four cheats that use the game's single active-cheat slot: at most one is ticked, and
+    // ticking another one switches. The status line says why one is not on or not off yet.
+    void draw_cheats_slot() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
-        section(text(Text::CheatSecUnavailable));
-        bool off = false; // Never changes: the boxes are disabled.
-        std::vector<GridCell> cells;
-        for (const auto label : {Text::CheatAttackForce, Text::CheatVehicleForce, Text::CheatExplodingBalls,
-                Text::CheatExplodingBottles})
-            cells.push_back(check_cell(text(label), &off, nullptr, false));
-        option_grid(cells);
-        help(text(Text::CheatUnavailableHint));
+        section(text(Text::CheatSecSlot));
+        Text status = Text::Count;
+        switch (builtin_cheats::slot_status()) {
+        case builtin_cheats::SlotStatus::GameCheatActive: status = Text::SlotCheatGameActive; break;
+        case builtin_cheats::SlotStatus::Paused: status = Text::SlotCheatPaused; break;
+        case builtin_cheats::SlotStatus::WaitingForBalls: status = Text::SlotCheatWaitingBalls; break;
+        case builtin_cheats::SlotStatus::NoSaveGuard: status = Text::SlotCheatNoSaveGuard; break;
+        case builtin_cheats::SlotStatus::PenaltyApplied: status = Text::SlotCheatPenalty; break;
+        case builtin_cheats::SlotStatus::CallsOff: status = Text::SlotCheatCallsOff; break;
+        case builtin_cheats::SlotStatus::Idle: break;
+        }
+        if (status != Text::Count) {
+            readout("%s", text(status));
+            readouts_end();
+        }
+        option_grid({cell(Option::CheatAttackForce), cell(Option::CheatVehicleForce), cell(Option::CheatExplodingBalls),
+            cell(Option::CheatExplodingBottles)});
+        help(text(Text::CheatSlotHint));
     }
 
     // The three button-combo options are drawn only here (they used to be on the Progress page too).
@@ -3211,7 +3254,7 @@ private:
         draw_cheats_world();
         draw_cheats_filters();
         draw_cheats_spawn();
-        draw_cheats_unavailable();
+        draw_cheats_slot();
         draw_cheats_combo();
     }
 

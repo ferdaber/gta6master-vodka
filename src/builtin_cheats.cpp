@@ -451,6 +451,852 @@ Text run_game_cheat(const char* name, std::uint32_t offset, GameCheatKind kind) 
     return Text::CheatApplied;
 }
 
+// ---- Slot cheats (Attack Force, Vehicle Force, Exploding Balls, Exploding Bottles) ----------------
+// Spec: re-kit/reports/slot-cheats-re-report.md, sections 4 and 7. Everything below runs on the game
+// script thread, except the atomics the menu reads and writes.
+
+// Guarded reads for resolve_cheat_statics.
+class ProcessReader final : public script_context::MemoryReader {
+public:
+    bool read(std::uintptr_t address, void* out, std::size_t size) const noexcept override {
+        return address >= 0x10000 && !process_memory::read(address, {static_cast<char*>(out), size});
+    }
+};
+
+std::atomic<SlotCheat> g_slot_desired{SlotCheat::None};    // menu: the wanted cheat
+std::atomic<SlotCheat> g_slot_owned_view{SlotCheat::None}; // mirror of g_slot.owned for the menu
+std::atomic<SlotStatus> g_slot_status{SlotStatus::Idle};
+std::atomic<bool> g_slot_balls_waiting{};                  // Balls is waiting to go off
+
+constexpr ULONGLONG kSlotContextRefreshMs = 5000;
+constexpr ULONGLONG kSlotManagerLostGiveUpMs = 30000;
+constexpr ULONGLONG kSlotRetryMs = 2000;
+
+struct SlotState {
+    SlotCheat owned{SlotCheat::None};  // the slot holds this cheat's ID because we wrote it
+    std::uintptr_t owned_object{};     // manager address when we switched on (GC move / replacement check)
+    ULONGLONG on_since{};
+    bool suspended{};                  // the game suspended cheats while ours was on
+    bool af_cleanup_done{};
+    std::uint32_t guard_id{};          // the ID whose copy in static 0x224 is zeroed
+    bool prev_flags_known{};
+    std::uint32_t prev_flags{};
+    bool prev_keep_saving{};
+    ULONGLONG lost_since{};
+    bool moved_logged{};
+    // Exploding Balls off
+    ULONGLONG balls_wait_since{};
+    ULONGLONG armed_empty_since{};
+    BallsOff balls_last{BallsOff::Now};
+    // Context cache (the context search walks the whole script table)
+    std::uintptr_t context{};
+    ULONGLONG context_checked{};
+    // Throttles
+    ULONGLONG next_off_attempt{};
+    ULONGLONG next_guard_log{};
+    ULONGLONG next_idle_poll{};
+    bool calls_off_logged{};
+    bool penalty_warned{};
+} g_slot;
+
+// What one look at the manager and the statics found. Plain guarded reads, no allocation.
+struct SlotSnapshot {
+    bool manager_valid{};
+    cheat_features::Manager manager{};
+    std::uint32_t slot{};
+    CheatStatics statics{};
+    std::uint8_t static_suspended{};
+    std::uint32_t saved_id{};
+};
+
+std::string slot_hex(std::uint32_t value) { return hex(value); }
+
+// The main story context, cached. The search walks the script table, so it runs at most every 5 s
+// unless `force` is set.
+std::uintptr_t slot_context(bool force) noexcept {
+    const auto now = GetTickCount64();
+    if (!force && g_slot.context && now - g_slot.context_checked < kSlotContextRefreshMs) return g_slot.context;
+    g_slot.context_checked = now;
+    g_slot.context = native_invoker::find_script_context_for_programs({kCheatsProgramHash, kGamemodesProgramHash}).context;
+    return g_slot.context;
+}
+
+SlotSnapshot read_slot_snapshot(std::uintptr_t context) noexcept {
+    SlotSnapshot s;
+    const char* why = nullptr;
+    s.manager_valid = cheat_features::revalidate_manager(s.manager, why) &&
+        mem_read(s.manager.object + kManagerSlotOffset, s.slot);
+    s.statics = resolve_cheat_statics(ProcessReader{}, context, s.manager_valid ? s.manager.program : 0);
+    if (s.statics.ok && (!mem_read(s.statics.address(kStaticSuspended), s.static_suspended) ||
+                         !mem_read(s.statics.address(kStaticSavedId), s.saved_id))) {
+        s.statics.ok = false;
+        s.statics.failure = "the suspend statics could not be read";
+    }
+    return s;
+}
+
+// Logs the resolved statics once per distinct context, root, record and address (rule 3).
+void log_statics(std::uintptr_t context, const CheatStatics& s) {
+    static std::uintptr_t last_context{}, last_root{}, last_record{}, last_address{};
+    static const char* last_failure{};
+    if (s.ok) {
+        const auto address = s.address(kStaticSavedId);
+        if (context == last_context && s.root == last_root && s.record == last_record && address == last_address) return;
+        last_context = context;
+        last_root = s.root;
+        last_record = s.record;
+        last_address = address;
+        last_failure = nullptr;
+        note("slot cheats: suspend protection resolved: context=" + hex(context) + " root=" + hex(s.root) + " (hash " +
+             hex(s.root_hash) + ") statics=" + hex(s.statics) + " record " + std::to_string(s.record_index) + " at " +
+             hex(s.record) + " program=" + hex(s.program) + " base=" + hex(s.base) +
+             (s.size_checked ? " (size 0x498 checked)" : " (last record, size not checked)") + " static 0x224 at " +
+             hex(address) + ".");
+        return;
+    }
+    if (s.failure == last_failure && context == last_context) return;
+    last_failure = s.failure;
+    last_context = context;
+    last_root = last_record = last_address = 0;
+    note(std::string("slot cheats: suspend protection NOT resolved (context=") + hex(context) + "): " +
+         (s.failure ? s.failure : "unknown") + ". None of the four can be switched on.");
+}
+
+std::string slot_state_text(const SlotSnapshot& s) {
+    if (!s.manager_valid) return "manager not valid";
+    std::string text = "slot " + slot_hex(s.slot) + ", flags " + slot_hex(s.manager.flags);
+    if (s.statics.ok)
+        text += ", static 0x220=" + std::to_string(s.static_suspended) + " 0x224=" + slot_hex(s.saved_id);
+    else
+        text += ", statics unresolved";
+    return text;
+}
+
+void set_slot_owned(SlotCheat cheat) noexcept {
+    g_slot.owned = cheat;
+    g_slot_owned_view.store(cheat, std::memory_order_release);
+}
+
+// Clears the wanted cheat only if it is still `cheat` (the menu may have chosen another meanwhile).
+void clear_desired_if(SlotCheat cheat) noexcept {
+    auto expected = cheat;
+    g_slot_desired.compare_exchange_strong(expected, SlotCheat::None, std::memory_order_acq_rel);
+}
+
+bool keep_saving_on() noexcept {
+    return cheat_features::toggle_enabled(cheat_features::Toggle::KeepSavingAndProgress);
+}
+
+// Writes 0 to static 0x224 when it holds our guard ID during a suspension, and reads it back. A
+// plain guarded write: the statics block is not a GC object (spec 7.3).
+void zero_saved_id_if_needed(const SlotSnapshot& s, const char* when) {
+    if (!should_zero_saved_id(g_slot.guard_id, s.statics.ok, s.static_suspended, s.saved_id)) return;
+    const std::uint32_t zero = 0;
+    std::uint32_t back = 0xFFFFFFFFu;
+    const bool wrote = mem_write(s.statics.address(kStaticSavedId), zero) &&
+        mem_read(s.statics.address(kStaticSavedId), back) && back == 0;
+    const auto now = GetTickCount64();
+    if (wrote || now >= g_slot.next_guard_log) {
+        g_slot.next_guard_log = now + 5000;
+        note(std::string("slot cheats: suspend (") + when + "): static 0x224 at " + hex(s.statics.address(kStaticSavedId)) +
+             " " + slot_hex(s.saved_id) + " -> " + (wrote ? "0x0" : "?") + (wrote ? " (read back 0)" : " FAILED to write") +
+             ", so the game's resume cannot switch " + slot_cheat_name(slot_cheat_from_id(g_slot.guard_id)) +
+             " back on with the save penalty; " + slot_state_text(s) + ".");
+    }
+}
+
+// Reads the two ball sets through the statics (never kept: the GC may move them between ticks).
+struct BallSets {
+    bool read{};
+    bool spawned_present{};
+    std::int32_t spawned_count{};
+    bool armed_present{};
+    std::int32_t armed_count{};
+};
+BallSets read_ball_sets(const CheatStatics& statics) noexcept {
+    BallSets b;
+    if (!statics.ok) return b;
+    std::uintptr_t spawned = 0, armed = 0;
+    if (!mem_read(statics.address(kStaticBallsSpawned), spawned) || !mem_read(statics.address(kStaticBallsArmed), armed))
+        return b;
+    b.spawned_present = spawned != 0;
+    b.armed_present = armed != 0;
+    if (b.spawned_present && !mem_read(spawned + kSetCountOffset, b.spawned_count)) return b;
+    if (b.armed_present && !mem_read(armed + kSetCountOffset, b.armed_count)) return b;
+    b.read = true;
+    return b;
+}
+
+BallsInput balls_input(const BallSets& b, ULONGLONG now, bool waiting) noexcept {
+    BallsInput in;
+    in.spawned_present = b.spawned_present;
+    in.spawned_count = b.spawned_count;
+    in.armed_present = b.armed_present;
+    in.armed_count = b.armed_count;
+    in.ms_since_on = g_slot.on_since ? now - g_slot.on_since : 0;
+    in.ms_armed_empty = g_slot.armed_empty_since ? now - g_slot.armed_empty_since : 0;
+    in.ms_waiting = waiting && g_slot.balls_wait_since ? now - g_slot.balls_wait_since : 0;
+    return in;
+}
+
+const char* balls_off_name(BallsOff value) noexcept {
+    switch (value) {
+    case BallsOff::Now: return "safe now";
+    case BallsOff::WaitNoSet: return "the spawned set is null";
+    case BallsOff::WaitSpawning: return "the balls are still spawning";
+    case BallsOff::WaitArmed: return "a thrown ball is armed (or the armed set emptied less than 1 s ago)";
+    case BallsOff::Timeout: return "timed out after 15 s";
+    }
+    return "?";
+}
+
+// One locked script_call round for a slot cheat. Everything that decides, reads or writes the slot
+// runs inside the VM lock, on the manager revalidated there.
+enum class SlotRoundKind { On, Off, AfCleanup };
+struct SlotRound {
+    SlotRoundKind kind{};
+    SlotCheat cheat{};
+    std::uint32_t id{};
+    std::uintptr_t context{};
+    bool need_zero_slot{};   // AfCleanup during a suspension: the condition is slot == 0
+    BallsInput balls{};      // Balls off: the times; the counts are read again inside the lock
+    // Results, read inside the lock.
+    std::uintptr_t object{};
+    std::uint32_t flags_before{};
+    std::uint32_t flags_after{};
+    bool flags_after_read{};
+    std::uint32_t slot_before{};
+    std::uint32_t slot_after{};
+    bool slot_after_read{};
+    bool wrote{};
+    bool finished{};
+};
+
+bool fill_slot_round(SlotRound& r, script_call::CallSpec& spec) noexcept {
+    cheat_features::Manager current;
+    const char* why = nullptr;
+    if (!cheat_features::revalidate_manager(current, why)) { spec.refusal = why; return false; }
+    std::uint32_t slot = 0;
+    if (!mem_read(current.object + kManagerSlotOffset, slot)) { spec.refusal = "the slot could not be read"; return false; }
+    r.object = current.object;
+    r.flags_before = current.flags;
+    r.slot_before = slot;
+    SlotCall call;
+    switch (r.kind) {
+    case SlotRoundKind::On: {
+        const auto statics = resolve_cheat_statics(ProcessReader{}, r.context, current.program);
+        std::uint8_t suspended = 0;
+        std::uint32_t saved = 0;
+        const bool statics_ok = statics.ok && mem_read(statics.address(kStaticSuspended), suspended) &&
+            mem_read(statics.address(kStaticSavedId), saved);
+        const auto refusal = may_switch_on({true, current.flags, slot, statics_ok, suspended, saved, false});
+        if (refusal != SlotRefusal::None) { spec.refusal = describe(refusal); return false; }
+        call = slot_on_call(r.cheat, current.object);
+        break;
+    }
+    case SlotRoundKind::Off: {
+        if (!cheat_system_active(current.flags)) { spec.refusal = "the cheat system is not active"; return false; }
+        if (slot != r.id) { spec.refusal = "the slot does not hold our ID"; return false; }
+        if (r.cheat == SlotCheat::ExplodingBalls) {
+            const auto statics = resolve_cheat_statics(ProcessReader{}, r.context, current.program);
+            const auto sets = read_ball_sets(statics);
+            if (!sets.read) { spec.refusal = "the ball sets could not be read"; return false; }
+            auto in = r.balls;
+            in.spawned_present = sets.spawned_present;
+            in.spawned_count = sets.spawned_count;
+            in.armed_present = sets.armed_present;
+            in.armed_count = sets.armed_count;
+            in.ms_waiting = 0;  // a timeout never calls the handler
+            if (balls_off_decision(in) != BallsOff::Now) { spec.refusal = "the balls are not safe to remove now"; return false; }
+        }
+        call = slot_off_call(r.cheat, current.object);
+        break;
+    }
+    case SlotRoundKind::AfCleanup:
+        if (slot == kAttackForceId || slot == kVehicleForceId) {
+            spec.refusal = "the slot holds Attack Force or Vehicle Force, which use the same fields";
+            return false;
+        }
+        if (r.need_zero_slot && slot != 0) { spec.refusal = "the slot is not empty"; return false; }
+        call = slot_off_call(SlotCheat::AttackForce, current.object);
+        break;
+    }
+    if (!call.offset) { spec.refusal = "no script function for this cheat"; return false; }
+    spec.code_offset = call.offset;
+    spec.program = current.program;
+    spec.argc = call.argc;
+    for (std::uint32_t i = 0; i < call.argc; ++i) spec.args[i] = call.args[i];
+    return true;
+}
+
+void after_slot_round(SlotRound& r, bool finished) noexcept {
+    r.finished = finished;
+    if (!r.object) return;
+    r.flags_after_read = mem_read(r.object + kManagerFlagsOffset, r.flags_after);
+    std::uint32_t slot = 0;
+    if (!mem_read(r.object + kManagerSlotOffset, slot)) return;
+    if (r.kind == SlotRoundKind::On && finished && slot == 0) {
+        // The handler has finished: now the ID may go in (AF's checks need +160 to exist first).
+        r.wrote = mem_write(r.object + kManagerSlotOffset, r.id);
+    } else if (r.kind == SlotRoundKind::Off && slot == r.id) {
+        // Also after a failed off call: an empty slot makes every check fail, which is safe.
+        const std::uint32_t zero = 0;
+        r.wrote = mem_write(r.object + kManagerSlotOffset, zero);
+    }
+    r.slot_after_read = mem_read(r.object + kManagerSlotOffset, r.slot_after);
+}
+
+script_call::Result run_slot_round(SlotRound& r, const char* caller) noexcept {
+    auto fill = [&](script_call::CallSpec& spec) noexcept { return fill_slot_round(r, spec); };
+    auto after = [&](bool finished) noexcept { after_slot_round(r, finished); };
+    return script_call::invoke(r.context, caller, fill, after);
+}
+
+// Slot = 0 inside the VM lock with no script call (the Balls timeout, and shutdown while the balls
+// are not safe). Only when the slot still holds our ID.
+struct SlotClear {
+    std::uint32_t id{};
+    std::uintptr_t object{};
+    std::uint32_t flags{};
+    std::uint32_t slot_before{};
+    std::uint32_t slot_after{};
+    bool wrote{};
+    const char* refusal{};
+};
+script_call::Result run_slot_clear(SlotClear& c, const char* caller) noexcept {
+    auto body = [&c]() noexcept -> bool {
+        cheat_features::Manager current;
+        const char* why = nullptr;
+        if (!cheat_features::revalidate_manager(current, why)) { c.refusal = why; return true; }
+        c.object = current.object;
+        c.flags = current.flags;
+        if (!mem_read(current.object + kManagerSlotOffset, c.slot_before)) { c.refusal = "the slot could not be read"; return true; }
+        if (c.slot_before != c.id) { c.refusal = "the slot does not hold our ID"; return true; }
+        const std::uint32_t zero = 0;
+        c.wrote = mem_write(current.object + kManagerSlotOffset, zero);
+        mem_read(current.object + kManagerSlotOffset, c.slot_after);
+        return true;
+    };
+    return script_call::invoke_scope(caller, body);
+}
+
+// f_0975a2(manager, true) when the cheat system is not active yet (as run_game_cheat does).
+script_call::Result run_slot_activation(std::uintptr_t context, std::uint32_t& flags_after, bool& flags_read) noexcept {
+    std::uintptr_t object = 0;
+    auto fill = [&](script_call::CallSpec& spec) noexcept {
+        cheat_features::Manager current;
+        const char* why = nullptr;
+        if (!cheat_features::revalidate_manager(current, why)) { spec.refusal = why; return false; }
+        object = current.object;
+        spec.code_offset = kActivateCheatSystem;
+        spec.program = current.program;
+        spec.argc = 2;
+        spec.args[0] = current.object;
+        spec.args[1] = 1;
+        return true;
+    };
+    auto after = [&](bool) noexcept { if (object) flags_read = mem_read(object + kManagerFlagsOffset, flags_after); };
+    return script_call::invoke(context, "Slot cheats (activate)", fill, after);
+}
+
+std::string round_text(const SlotRound& r, script_call::Result result) {
+    return "manager=" + hex(r.object) + " slot " + slot_hex(r.slot_before) + " -> " +
+        (r.slot_after_read ? slot_hex(r.slot_after) : std::string("?")) + ", flags " + slot_hex(r.flags_before) + " -> " +
+        (r.flags_after_read ? slot_hex(r.flags_after) : std::string("?")) + ", call " +
+        (r.finished ? "finished" : "not finished") + ", result=" + script_call::describe(result);
+}
+
+Text slot_refusal_status(SlotRefusal refusal) noexcept {
+    switch (refusal) {
+    case SlotRefusal::NoManager: return Text::GameCheatNoManager;
+    case SlotRefusal::NoSaveGuard:
+    case SlotRefusal::GuardMismatch: return Text::SlotCheatNoSaveGuard;
+    case SlotRefusal::Suspended: return Text::SlotCheatPaused;
+    case SlotRefusal::SlotInUse: return Text::SlotCheatGameActive;
+    case SlotRefusal::Inactive:
+    case SlotRefusal::None: break;
+    }
+    return Text::GameCheatFailed;
+}
+
+SlotStatus slot_refusal_view(SlotRefusal refusal) noexcept {
+    switch (refusal) {
+    case SlotRefusal::NoSaveGuard:
+    case SlotRefusal::GuardMismatch: return SlotStatus::NoSaveGuard;
+    case SlotRefusal::SlotInUse: return SlotStatus::GameCheatActive;
+    case SlotRefusal::Suspended: return SlotStatus::Paused;
+    default: break;
+    }
+    return SlotStatus::Idle;
+}
+
+// Refuses switching `cheat` on: the menu unticks it, the footer and the log say why.
+void refuse_on(SlotCheat cheat, const std::string& why, Text status, SlotStatus view) {
+    note(std::string("slot cheats: refused to switch on ") + slot_cheat_name(cheat) + ": " + why + ".");
+    clear_desired_if(cheat);
+    g_slot_status.store(view, std::memory_order_release);
+    game_features::report_status(status);
+}
+
+// Switches `cheat` on: activation round if needed, then handler(manager, 1) and slot = ID after it.
+// `resume` marks the switch back on after the game's suspension.
+bool slot_switch_on(SlotCheat cheat, bool resume) {
+    const char* label = resume ? "resume" : "on";
+    if (!script_call::usable()) {
+        refuse_on(cheat, script_call::suspect() ? "script_call is latched off after an earlier failure"
+                                                : "script_call was not found at startup",
+                  Text::GameCheatUnavailable, SlotStatus::Idle);
+        return false;
+    }
+    const auto context = slot_context(true);
+    if (!context) {
+        refuse_on(cheat, "no running script context runs both c3607fd5 and 17ca1d94", Text::GameCheatFailed, SlotStatus::Idle);
+        return false;
+    }
+    cheat_features::Manager manager;
+    const char* why = nullptr;
+    if (!cheat_features::locate_manager(manager, why, true)) {
+        refuse_on(cheat, std::string("manager: ") + (why ? why : "unknown"), Text::GameCheatNoManager, SlotStatus::Idle);
+        return false;
+    }
+    const auto before = read_slot_snapshot(context);
+    log_statics(context, before.statics);
+    const auto pre = may_switch_on({before.manager_valid, before.manager.flags, before.slot, before.statics.ok,
+                                    before.static_suspended, before.saved_id, true});
+    if (pre != SlotRefusal::None) {
+        refuse_on(cheat, std::string(describe(pre)) + " (" + slot_state_text(before) + ")" +
+                  (pre == SlotRefusal::SlotInUse ? std::string(", the slot holds ") +
+                   slot_cheat_name(slot_cheat_from_id(before.slot)) : std::string()),
+                  slot_refusal_status(pre), slot_refusal_view(pre));
+        return false;
+    }
+    if (!cheat_system_active(before.manager.flags)) {
+        std::uint32_t flags_after = 0;
+        bool flags_read = false;
+        const auto result = run_slot_activation(context, flags_after, flags_read);
+        if (result != script_call::Result::Ok || !flags_read || !cheat_system_active(flags_after)) {
+            refuse_on(cheat, std::string("the cheat system could not be activated (f_0975a2: ") +
+                      script_call::describe(result) + ", flags after " + (flags_read ? slot_hex(flags_after) : "?") + ")",
+                      Text::GameCheatFailed, SlotStatus::Idle);
+            return false;
+        }
+        note("slot cheats: cheat system activated, flags " + slot_hex(before.manager.flags) + " -> " + slot_hex(flags_after) + ".");
+    }
+    SlotRound r;
+    r.kind = SlotRoundKind::On;
+    r.cheat = cheat;
+    r.id = slot_cheat_id(cheat);
+    r.context = context;
+    const auto result = run_slot_round(r, "Slot cheats (on)");
+    const bool owned = r.wrote && r.slot_after_read && r.slot_after == r.id;
+    const auto* info = slot_cheat_info(cheat);
+    note(std::string("slot cheats: ") + label + " " + slot_cheat_name(cheat) + " (f_" + hex(info ? info->on_handler : 0) +
+         "): " + round_text(r, result) + (owned ? "; the slot holds our ID." : "; NOT on."));
+    if (!owned) {
+        // A failed on call leaves the slot at 0 and never calls the off function (spec 7.2).
+        if (r.finished && !r.wrote)
+            note(std::string("slot cheats: ") + slot_cheat_name(cheat) + ": the handler ran but the slot was not written; "
+                 "its objects stay without effect until the game switches the cheat off.");
+        clear_desired_if(cheat);
+        g_slot_status.store(SlotStatus::Idle, std::memory_order_release);
+        game_features::report_status(Text::GameCheatFailed);
+        return false;
+    }
+    set_slot_owned(cheat);
+    g_slot.owned_object = r.object;
+    g_slot.on_since = GetTickCount64();
+    g_slot.suspended = false;
+    g_slot.af_cleanup_done = false;
+    g_slot.guard_id = r.id;
+    g_slot.prev_flags_known = r.flags_after_read;
+    g_slot.prev_flags = r.flags_after;
+    g_slot.prev_keep_saving = keep_saving_on();
+    g_slot.lost_since = 0;
+    g_slot.moved_logged = false;
+    g_slot.balls_wait_since = 0;
+    g_slot.armed_empty_since = 0;
+    g_slot.calls_off_logged = false;
+    g_slot.penalty_warned = false;
+    g_slot_status.store(SlotStatus::Idle, std::memory_order_release);
+    game_features::report_status(Text::SlotCheatOn);
+    return true;
+}
+
+// The cheat is no longer ours (switched off, taken, forgotten).
+void slot_forget(const char* why) {
+    note(std::string("slot cheats: ") + slot_cheat_name(g_slot.owned) + " forgotten: " + why + ".");
+    set_slot_owned(SlotCheat::None);
+    g_slot.owned_object = 0;
+    g_slot.suspended = false;
+    g_slot.balls_wait_since = 0;
+    g_slot.armed_empty_since = 0;
+    g_slot_balls_waiting.store(false, std::memory_order_release);
+}
+
+// AF's cleanup through the shared worker f_07306d(manager, 0, AF), leaving the slot alone.
+void slot_af_cleanup(bool need_zero_slot, const char* why) {
+    g_slot.af_cleanup_done = true;  // once: never retried, whatever the result
+    const auto context = slot_context(false);
+    if (!context || !script_call::usable()) {
+        note(std::string("slot cheats: Attack Force cleanup (") + why + ") not run: " +
+             (context ? "script_call is unavailable or latched off" : "no script context") +
+             "; the game's residue (config flag 1033, ped states, one object) stays.");
+        return;
+    }
+    SlotRound r;
+    r.kind = SlotRoundKind::AfCleanup;
+    r.cheat = SlotCheat::AttackForce;
+    r.id = kAttackForceId;
+    r.context = context;
+    r.need_zero_slot = need_zero_slot;
+    const auto result = run_slot_round(r, "Slot cheats (Attack Force cleanup)");
+    note(std::string("slot cheats: Attack Force cleanup f_07306d(manager, 0, AF) (") + why + "): " + round_text(r, result) + ".");
+}
+
+// Switches the owned cheat off: one locked round, slot = 0 after it. Returns true when the slot no
+// longer holds our ID.
+bool slot_switch_off(const char* why) {
+    const auto cheat = g_slot.owned;
+    const auto id = slot_cheat_id(cheat);
+    const auto context = slot_context(false);
+    if (!script_call::usable() || !context) {
+        // No locked round is possible, so the slot is not written (rule: slot writes only inside the
+        // lock). The cheat stays on; the game's own button combination still switches it off.
+        if (!g_slot.calls_off_logged) {
+            g_slot.calls_off_logged = true;
+            note(std::string("slot cheats: cannot switch off ") + slot_cheat_name(cheat) + " (" + why + "): " +
+                 (context ? "script_call is unavailable or latched off" : "no script context") +
+                 "; the slot keeps our ID and static 0x224 stays guarded while the trainer runs.");
+            game_features::report_status(Text::SlotCheatCallsOff);
+        }
+        g_slot_status.store(SlotStatus::CallsOff, std::memory_order_release);
+        return false;
+    }
+    SlotRound r;
+    r.kind = SlotRoundKind::Off;
+    r.cheat = cheat;
+    r.id = id;
+    r.context = context;
+    const auto now = GetTickCount64();
+    r.balls = balls_input({}, now, false);
+    const auto result = run_slot_round(r, "Slot cheats (off)");
+    const bool cleared = r.slot_after_read && r.slot_after != id;
+    const auto* info = slot_cheat_info(cheat);
+    std::string line = std::string("slot cheats: off ") + slot_cheat_name(cheat) + " (" + why + ", f_" +
+        hex(info ? info->off_function : 0) + (cheat == SlotCheat::AttackForce ? "(manager, 0, AF)" : "(manager, 0)") +
+        "): " + round_text(r, result);
+    if (cleared && !r.finished && r.object) line += "; the off call did not finish, so the cheat's cleanup was NOT done";
+    note(line + (cleared ? "." : "; the slot still holds our ID."));
+    if (cleared) {
+        if (cheat == SlotCheat::AttackForce) g_slot.af_cleanup_done = r.finished;
+        slot_forget(r.finished ? "switched off" : "slot cleared after a failed off call");
+        g_slot_status.store(SlotStatus::Idle, std::memory_order_release);
+        game_features::report_status(r.finished ? Text::SlotCheatOff : Text::GameCheatFailed);
+        return true;
+    }
+    if (!script_call::usable()) g_slot_status.store(SlotStatus::CallsOff, std::memory_order_release);
+    return false;
+}
+
+// Exploding Balls: Slot = 0 without the handler (15 s timeout, or shutdown at an unsafe moment).
+bool slot_clear_without_handler(const char* why) {
+    const auto id = slot_cheat_id(g_slot.owned);
+    if (!script_call::usable()) {
+        note(std::string("slot cheats: ") + slot_cheat_name(g_slot.owned) + " (" + why +
+             "): slot not cleared, script_call is unavailable or latched off.");
+        g_slot_status.store(SlotStatus::CallsOff, std::memory_order_release);
+        return false;
+    }
+    SlotClear c;
+    c.id = id;
+    const auto result = run_slot_clear(c, "Slot cheats (clear)");
+    const bool cleared = result == script_call::Result::Ok && c.wrote && c.slot_after != id;
+    note(std::string("slot cheats: ") + slot_cheat_name(g_slot.owned) + " slot cleared WITHOUT its handler (" + why +
+         "): manager=" + hex(c.object) + " slot " + slot_hex(c.slot_before) + " -> " +
+         (c.wrote ? slot_hex(c.slot_after) : std::string("unchanged")) + ", flags " + slot_hex(c.flags) + ", result=" +
+         script_call::describe(result) + (c.refusal ? std::string(", ") + c.refusal : std::string()) +
+         (cleared ? "; both ball sets are left as they are (the balls stay in the world)." : "."));
+    if (cleared || (c.refusal && c.object && c.slot_before != id)) {
+        slot_forget(cleared ? why : "the slot no longer held our ID");
+        return true;
+    }
+    return false;
+}
+
+// Exploding Balls off: waits for a safe moment (spec 7.4). Returns true once the slot is free.
+bool slot_balls_off(const SlotSnapshot& s, ULONGLONG now, const char* why) {
+    const auto sets = read_ball_sets(s.statics);
+    if (!g_slot.balls_wait_since) g_slot.balls_wait_since = now;
+    if (sets.read && sets.armed_present && sets.armed_count == 0) {
+        if (!g_slot.armed_empty_since) g_slot.armed_empty_since = now;
+    } else {
+        g_slot.armed_empty_since = 0;
+    }
+    const auto decision = sets.read ? balls_off_decision(balls_input(sets, now, true))
+        : (now - g_slot.balls_wait_since >= kBallsTimeoutMs ? BallsOff::Timeout : BallsOff::WaitNoSet);
+    if (decision != g_slot.balls_last || decision == BallsOff::Now || decision == BallsOff::Timeout) {
+        if (decision != BallsOff::Now)
+            note(std::string("slot cheats: Exploding Balls off (") + why + "): " + balls_off_name(decision) +
+                 (sets.read ? ", spawned " + std::string(sets.spawned_present ? std::to_string(sets.spawned_count) : "null") +
+                  ", armed " + (sets.armed_present ? std::to_string(sets.armed_count) : std::string("null"))
+                            : std::string(", the sets could not be read")) +
+                 ", waited " + std::to_string(now - g_slot.balls_wait_since) + " ms; " + slot_state_text(s) + ".");
+        g_slot.balls_last = decision;
+    }
+    if (decision == BallsOff::Now || decision == BallsOff::Timeout) {
+        g_slot_balls_waiting.store(false, std::memory_order_release);
+        const bool done = decision == BallsOff::Now ? slot_switch_off(why)
+                                                    : slot_clear_without_handler("waited 15 s for the balls");
+        if (done) {
+            g_slot.balls_last = BallsOff::Now;
+            g_slot_status.store(SlotStatus::Idle, std::memory_order_release);
+        } else {
+            g_slot.next_off_attempt = now + kSlotRetryMs;  // a refused or failed round is not retried every tick
+        }
+        return done;
+    }
+    g_slot_balls_waiting.store(true, std::memory_order_release);
+    g_slot_status.store(SlotStatus::WaitingForBalls, std::memory_order_release);
+    return false;
+}
+
+void tick_slot() {
+    const auto desired = g_slot_desired.load(std::memory_order_acquire);
+    const auto now = GetTickCount64();
+    if (g_slot.owned == SlotCheat::None && desired == SlotCheat::None && !g_slot.guard_id) {
+        // Idle: keep a "cheat from the game" status honest with a cheap poll once a second.
+        const auto status = g_slot_status.load(std::memory_order_acquire);
+        if (status == SlotStatus::GameCheatActive && now >= g_slot.next_idle_poll) {
+            g_slot.next_idle_poll = now + 1000;
+            cheat_features::Manager manager;
+            const char* why = nullptr;
+            std::uint32_t slot = 0;
+            if (!cheat_features::revalidate_manager(manager, why) || !mem_read(manager.object + kManagerSlotOffset, slot) ||
+                slot == 0)
+                g_slot_status.store(SlotStatus::Idle, std::memory_order_release);
+        }
+        return;
+    }
+
+    // 1. State check, before anything else: plain guarded reads of the cached manager and statics.
+    const auto context = g_slot.context ? g_slot.context : slot_context(true);
+    auto s = read_slot_snapshot(context);
+    if (!s.statics.ok && (g_slot.owned != SlotCheat::None || g_slot.guard_id) &&
+        now - g_slot.context_checked >= 1000) {
+        // The context may have changed (new session): look for it again, at most once a second.
+        const auto again = slot_context(true);
+        if (again != context) s = read_slot_snapshot(again);
+        log_statics(again, s.statics);
+    }
+    zero_saved_id_if_needed(s, g_slot.owned != SlotCheat::None ? "while ours is on" : "after ours went off");
+
+    if (g_slot.owned != SlotCheat::None) {
+        const auto owned = g_slot.owned;
+        const bool keep_saving = keep_saving_on();
+        TickInput in;
+        in.owned = owned;
+        in.suspended = g_slot.suspended;
+        in.af_cleanup_done = g_slot.af_cleanup_done;
+        in.manager_valid = s.manager_valid;
+        in.manager_moved = s.manager_valid && g_slot.owned_object && s.manager.object != g_slot.owned_object;
+        in.flags = s.manager.flags;
+        in.slot = s.slot;
+        in.prev_flags_known = g_slot.prev_flags_known;
+        in.prev_flags = g_slot.prev_flags;
+        in.keep_saving = keep_saving || g_slot.prev_keep_saving;
+        in.player_ready = g_slot.suspended && current_ped().IsValid();
+        const auto decision = decide_tick(in);
+        if (s.manager_valid) {
+            g_slot.prev_flags_known = true;
+            g_slot.prev_flags = s.manager.flags;
+            g_slot.lost_since = 0;
+        }
+        g_slot.prev_keep_saving = keep_saving;
+        if (in.manager_moved && !g_slot.moved_logged) {
+            g_slot.moved_logged = true;
+            note(std::string("slot cheats: the cheat manager is now at ") + hex(s.manager.object) + " (was " +
+                 hex(g_slot.owned_object) + "): moved by the GC or replaced (new session, save or player); " +
+                 slot_state_text(s) + ".");
+        }
+        switch (decision.state) {
+        case TickState::Idle:
+            break;
+        case TickState::ManagerLost: {
+            if (!g_slot.lost_since) {
+                g_slot.lost_since = now;
+                note(std::string("slot cheats: the cheat manager could not be validated while ") + slot_cheat_name(owned) +
+                     " is on; looking for it again (static 0x224 stays guarded).");
+            }
+            cheat_features::Manager manager;
+            const char* why = nullptr;
+            if (cheat_features::locate_manager(manager, why, false)) return;  // decided again next tick
+            if (now - g_slot.lost_since >= kSlotManagerLostGiveUpMs) {
+                clear_desired_if(owned);
+                slot_forget("the cheat manager was not found for 30 s (session ended or Story Mode left)");
+            }
+            return;
+        }
+        case TickState::Inactive:
+            note(std::string("slot cheats: the cheat system is no longer active (") + slot_state_text(s) + ").");
+            clear_desired_if(owned);
+            slot_forget("the cheat system was switched off");
+            return;
+        case TickState::Suspended:
+            if (!g_slot.suspended) {
+                g_slot.suspended = true;
+                note(std::string("slot cheats: suspended by the game while ") + slot_cheat_name(owned) + " is on (" +
+                     slot_state_text(s) + "); it will be switched on again when the game resumes cheats.");
+            }
+            g_slot_status.store(SlotStatus::Paused, std::memory_order_release);
+            if (decision.af_cleanup) slot_af_cleanup(true, "after the game's suspend");
+            if (desired != owned) {
+                // Switched off by the user while suspended: the game's suspend already switched it off.
+                clear_desired_if(owned);
+                slot_forget("switched off by the user while the game had it suspended");
+                g_slot_status.store(SlotStatus::Idle, std::memory_order_release);
+            }
+            return;
+        case TickState::WaitPlayer:
+            if (desired != owned) {
+                slot_forget("switched off by the user while the game had it suspended");
+                g_slot_status.store(SlotStatus::Idle, std::memory_order_release);
+            }
+            return;
+        case TickState::Resume:
+            if (desired != owned) {
+                slot_forget("switched off by the user while the game had it suspended");
+                g_slot_status.store(SlotStatus::Idle, std::memory_order_release);
+                return;
+            }
+            note(std::string("slot cheats: the game resumed cheats (") + slot_state_text(s) + "); switching " +
+                 slot_cheat_name(owned) + " on again.");
+            // The game's suspend switched it off; it is not ours until the on round writes the slot again.
+            set_slot_owned(SlotCheat::None);
+            g_slot.suspended = false;
+            if (!slot_switch_on(owned, true))
+                note(std::string("slot cheats: ") + slot_cheat_name(owned) + " could not be switched on again after the suspension.");
+            return;
+        case TickState::ResumedByGame:
+            g_slot.suspended = false;
+            note(std::string("slot cheats: the game resumed cheats and put ") + slot_cheat_name(owned) +
+                 " back itself (" + slot_state_text(s) + ").");
+            g_slot_status.store(SlotStatus::Idle, std::memory_order_release);
+            [[fallthrough]];
+        case TickState::Owned:
+            if (decision.warn_penalty && !g_slot.penalty_warned) {
+                g_slot.penalty_warned = true;
+                note(std::string("slot cheats: WARNING: flag 0x08 (save penalty) became set while ") + slot_cheat_name(owned) +
+                     " is on and Keep saving is off; probably a suspend and resume fell between two ticks (" +
+                     slot_state_text(s) + "). The cheat stays on.");
+                game_features::report_status(Text::SlotCheatPenalty);
+                g_slot_status.store(SlotStatus::PenaltyApplied, std::memory_order_release);
+            }
+            if (in.manager_moved) g_slot.owned_object = s.manager.object;  // still ours: moved by the GC
+            break;
+        case TickState::Taken: {
+            const auto taker = slot_cheat_from_id(s.slot);
+            note(std::string("slot cheats: takeover: ") + slot_cheat_name(owned) + " is no longer in the slot (" +
+                 slot_state_text(s) + (s.slot ? std::string(", now ") + slot_cheat_name(taker) : std::string(", empty")) +
+                 "); the trainer will not touch the slot.");
+            if (decision.af_cleanup) slot_af_cleanup(false, "after the slot was taken");
+            else if (owned == SlotCheat::AttackForce && !g_slot.af_cleanup_done)
+                note(std::string("slot cheats: Attack Force cleanup skipped: ") +
+                     (s.slot == kVehicleForceId ? "Vehicle Force now uses the same fields"
+                      : in.manager_moved ? "the manager was replaced or moved" : "the slot holds Attack Force again") + ".");
+            clear_desired_if(owned);
+            slot_forget("taken by the game or the user");
+            if (s.slot) {
+                g_slot.guard_id = 0;  // the slot is someone else's now; 0x224 will hold their ID
+                g_slot_status.store(SlotStatus::GameCheatActive, std::memory_order_release);
+            } else {
+                g_slot_status.store(SlotStatus::Idle, std::memory_order_release);
+            }
+            game_features::report_status(s.slot ? Text::SlotCheatGameActive : Text::SlotCheatOff);
+            return;
+        }
+        }
+        if (g_slot.owned != SlotCheat::None && !script_call::usable()) {
+            g_slot_status.store(SlotStatus::CallsOff, std::memory_order_release);
+        } else if (g_slot.owned != SlotCheat::None && g_slot_status.load(std::memory_order_acquire) == SlotStatus::CallsOff) {
+            g_slot_status.store(SlotStatus::Idle, std::memory_order_release);
+        }
+    }
+
+    // 2. The guard of static 0x224 ends once nothing of ours can be pending in a suspension.
+    if (g_slot.owned == SlotCheat::None && g_slot.guard_id && s.manager_valid && s.statics.ok &&
+        (s.manager.flags & kManagerSuspendedBit) == 0 && s.static_suspended == 0 && s.saved_id != g_slot.guard_id) {
+        note(std::string("slot cheats: suspend guard for ") + slot_cheat_name(slot_cheat_from_id(g_slot.guard_id)) +
+             " ended (" + slot_state_text(s) + ").");
+        g_slot.guard_id = 0;
+    }
+
+    // 3. Desired versus owned: off first, on at a later tick.
+    if (g_slot.owned != SlotCheat::None && desired != g_slot.owned) {
+        if (now < g_slot.next_off_attempt) return;
+        const char* why = desired == SlotCheat::None ? "switched off by the user" : "switching to another cheat";
+        if (desired != SlotCheat::None && !g_slot.balls_wait_since)
+            note(std::string("slot cheats: switch ") + slot_cheat_name(g_slot.owned) + " -> " + slot_cheat_name(desired) +
+                 " requested; " + slot_state_text(s) + ".");
+        const bool done = g_slot.owned == SlotCheat::ExplodingBalls ? slot_balls_off(s, now, why) : slot_switch_off(why);
+        if (!done && g_slot.owned != SlotCheat::ExplodingBalls) g_slot.next_off_attempt = now + kSlotRetryMs;
+        return;
+    }
+    if (g_slot.owned != SlotCheat::None && g_slot.balls_wait_since) {
+        // The user ticked Exploding Balls again while it was waiting: it simply stays on.
+        note("slot cheats: Exploding Balls off cancelled, it stays on.");
+        g_slot.balls_wait_since = 0;
+        g_slot.armed_empty_since = 0;
+        g_slot.balls_last = BallsOff::Now;
+        g_slot_balls_waiting.store(false, std::memory_order_release);
+        g_slot_status.store(SlotStatus::Idle, std::memory_order_release);
+        return;
+    }
+    if (g_slot.owned == SlotCheat::None && desired != SlotCheat::None) {
+        if (!current_ped().IsValid()) return;  // switched on once the player exists
+        slot_switch_on(desired, false);
+    }
+}
+
+void shutdown_slot() {
+    g_slot_desired.store(SlotCheat::None, std::memory_order_release);
+    if (g_slot.owned == SlotCheat::None && !g_slot.guard_id) return;
+    const auto context = slot_context(true);
+    const auto s = read_slot_snapshot(context);
+    log_statics(context, s.statics);
+    zero_saved_id_if_needed(s, "trainer closing");
+    if (g_slot.owned != SlotCheat::None) {
+        const auto owned = g_slot.owned;
+        note(std::string("slot cheats: trainer closing with ") + slot_cheat_name(owned) + " on (" + slot_state_text(s) +
+             (g_slot.suspended ? ", suspended by the game" : "") + ").");
+        const bool suspended_now = s.manager_valid && (s.manager.flags & kManagerSuspendedBit) != 0;
+        if (g_slot.suspended || suspended_now) {
+            // The game's suspend already switched it off; only AF's cleanup is missing.
+            if (owned == SlotCheat::AttackForce && !g_slot.af_cleanup_done) slot_af_cleanup(true, "trainer closing while suspended");
+            slot_forget("trainer closing while the game had it suspended");
+        } else if (!s.manager_valid || s.slot != slot_cheat_id(owned)) {
+            slot_forget("trainer closing; the slot no longer holds our ID or the manager is not valid");
+        } else if (owned == SlotCheat::ExplodingBalls) {
+            const auto now = GetTickCount64();
+            const auto sets = read_ball_sets(s.statics);
+            const auto in = balls_input(sets, now, false);
+            if (sets.read && balls_off_decision(in) == BallsOff::Now) slot_switch_off("trainer closing");
+            else slot_clear_without_handler("trainer closing while the balls are not safe to remove");
+        } else {
+            slot_switch_off("trainer closing");
+        }
+        if (g_slot.owned != SlotCheat::None)
+            note(std::string("slot cheats: WARNING: ") + slot_cheat_name(g_slot.owned) +
+                 " still holds the slot as the trainer closes; a later mission start and end may apply the save penalty. "
+                 "Switch it off with its button combination in the game.");
+    }
+    const auto after = read_slot_snapshot(context);
+    zero_saved_id_if_needed(after, "trainer closing");
+    set_slot_owned(SlotCheat::None);
+    g_slot = {};
+    g_slot_status.store(SlotStatus::Idle, std::memory_order_release);
+    g_slot_balls_waiting.store(false, std::memory_order_release);
+}
+
 // Polls the spawn state about every 100 ms. The request object can move with the GC, so its
 // pointer is read again from the validated manager on every poll and never kept.
 void tick_spawn_watch() noexcept {
@@ -699,12 +1545,48 @@ bool spawn_vehicle(std::size_t index) {
     });
 }
 
+bool slot_cheats_available() noexcept { return game_cheats_available(); }
+
+bool slot_cheat_shown(SlotCheat cheat) noexcept {
+    if (cheat == SlotCheat::None) return false;
+    const auto desired = g_slot_desired.load(std::memory_order_acquire);
+    if (desired == cheat) return true;
+    // Exploding Balls waiting for a safe moment still holds the slot: shown on until it is off,
+    // unless another cheat is already wanted (at most one box is ticked).
+    return desired == SlotCheat::None && cheat == SlotCheat::ExplodingBalls &&
+        g_slot_owned_view.load(std::memory_order_acquire) == cheat &&
+        g_slot_balls_waiting.load(std::memory_order_acquire);
+}
+
+bool set_slot_cheat(SlotCheat cheat, bool value) {
+    if (!slot_cheat_info(cheat) || g_stopping.load(std::memory_order_acquire)) return false;
+    if (value) {
+        if (!slot_cheats_available()) return false;
+        const auto previous = g_slot_desired.exchange(cheat, std::memory_order_acq_rel);
+        if (previous != cheat)
+            note(std::string("slot cheats: ") + slot_cheat_name(cheat) + " ticked" +
+                 (previous != SlotCheat::None ? std::string(" (replaces ") + slot_cheat_name(previous) + ")" : std::string()) + ".");
+        return true;
+    }
+    auto expected = cheat;
+    if (g_slot_desired.compare_exchange_strong(expected, SlotCheat::None, std::memory_order_acq_rel)) {
+        note(std::string("slot cheats: ") + slot_cheat_name(cheat) + " unticked.");
+    }
+    return true;
+}
+
+SlotStatus slot_status() noexcept { return g_slot_status.load(std::memory_order_acquire); }
+
 void tick() {
     if (g_stopping.load(std::memory_order_acquire)) return;
     tick_impl();
+    if (native_invoker::ready()) tick_slot();
 }
 
 void shutdown() {
+    // Slot cheats first: the off round needs the cheat manager that cheat_features::shutdown()
+    // forgets, so game_features calls this shutdown before that one.
+    if (native_invoker::ready()) shutdown_slot();
     g_stopping.store(true, std::memory_order_release);
     for (auto& flag : g_enabled) flag.store(false, std::memory_order_release);
     g_shotgun_grant_pending.store(false, std::memory_order_release);
