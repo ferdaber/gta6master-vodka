@@ -470,30 +470,81 @@ inline Outcome run(const Engine& e, std::uintptr_t context, const Request& req) 
     return finish(Result::Ok, Stage::None, 0, false, false);
 }
 
-// A scope for a callback that only needs the story domain and the VM lock, no script thread: Natives
-// that allocate a script array (0xABF64623D443A26C and others reach the heap at TLS+0x1470 through
-// RVA 0x0068F130, which is null in our UpdateAll hook). Order: TLS check, set_domain, heap check,
-// VM lock, body, unlock, restore_domain, verification. `body` runs under the fault guard inside the
-// lock, so script heap addresses it sees cannot be moved by the GC: it must copy what it needs out
-// and must not allocate, log or take other locks. A fault in the body gives BodyFaulted with
-// latch = true (the Native may have leaked an engine lock the scope cannot see); the scope itself is
-// undone either way. Script thread only; nothing is entered, the active slot is never written.
+// A scope for a callback that needs the story domain and the VM lock, and optionally a borrowed script
+// thread. Natives that allocate script objects (0xABF64623D443A26C and others reach the heap at
+// TLS+0x1470 through RVA 0x0068F130, which is null in our UpdateAll hook) need only the domain;
+// Natives that register with the running script (CREATE_PED, DELETE_ENTITY read the active thread's
+// script id through RVA 0x04F61F00) also need `context`: a script thread is borrowed from that
+// context with enter and given back with exit around the body, nothing is called through it.
+//
+// Order: TLS check, set_domain, heap check, VM lock, [enter], body, [exit], unlock, restore_domain,
+// verification. `body` runs under the fault guard inside the lock, so script heap addresses it sees
+// cannot be moved by the GC: it must copy what it needs out and must not allocate, log, load models
+// or wait. It returns false when it hit a fault it handled itself (the Native invoker guards each
+// Native and only reports a fault through last_call_fault): that is BodyFaulted too. A fault in the
+// body gives BodyFaulted with latch = true; with a borrowed thread exit is then NOT called (it would
+// return a damaged thread to the pool), so that one thread stays borrowed. The scope itself is
+// undone either way. Script thread only, never nested.
 struct ScopeRequest {
-    void (*body)(void* user) noexcept{};
+    bool (*body)(void* user) noexcept{};
     void* user{};
+    std::uintptr_t context{};   // 0: no thread; else borrow a thread of this script context
 };
 
 inline Outcome run_scope(const Engine& e, const ScopeRequest& req) noexcept {
+    using detail::load;
+    using detail::store;
     Outcome out;
     if (!e.set_domain || !e.lock || !e.unlock || !e.restore_domain) return out;
+    if (req.context && (!e.enter || !e.exit)) return out;
     if (!req.body) { out.result = Result::NoContext; return out; }
     if (!e.tls) { out.result = Result::NoTls; return out; }
 
     Frame frame(e, out);
     if (!frame.begin()) return out;
     std::uint32_t code = 0;
-    if (!fault_guard::guarded([&] { req.body(req.user); }, &code))
-        return frame.finish(Result::BodyFaulted, Stage::Body, code, true, false);
+
+    if (!req.context) {
+        bool ok = false;
+        if (!fault_guard::guarded([&] { ok = req.body(req.user); }, &code))
+            return frame.finish(Result::BodyFaulted, Stage::Body, code, true, false);
+        if (!ok) return frame.finish(Result::BodyFaulted, Stage::Body, 0, true, false);
+        return frame.finish(Result::Ok, Stage::None, 0, false, false);
+    }
+
+    volatile std::uint8_t* const tls = frame.tls();
+    const detail::TlsState& before = frame.before();
+    alignas(16) std::uint8_t save[kSaveSize] = {};
+    save[kSaveFlagOffset] = 1;
+    if (!fault_guard::guarded([&] { e.enter(reinterpret_cast<void*>(req.context), nullptr, save, 1, 0); }, &code))
+        return frame.finish(Result::EnterFaulted, Stage::Enter, code, true, true);
+    std::uintptr_t thread = 0;
+    std::memcpy(&thread, save + kSaveThreadOffset, sizeof(thread));
+    if (!thread) return frame.finish(Result::NoThread, Stage::Enter, 0, false, true);
+    out.thread = thread;
+
+    // The state byte is 2 after enter; a running script's thread has 1 while a Native runs.
+    std::uint8_t saved_state = 0;
+    if (!fault_guard::guarded([&] { saved_state = *reinterpret_cast<volatile std::uint8_t*>(thread + kThreadStateOffset); }))
+        return frame.finish(Result::BadThreadState, Stage::Body, 0, true, true);
+    bool ok = false;
+    const bool body_ran = fault_guard::guarded_with_cleanup([&] {
+        *reinterpret_cast<volatile std::uint8_t*>(thread + kThreadStateOffset) = kThreadStateRunning;
+        ok = req.body(req.user);
+        *reinterpret_cast<volatile std::uint8_t*>(thread + kThreadStateOffset) = saved_state;
+    }, [&] {
+        *reinterpret_cast<volatile std::uint8_t*>(thread + kThreadStateOffset) = saved_state;
+    }, &code);
+    out.state = saved_state;
+    if (!body_ran || !ok) {
+        // No exit: it would return a damaged thread to the pool.
+        return frame.finish(Result::BodyFaulted, Stage::Body, body_ran ? 0 : code, true, true);
+    }
+    if (!fault_guard::guarded([&] { e.exit(save); }, &code))
+        return frame.finish(Result::ExitFaulted, Stage::Exit, code, true, true);
+    detail::TlsState after_exit;
+    if (!detail::read_tls(tls, after_exit) || after_exit.slot != before.slot)
+        return frame.finish(Result::SlotNotRestored, Stage::Exit, 0, true, true);
     return frame.finish(Result::Ok, Stage::None, 0, false, false);
 }
 

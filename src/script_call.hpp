@@ -53,21 +53,37 @@ Result invoke(std::uintptr_t context, const char* caller, Fill& fill, After& aft
     return invoke(context, request, caller);
 }
 
-// Runs `body` in the story domain with the VM lock held, with no script thread: for Natives that
-// allocate script arrays and so need the heap at TLS+0x1470 (null in our hook; see
-// script_call_core.hpp, run_scope). The body runs under the fault guard: copy what you need out of
-// script heap data inside it and do not allocate, log or call other Natives that may block. Returns
-// Ok, BodyFaulted (the scope was still undone; the caller decides what to disable) or the reason the
+// Runs `body` in the story domain with the VM lock held, for Natives that allocate script objects
+// and so need the heap at TLS+0x1470 (null in our hook; see script_call_core.hpp, run_scope). With a
+// `context` (from find_script_context_for_programs) a script thread of that context is also borrowed
+// around the body, for Natives that register with the running script (CREATE_PED, DELETE_ENTITY).
+// The body runs under the fault guard: copy what you need out of script heap data inside it, and do
+// not allocate, log, load models or wait. `bool` bodies return false after a fault they handled
+// themselves (the Native invoker reports one only through last_call_fault()). Returns Ok,
+// BodyFaulted (the scope was still undone; the caller decides what to disable) or the reason the
 // scope was not entered (nothing ran). Script thread only, never nested. A scope that could not be
 // undone and verified latches suspect() like a call does.
 Result invoke_scope(const core::ScopeRequest& request, const char* caller) noexcept;
 
 template <typename Body>
-Result invoke_scope(const char* caller, Body& body) noexcept {
+Result invoke_scope(std::uintptr_t context, const char* caller, Body& body) noexcept {
     core::ScopeRequest request;
     request.user = &body;
-    request.body = [](void* user) noexcept { (*static_cast<Body*>(user))(); };
+    request.context = context;
+    request.body = [](void* user) noexcept -> bool {
+        if constexpr (std::is_void_v<decltype((*static_cast<Body*>(user))())>) {
+            (*static_cast<Body*>(user))();
+            return true;
+        } else {
+            return (*static_cast<Body*>(user))();
+        }
+    };
     return invoke_scope(request, caller);
+}
+
+template <typename Body>
+Result invoke_scope(const char* caller, Body& body) noexcept {
+    return invoke_scope(std::uintptr_t{0}, caller, body);
 }
 
 [[nodiscard]] const char* describe(Result result) noexcept;

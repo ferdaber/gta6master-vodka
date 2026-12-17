@@ -427,15 +427,16 @@ group_members::Fetch fetch_group_members(native_invoker::Ped ped, native_invoker
         bool ran;
         bool faulted;
     } probe{ped, members, 0, false, false};
-    auto body = [&probe]() noexcept {
-        if (!native_invoker::find_handler(kGetGroupMembers)) return;
+    auto body = [&probe]() noexcept -> bool {
+        if (!native_invoker::find_handler(kGetGroupMembers)) return true;
         probe.ran = true;
         std::uintptr_t array = 0;
         const auto reported = native_invoker::invoke<std::int32_t>(kGetGroupMembers, probe.ped, &array);
         // The invoker guards the call itself and reports a fault only through this.
-        if (native_invoker::last_call_fault() != 0) { probe.faulted = true; return; }
+        if (native_invoker::last_call_fault() != 0) { probe.faulted = true; return false; }
         probe.count = group_members::copy_members<native_invoker::Entity>(read_game_memory, array, reported,
                                                                           probe.members, kMaxGroupMembers);
+        return true;
     };
     const auto result = script_call::invoke_scope("Drunk", body);
     if (result == script_call::Result::BodyFaulted || (result == script_call::Result::Ok && probe.faulted))

@@ -1,9 +1,11 @@
 #include "trainer_features.hpp"
 
 #include "fault_guard.hpp"
+#include "builtin_cheats.hpp"
 #include "game_features.hpp"
 #include "logger.hpp"
 #include "process_memory.hpp"
+#include "script_call.hpp"
 #include "vehicle_spawn.hpp"
 #include <Windows.h>
 #include <algorithm>
@@ -532,6 +534,48 @@ void release_ped_spawn_model() noexcept {
     ped_spawn_work = {};
     ped_spawn_pending_state.store(false, std::memory_order_release);
 }
+enum class FrameResult { Ok, Refused, Faulted };
+// CREATE_PED and DELETE_ENTITY allocate script objects (heap at TLS+0x1470, null in our hook) and
+// register with the running script (they read the active thread's context id through RVA
+// 0x04F61F00 and look it up in the Ped's script list), so they run inside a story-domain scope
+// with a thread borrowed from the main story context. The same context creates and deletes, so the
+// Ped's owner id matches on delete. Model loading and waiting never happen inside it. A fault
+// blocks all spawning for the session: the handler left the engine mutex held (see CLAUDE.md).
+template <typename Body>
+FrameResult in_story_frame(const char* what, Body& body) {
+    if (!script_call::available()) {
+        gta6master_log::write(std::string(what) + ": script_call is not available, so no script thread can be borrowed.");
+        return FrameResult::Refused;
+    }
+    const auto selection = native_invoker::find_script_context_for_programs(
+        {builtin_cheats::kCheatsProgramHash, builtin_cheats::kGamemodesProgramHash});
+    if (!selection.context) {
+        gta6master_log::write(std::string(what) + ": the main story script context was not found.");
+        return FrameResult::Refused;
+    }
+    const auto result = script_call::invoke_scope(selection.context, what, body);
+    if (result == script_call::Result::Ok) return FrameResult::Ok;
+    if (result == script_call::Result::BodyFaulted) {
+        ped_spawn_faulted_state.store(true, std::memory_order_release);
+        gta6master_log::write(std::string(what) + " faulted inside the game (native hash CREATE_PED=0xC3A8018F37C83A00 "
+            "DELETE_ENTITY=0x18DF83E9A16B15F6, see the scope line above for stage and code). Person spawning "
+            "is blocked until the game restarts.");
+        return FrameResult::Faulted;
+    }
+    gta6master_log::write(std::string(what) + ": the script scope was refused: " + script_call::describe(result));
+    return FrameResult::Refused;
+}
+// Deletes the Peds inside one scope. Faulted only when the delete Native faulted.
+FrameResult delete_in_frame(const std::vector<Ped>& peds, const char* what) {
+    auto body = [&peds]() noexcept -> bool {
+        for (const auto ped : peds) {
+            invoke<void>(delete_entity, ped);
+            if (native_invoker::last_call_fault() != 0) return false;
+        }
+        return true;
+    };
+    return in_story_frame(what, body);
+}
 Text begin_ped_spawn(std::uint64_t model, Ped ped) {
     if (ped_spawn_faulted_state.load(std::memory_order_acquire)) return Text::PedSpawnFaulted;
     if (ped_spawn_pending_state.load(std::memory_order_acquire) || ped_spawn_work.active)
@@ -559,14 +603,14 @@ void remove_tracked_peds() noexcept {
     std::vector<Ped> remaining;
     remaining.reserve(spawned_peds.size());
     std::size_t removed{};
-    // The Peds belong to the script thread that created them; delete them from a script context.
-    native_invoker::ScriptThreadScope script;
+    // The Peds belong to the story script context that created them; delete them from it.
+    std::vector<Ped> present;
     for (const auto ped : spawned_peds) {
-        if (!invoke<bool>(exists, ped)) {
-            ++removed;
-            continue;
-        }
-        invoke<void>(delete_entity, ped);
+        if (invoke<bool>(exists, ped)) present.push_back(ped);
+        else ++removed;
+    }
+    if (!present.empty()) delete_in_frame(present, "Delete spawned Peds");
+    for (const auto ped : present) {
         if (invoke<bool>(exists, ped)) remaining.push_back(ped);
         else ++removed;
     }
@@ -602,21 +646,19 @@ void ped_spawn_tick() {
         gta6master_log::write(details);
     }
     Ped ped{};
-    std::uint32_t create_fault{};
-    {
-        // CREATE_PED registers the Ped with the active script thread; outside one it faults.
-        native_invoker::ScriptThreadScope script;
-        if (!script.active()) {
-            release_ped_spawn_model();
-            game_features::report_status(Text::PedSpawnNoScriptThread);
-            return;
-        }
-        gta6master_log::write("CREATE_PED runs as script thread " + std::to_string(script.thread_id()) + ".");
+    // Only the Native runs inside the scope; the Ped is checked and the model released outside it.
+    auto create_body = [&]() noexcept -> bool {
         ped = invoke<Ped>(create_ped, static_cast<std::uint64_t>(model),
             ped_spawn_work.position, ped_spawn_work.heading);
-        create_fault = native_invoker::last_call_fault();
+        return native_invoker::last_call_fault() == 0;
+    };
+    const auto created = in_story_frame("CREATE_PED", create_body);
+    if (created == FrameResult::Refused) {
+        release_ped_spawn_model();
+        game_features::report_status(Text::PedSpawnNoScriptThread);
+        return;
     }
-    if (create_fault) {
+    if (created == FrameResult::Faulted) {
         ped_spawn_faulted_state.store(true, std::memory_order_release);
         ped_spawn_work = {};
         ped_spawn_pending_state.store(false, std::memory_order_release);
@@ -632,10 +674,7 @@ void ped_spawn_tick() {
         return;
     }
     if (!invoke<bool>(is_entity_a_ped, ped)) {
-        {
-            native_invoker::ScriptThreadScope script;
-            invoke<void>(delete_entity, ped);
-        }
+        delete_in_frame({ped}, "Delete mistyped Ped");
         gta6master_log::write("CREATE_PED returned an entity that failed the Ped-type check. model=" +
             std::to_string(model) + ", deleted=" +
             (invoke<bool>(exists, ped) ? "not confirmed" : "yes"));

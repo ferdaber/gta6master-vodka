@@ -108,30 +108,6 @@ bool call_guarded(Handler handler, CallContext* context, std::uint64_t hash) noe
 // Hardware exception code of this thread's most recent guarded Native call, or 0 if it returned.
 [[nodiscard]] std::uint32_t last_call_fault() noexcept;
 
-// Natives that create script-owned entities (CREATE_PED) register the entity with the game's
-// active script thread, read from the TLS block at +0x1478. The UpdateAll hook runs between
-// scripts, where that slot is null, so those Natives fault. This scope does what the game's
-// own call path at RVA 0x3DE2041 does: save the slot, point it at a running script thread for
-// the scope, and restore it. Use it only inside queued callbacks (the game script thread).
-// Known issue: the table it searches holds script contexts, not threads (script_context.hpp), so
-// it can never find a thread. It is therefore switched off: it never writes the slot and active()
-// is always false (see the note above valid_script_thread in native_invoker.cpp).
-class ScriptThreadScope {
-public:
-    ScriptThreadScope() noexcept;
-    ~ScriptThreadScope();
-    ScriptThreadScope(const ScriptThreadScope&) = delete;
-    ScriptThreadScope& operator=(const ScriptThreadScope&) = delete;
-    // False when no registered script thread passed validation; the slot is unchanged then.
-    [[nodiscard]] bool active() const noexcept { return slot_ != nullptr; }
-    [[nodiscard]] std::uint32_t thread_id() const noexcept { return thread_id_; }
-
-private:
-    std::uintptr_t* slot_{};
-    std::uintptr_t previous_{};
-    std::uint32_t thread_id_{};
-};
-
 bool initialize();
 bool shutdown();
 [[nodiscard]] bool ready() noexcept;
@@ -156,9 +132,6 @@ bool shutdown();
 [[nodiscard]] std::uintptr_t script_tls_block() noexcept;
 // True when the access site next to the "TLS holder" signature was recognised at startup.
 [[nodiscard]] bool script_tls_known() noexcept;
-// Address of the active script thread slot (block + 0x1478) of the calling thread, or null when
-// the game TLS block is not available. Script thread only.
-[[nodiscard]] std::uintptr_t* active_script_slot() noexcept;
 bool queue(std::function<void()> callback);
 
 template<typename Return, typename... Arguments>

@@ -679,7 +679,7 @@ int g_body_mode = 0;   // 0 fine, 1 faults, 2 leaves two extra nested locks
 std::int32_t g_body_domain = -1, g_body_depth = -1;
 std::uint64_t g_body_slot = 1;
 int g_body_runs = 0;
-void fake_body(void*) noexcept {
+bool fake_body(void*) noexcept {
     g_order.push_back('B');
     ++g_body_runs;
     g_body_domain = ld<std::int32_t>(core::kTlsDomainOffset);
@@ -687,12 +687,14 @@ void fake_body(void*) noexcept {
     g_body_slot = ld<std::uint64_t>(core::kTlsSlotOffset);
     if (g_body_mode == 2) { bump(1); bump(1); }
     if (g_body_mode == 1) *static_cast<volatile int*>(nullptr) = 1;
+    return g_body_mode != 3;   // mode 3: a fault the body handled itself
 }
-core::Outcome run_scope_fake() {
+core::Outcome run_scope_fake(std::uintptr_t context = 0) {
     g_order.clear();
     g_body_domain = -1; g_body_depth = -1; g_body_slot = 1; g_body_runs = 0;
     core::ScopeRequest request;
     request.body = fake_body;
+    request.context = context;
     return core::run_scope(make_engine(), request);
 }
 
@@ -768,6 +770,69 @@ void test_scope() {
     CHECK(core::run_scope(bare, request).result == Result::Ok);
 }
 
+// ---- a scope with a borrowed thread (CREATE_PED, DELETE_ENTITY) ---------------------------------
+void test_scope_thread() {
+    const std::uintptr_t ctx = 0x1234500;
+    const auto thread = reinterpret_cast<std::uintptr_t>(g_thread_block);
+    // Success: domain, lock, enter, body (slot set, thread running), exit, unlock, restore.
+    reset();
+    auto o = run_scope_fake(ctx);
+    CHECK(o.result == Result::Ok && !o.latch && o.cleanup_verified && o.thread == thread);
+    CHECK(order() == "DLEBXUR" || order() == "DLEBXUR");
+    CHECK(g_arg_context == ctx && g_body_slot == thread && g_body_domain == 2 && g_body_depth == 1);
+    CHECK(g_thread_block[core::kThreadStateOffset] == 2);   // put back to the state enter left
+    CHECK(tls_is(4));
+    // Twice in a row, and next to a plain scope.
+    reset();
+    CHECK(run_scope_fake(ctx).result == Result::Ok && run_scope_fake().result == Result::Ok &&
+          run_scope_fake(ctx).result == Result::Ok && tls_is(4));
+    // A fault in the body: no exit (the thread stays borrowed), the scope is undone, latch, state restored.
+    reset(); g_body_mode = 1;
+    o = run_scope_fake(ctx);
+    CHECK(o.result == Result::BodyFaulted && o.stage == Stage::Body && o.latch && o.fault_code == 0xC0000005u);
+    CHECK(order() == "DLEBUR" && order().find('X') == std::string::npos && o.cleanup_verified);
+    CHECK(g_thread_block[core::kThreadStateOffset] == 2);
+    // The slot enter wrote is cleared by the frame because exit did not run.
+    CHECK(tls_is(4));
+    // A fault the body handled itself (the invoker reports it by last_call_fault) is the same.
+    reset(); g_body_mode = 3;
+    o = run_scope_fake(ctx);
+    CHECK(o.result == Result::BodyFaulted && o.fault_code == 0 && order().find('X') == std::string::npos && tls_is(4));
+    g_body_mode = 0;
+    // Refusals before enter: the body never runs.
+    reset(); st<std::uint64_t>(core::kTlsSlotOffset, 0x777000);
+    o = run_scope_fake(ctx);
+    CHECK(o.result == Result::SlotBusy && g_body_runs == 0 && g_order.empty());
+    reset(); g_null_heap = true;
+    o = run_scope_fake(ctx);
+    CHECK(o.result == Result::NoHeap && g_body_runs == 0 && order() == "DR");
+    // Enter faults: the body never runs and the dirty slot is cleaned.
+    reset(); g_fault = Enter;
+    o = run_scope_fake(ctx);
+    CHECK(o.result == Result::EnterFaulted && g_body_runs == 0 && o.latch && tls_is(4));
+    g_fault = None;
+    // Enter gives no thread.
+    reset(); g_null_thread = true;
+    o = run_scope_fake(ctx);
+    CHECK(o.result == Result::NoThread && g_body_runs == 0 && tls_is(4));
+    g_null_thread = false;
+    // Exit faults.
+    reset(); g_fault = Exit;
+    o = run_scope_fake(ctx);
+    CHECK(o.result == Result::ExitFaulted && o.latch && g_body_runs == 1 && tls_is(4));
+    g_fault = None;
+    // Exit leaves the slot set: not restored.
+    reset(); g_exit_leaves_slot = true;
+    o = run_scope_fake(ctx);
+    CHECK(o.result == Result::SlotNotRestored && o.latch);
+    g_exit_leaves_slot = false;
+    // Missing enter/exit with a context: unavailable, nothing ran.
+    reset();
+    auto no_enter = make_engine(); no_enter.enter = nullptr;
+    core::ScopeRequest request; request.body = fake_body; request.context = ctx;
+    CHECK(core::run_scope(no_enter, request).result == Result::Unavailable && g_order.empty());
+}
+
 // ---- the companion list: copying out of the array, and when the Native is called -----------------
 struct Handle { std::uint64_t a, b; bool operator==(const Handle& o) const { return a == o.a && b == o.b; } };
 static_assert(sizeof(Handle) == 16);
@@ -839,6 +904,7 @@ void test_group_members() {
 
 int main() {
     test_scope();
+    test_scope_thread();
     test_group_members();
     test_tls_site();
     test_selection();

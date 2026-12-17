@@ -178,6 +178,10 @@ Result invoke_scope(const core::ScopeRequest& request, const char* caller) noexc
     engine.restore_domain = reinterpret_cast<core::RestoreDomainFn>(g_restore_domain.load(std::memory_order_acquire));
     engine.lock = reinterpret_cast<core::LockFn>(g_lock.load(std::memory_order_acquire));
     engine.unlock = reinterpret_cast<core::UnlockFn>(g_unlock.load(std::memory_order_acquire));
+    if (request.context) {
+        engine.enter = reinterpret_cast<core::EnterFn>(g_enter.load(std::memory_order_acquire));
+        engine.exit = reinterpret_cast<core::ExitFn>(g_exit.load(std::memory_order_acquire));
+    }
     engine.tls = reinterpret_cast<volatile std::uint8_t*>(native_invoker::script_tls_block());
     const auto out = core::run_scope(engine, request);
     const char* who = caller ? caller : "script_call";
@@ -186,9 +190,11 @@ Result invoke_scope(const core::ScopeRequest& request, const char* caller) noexc
         static std::atomic<bool> logged{};
         if (!logged.exchange(true, std::memory_order_acq_rel)) {
             std::snprintf(message, sizeof(message),
-                "%s: first scope (domain %d + vm lock, no thread) succeeded (tls block=0x%llX, domain was %d, "
-                "heap=0x%llX idx=%d, vm lock depth %d -> %d, unlocks=%d, cleanup verified=%s).",
-                who, core::kStoryDomain, static_cast<unsigned long long>(out.tls), out.domain_before,
+                "%s: first scope (domain %d + vm lock%s) succeeded (context=0x%llX, thread=0x%llX, tls block=0x%llX, "
+                "domain was %d, heap=0x%llX idx=%d, vm lock depth %d -> %d, unlocks=%d, cleanup verified=%s).",
+                who, core::kStoryDomain, request.context ? " + borrowed thread" : ", no thread",
+                static_cast<unsigned long long>(request.context), static_cast<unsigned long long>(out.thread),
+                static_cast<unsigned long long>(out.tls), out.domain_before,
                 static_cast<unsigned long long>(out.heap), out.heap_index, out.lock_before, out.lock_after,
                 out.unlocks, out.cleanup_verified ? "yes" : "no");
             gta6master_log::write(message);
@@ -199,9 +205,10 @@ Result invoke_scope(const core::ScopeRequest& request, const char* caller) noexc
     // undone. Anything else that latched, or any cleanup that did not verify, turns script_call off.
     const bool latch = !out.cleanup_verified || (out.latch && out.result != Result::BodyFaulted);
     std::snprintf(message, sizeof(message),
-        "%s: scope failed: %s (stage=%s, fault=0x%08X, tls block=0x%llX, domain was %d, heap=0x%llX idx=%d, vm lock "
-        "depth %d -> %d, unlocks=%d, cleanup verified=%s)%s",
-        who, describe(out.result), stage_name(out.stage), out.fault_code, static_cast<unsigned long long>(out.tls),
+        "%s: scope failed: %s (stage=%s, fault=0x%08X, context=0x%llX, thread=0x%llX, tls block=0x%llX, domain was %d, "
+        "heap=0x%llX idx=%d, vm lock depth %d -> %d, unlocks=%d, cleanup verified=%s)%s",
+        who, describe(out.result), stage_name(out.stage), out.fault_code, static_cast<unsigned long long>(request.context),
+        static_cast<unsigned long long>(out.thread), static_cast<unsigned long long>(out.tls),
         out.domain_before, static_cast<unsigned long long>(out.heap), out.heap_index, out.lock_before, out.lock_after,
         out.unlocks, out.cleanup_verified ? "yes" : "no",
         latch ? "; disabling script_call for this session." : ".");
