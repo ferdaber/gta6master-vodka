@@ -1098,6 +1098,7 @@ private:
     //   readout(fmt, ...)                 a status line (Health 100/100); consecutive lines sit 4 px apart
     //   group_gap()                       12 px between groups inside a section
     //   flow_begin(); flow_button(...)    a run of action buttons that wraps by measured width
+    //   button_grid({...}, columns)       action buttons of one width in columns, fewer when they do not fit
     //   option_grid({cell(...), ...})     on/off options in two columns when they fit, else one
     //   value_slot(); Slider...; value_button(full_label, ...)   a value with its Set button
     //   onoff_pairs({...})                On/Off button pairs, two pairs per row when they fit
@@ -1223,6 +1224,29 @@ private:
         return clicked;
     }
 
+    struct GridButton {
+        Text label;
+        bool enabled;
+        std::function<void()> action;
+    };
+
+    // Action buttons as wide as the widest one, so they line up in columns (row by row). At most
+    // `max_columns`, fewer when they do not fit the page.
+    void button_grid(const std::vector<GridButton>& buttons, int max_columns) {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        const float spacing = ImGui::GetStyle().ItemSpacing.x;
+        float width = 0.0f;
+        for (const auto& button : buttons) width = std::max(width, button_width(text(button.label)));
+        const int fitting = static_cast<int>((ImGui::GetContentRegionAvail().x + spacing) / (width + spacing));
+        const int columns = std::clamp(fitting, 1, max_columns);
+        for (std::size_t i = 0; i < buttons.size(); ++i) {
+            if (i % columns != 0) ImGui::SameLine();
+            ImGui::BeginDisabled(!buttons[i].enabled);
+            if (ImGui::Button(text(buttons[i].label), ImVec2(width, 0.0f))) buttons[i].action();
+            ImGui::EndDisabled();
+        }
+    }
+
     // Dimmed text inside a flow (a status next to the button it belongs to).
     void flow_text(const char* text) {
         flow_place(ImGui::CalcTextSize(text).x);
@@ -1309,7 +1333,7 @@ private:
 
     // On/off options in two columns (row by row, so the order reads left to right, top to bottom) when the
     // widest cell fits half the page, else in one column. A plain checkbox joins the grid and lines up
-    // with the boxes of the options.
+    // with the boxes of the options. An empty cell (`{}`) after a first-column one ends that row.
     void option_grid(const std::vector<GridCell>& cells) {
         if (cells.empty()) return;
         const auto& style = ImGui::GetStyle();
@@ -1321,6 +1345,7 @@ private:
         const bool two = widest + style.ItemSpacing.x <= column;
         const float x0 = ImGui::GetCursorPosX();
         for (std::size_t i = 0; i < cells.size(); ++i) {
+            if (!cells[i].draw) continue;
             const bool second = two && i % 2 == 1;
             if (second) {
                 ImGui::SameLine(0.0f, 0.0f);
@@ -1609,7 +1634,8 @@ private:
         if (flow_button(text(Text::ClearWaypoint), game_features::clear_waypoint_available()))
             game_features::clear_waypoint();
         group_gap();
-        option_grid({cell(Option::AutoWaypoint),
+        // The two search switches belong together, so they get a row of their own.
+        option_grid({cell(Option::AutoWaypoint), {},
             check_cell(text(Text::TeleportDisableWaterAvoidance), &water_avoidance_disabled_, [this](bool on) {
                 trainer_features::set_water_avoidance_disabled(on);
                 save_preference(L"TeleportDisableWaterAvoidance", on ? 1u : 0u);
@@ -2803,28 +2829,29 @@ private:
                 100.0f * condition->current / condition->maximum);
         readouts_end();
         const bool controls = game_features::vehicle_controls_available();
-        flow_begin();
-        if (flow_button(text(Text::RepairVehicle), game_features::vehicle_repair_available()))
-            game_features::repair_current_vehicle();
-        if (flow_button(text(Text::CleanVehicle), controls)) game_features::clean_current_vehicle();
-        if (flow_button(text(Text::UprightVehicle), controls)) game_features::upright_current_vehicle();
-        if (flow_button(text(Text::FillVehicleFuel), controls && game_features::vehicle_fuel_value_available()))
-            game_features::set_current_vehicle_fuel_value(1.0f);
-        if (flow_button(text(Text::VehicleExtinguish), game_features::extinguish_vehicle_available()))
-            game_features::extinguish_current_vehicle();
-        if (flow_button(text(Text::MarkVehicleOwned), game_features::mark_vehicle_owned_available()))
-            game_features::mark_current_vehicle_owned();
-        if (flow_button(text(Text::UnlockCurrentVehicle), vehicle_spawn::unlocked_spawn_available() &&
-                !vehicle_spawn::unlock_pending() && !vehicle_spawn::busy()))
-            vehicle_spawn::unlock_current_vehicle();
-        if (flow_button(text(Text::RemoveTracker), trainer_features::tracker_available() &&
-                !trainer_features::tracker_pending()))
-            trainer_features::remove_vehicle_tracker();
-        if (trainer_features::tracker_pending()) flow_text(text(Text::TrackerPending));
-        if (flow_button(text(Text::WarpNearestVehicle), vehicle_spawn::warp_nearest_available() &&
-                !vehicle_spawn::warp_nearest_pending() && !vehicle_spawn::busy()))
-            vehicle_spawn::warp_into_nearest_vehicle();
-        help(text(Text::WarpNearestVehicleHelp));
+        button_grid({
+            {Text::RepairVehicle, game_features::vehicle_repair_available(),
+                [] { game_features::repair_current_vehicle(); }},
+            {Text::CleanVehicle, controls, [] { game_features::clean_current_vehicle(); }},
+            {Text::UprightVehicle, controls, [] { game_features::upright_current_vehicle(); }},
+            {Text::FillVehicleFuel, controls && game_features::vehicle_fuel_value_available(),
+                [] { game_features::set_current_vehicle_fuel_value(1.0f); }},
+            {Text::VehicleExtinguish, game_features::extinguish_vehicle_available(),
+                [] { game_features::extinguish_current_vehicle(); }},
+            {Text::MarkVehicleOwned, game_features::mark_vehicle_owned_available(),
+                [] { game_features::mark_current_vehicle_owned(); }},
+            {Text::UnlockCurrentVehicle, vehicle_spawn::unlocked_spawn_available() &&
+                    !vehicle_spawn::unlock_pending() && !vehicle_spawn::busy(),
+                [] { vehicle_spawn::unlock_current_vehicle(); }},
+            {Text::RemoveTracker, trainer_features::tracker_available() && !trainer_features::tracker_pending(),
+                [] { trainer_features::remove_vehicle_tracker(); }},
+            {Text::WarpNearestVehicle, vehicle_spawn::warp_nearest_available() &&
+                    !vehicle_spawn::warp_nearest_pending() && !vehicle_spawn::busy(),
+                [] { vehicle_spawn::warp_into_nearest_vehicle(); }},
+        }, 3);
+        // The last button shares its row, so a line under the grid would seem to explain all of them.
+        hint(text(Text::WarpNearestVehicleHelp));
+        if (trainer_features::tracker_pending()) help(text(Text::TrackerPending));
         group_gap();
         option_grid({cell(Option::AutoRepair), cell(Option::AutoUpright), cell(Option::InfiniteFuel)});
     }
