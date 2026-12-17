@@ -31,6 +31,8 @@ public static class LoaderGuiSmoke {
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hwnd,uint message,IntPtr wparam,IntPtr lparam);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd,uint message,IntPtr wparam,IntPtr lparam);
     [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd,int command);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
     [DllImport("kernel32.dll")] private static extern IntPtr OpenProcess(uint access,bool inherit,uint pid);
     [DllImport("kernel32.dll")] private static extern IntPtr VirtualAllocEx(IntPtr process,IntPtr address,IntPtr size,uint type,uint protect);
@@ -172,6 +174,13 @@ try {
     Wait-Until {
         [LoaderGuiSmoke]::IsWindowEnabled([LoaderGuiSmoke]::GetDlgItem($guiWindow,103))
     } 'The GUI loader did not enable the unload button after injection.'
+    # On by default; the tester may have switched it off in the Options menu.
+    $minimize = (Get-ItemProperty 'HKCU:\Software\gta6master' -ErrorAction SilentlyContinue).AutoMinimizeLoader -ne 0
+    if($minimize) {
+        Wait-Until { [LoaderGuiSmoke]::IsIconic($guiWindow) } 'The GUI loader did not minimize after injection.'
+        [void][LoaderGuiSmoke]::ShowWindow($guiWindow,9)
+        Wait-Until { -not [LoaderGuiSmoke]::IsIconic($guiWindow) } 'The GUI loader could not be restored.'
+    }
     Send-ButtonClick $guiWindow 103
     Wait-Until {
         $modules = Get-Process -Id $hostProcess.Id -Module -ErrorAction SilentlyContinue
@@ -180,6 +189,7 @@ try {
     Wait-Until {
         [LoaderGuiSmoke]::IsWindowEnabled([LoaderGuiSmoke]::GetDlgItem($guiWindow,102))
     } 'The GUI loader did not re-enable injection after unload.'
+    if([LoaderGuiSmoke]::IsIconic($guiWindow)) { throw 'Unloading minimized the GUI loader.' }
 
     # Closing the loader unloads the trainer from every process it injected.
     Send-ButtonClick $guiWindow 102
