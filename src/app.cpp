@@ -2139,6 +2139,10 @@ private:
     void draw_player_people() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::PlayerPeopleSection));
+        if (trainer_features::ped_spawn_off()) {
+            ImGui::TextWrapped("%s", text(Text::PedSpawnOff));
+            group_gap();
+        }
         flow_begin();
         if (flow_button(text(Text::BringSecondaryPlayer), game_features::secondary_player_available()))
             game_features::bring_secondary_player(spawn_distance_);
@@ -2166,7 +2170,6 @@ private:
         if (ui_style::danger_button(text(Text::PedSpawnCleanup)))
             trainer_features::delete_spawned_peds();
         ImGui::EndDisabled();
-        if (trainer_features::ped_spawn_off()) help(text(Text::PedSpawnOff));
         hint(text(Text::PedSpawnHelp));
     }
 
