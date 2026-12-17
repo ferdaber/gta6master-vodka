@@ -84,6 +84,7 @@ const char* stage_name(Stage stage) noexcept {
     case Stage::Exit: return "exit";
     case Stage::Unlock: return "vm unlock";
     case Stage::Restore: return "restore domain";
+    case Stage::Body: return "scope body";
     }
     return "?";
 }
@@ -170,12 +171,52 @@ Result invoke(std::uintptr_t context, const Request& request, const char* caller
     return out.result;
 }
 
+Result invoke_scope(const core::ScopeRequest& request, const char* caller) noexcept {
+    if (!usable()) return Result::Unavailable;
+    core::Engine engine;
+    engine.set_domain = reinterpret_cast<core::SetDomainFn>(g_set_domain.load(std::memory_order_acquire));
+    engine.restore_domain = reinterpret_cast<core::RestoreDomainFn>(g_restore_domain.load(std::memory_order_acquire));
+    engine.lock = reinterpret_cast<core::LockFn>(g_lock.load(std::memory_order_acquire));
+    engine.unlock = reinterpret_cast<core::UnlockFn>(g_unlock.load(std::memory_order_acquire));
+    engine.tls = reinterpret_cast<volatile std::uint8_t*>(native_invoker::script_tls_block());
+    const auto out = core::run_scope(engine, request);
+    const char* who = caller ? caller : "script_call";
+    char message[512];
+    if (out.result == Result::Ok) {
+        static std::atomic<bool> logged{};
+        if (!logged.exchange(true, std::memory_order_acq_rel)) {
+            std::snprintf(message, sizeof(message),
+                "%s: first scope (domain %d + vm lock, no thread) succeeded (tls block=0x%llX, domain was %d, "
+                "heap=0x%llX idx=%d, vm lock depth %d -> %d, unlocks=%d, cleanup verified=%s).",
+                who, core::kStoryDomain, static_cast<unsigned long long>(out.tls), out.domain_before,
+                static_cast<unsigned long long>(out.heap), out.heap_index, out.lock_before, out.lock_after,
+                out.unlocks, out.cleanup_verified ? "yes" : "no");
+            gta6master_log::write(message);
+        }
+        return out.result;
+    }
+    // A fault in the body is the caller's to handle (it disables that one Native); the scope itself was
+    // undone. Anything else that latched, or any cleanup that did not verify, turns script_call off.
+    const bool latch = !out.cleanup_verified || (out.latch && out.result != Result::BodyFaulted);
+    std::snprintf(message, sizeof(message),
+        "%s: scope failed: %s (stage=%s, fault=0x%08X, tls block=0x%llX, domain was %d, heap=0x%llX idx=%d, vm lock "
+        "depth %d -> %d, unlocks=%d, cleanup verified=%s)%s",
+        who, describe(out.result), stage_name(out.stage), out.fault_code, static_cast<unsigned long long>(out.tls),
+        out.domain_before, static_cast<unsigned long long>(out.heap), out.heap_index, out.lock_before, out.lock_after,
+        out.unlocks, out.cleanup_verified ? "yes" : "no",
+        latch ? "; disabling script_call for this session." : ".");
+    gta6master_log::write(message);
+    if (latch) g_suspect.store(true, std::memory_order_release);
+    return out.result;
+}
+
 const char* describe(Result result) noexcept {
     switch (result) {
     case Result::Ok: return "ok";
     case Result::Unavailable: return "script_call is unavailable or latched off";
     case Result::NoContext: return "no script context";
     case Result::NoTls: return "the game's script thread-local block could not be found";
+    case Result::BodyFaulted: return "the scope's callback faulted";
     case Result::BadTls: return "the thread-local block does not look like the game's (domain, heap or counts)";
     case Result::SlotBusy: return "a script thread is already active";
     case Result::SetDomainFaulted: return "selecting the script domain faulted";

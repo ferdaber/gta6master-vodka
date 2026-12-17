@@ -58,9 +58,10 @@ enum class Result {
     UnlockFaulted,
     RestoreFaulted,
     CleanupNotVerified,   // domain, heap, counts or slot differ from before the call
+    BodyFaulted,          // run_scope only: the callback faulted (the scope was still undone)
 };
 
-enum class Stage { None, Domain, Lock, Args, Enter, Call, After, Exit, Unlock, Restore };
+enum class Stage { None, Domain, Lock, Args, Enter, Call, After, Exit, Unlock, Restore, Body };
 
 struct ScriptFnRef {
     std::uint32_t offset;
@@ -204,6 +205,181 @@ inline bool plausible(const TlsState& s) noexcept {
 
 }  // namespace detail
 
+// The outer part shared by run() and run_scope(): the TLS checks, SET_DOMAIN, the heap check, VM_LOCK,
+// and the undo (unlock down to the recorded depth, restore the domain, verify the whole TLS state).
+// begin() either leaves the thread in the story domain with the VM lock held, or finishes `out`.
+class Frame {
+public:
+    Frame(const Engine& e, Outcome& out) noexcept : e_(e), out_(out), tls_(e.tls) {}
+
+    // True: domain set, heap checked, VM lock held (undone by finish()). False: nothing is held and
+    // `out` is final.
+    bool begin() noexcept {
+        using detail::load;
+        using detail::store;
+        using detail::TlsState;
+        if (!tls_) { out_.result = Result::NoTls; return false; }
+        out_.tls = reinterpret_cast<std::uintptr_t>(tls_);
+        if (!detail::read_tls(tls_, before_)) { out_.result = Result::NoTls; return false; }
+        out_.domain_before = before_.domain;
+        // Before anything is changed: is this the game's block? (An all-zero block, what slot 0 held
+        // under the runner, has domain 0 and no heap: rejected.)
+        if (!detail::plausible(before_)) { out_.result = Result::BadTls; return false; }
+        if (before_.slot != 0) { out_.result = Result::SlotBusy; return false; }
+
+        // 1. set_domain
+        {
+            std::uint32_t code = 0;
+            if (!fault_guard::guarded([&] { e_.set_domain(saved_domain_, kStoryDomain); }, &code)) {
+                // What it can leave: saved[0] stored, the old heap's depth zeroed and its lock released
+                // (only when the old domain was neither 4 nor 2), the two fields half written. The fields
+                // are put back; the verification reports a changed depth.
+                fault_guard::guarded([&] {
+                    store<std::int32_t>(tls_, kTlsDomainOffset, before_.domain);
+                    store<std::uint64_t>(tls_, kTlsHeapOffset, before_.heap);
+                });
+                finish(Result::SetDomainFaulted, Stage::Domain, code, true, false);
+                return false;
+            }
+            domain_set_ = true;
+        }
+
+        // 2. the heap of the domain must exist, and be the domain's own
+        TlsState now;
+        if (!detail::read_tls(tls_, now)) { finish(Result::NoTls, Stage::Domain, 0, false, false); return false; }
+        out_.heap = static_cast<std::uintptr_t>(now.heap);
+        if (now.domain != kStoryDomain || now.heap < 0x10000) {
+            finish(Result::NoHeap, Stage::Domain, 0, false, false);
+            return false;
+        }
+        std::int32_t heap_index = -1;
+        if (!fault_guard::guarded([&] { heap_index = load<std::int32_t>(reinterpret_cast<const volatile std::uint8_t*>(
+                                            static_cast<std::uintptr_t>(now.heap)), kHeapIndexOffset); })) {
+            finish(Result::BadHeap, Stage::Domain, 0, false, false);
+            return false;
+        }
+        out_.heap_index = heap_index;
+        if (heap_index != kStoryDomain) { finish(Result::BadHeap, Stage::Domain, 0, false, false); return false; }
+        idx_ = heap_index;
+        lock_target_ = now.lock_counts[idx_];
+        enter_target_ = now.enter_counts[idx_];
+        out_.lock_before = lock_target_;
+        out_.enter_before = enter_target_;
+
+        // 3. VM lock
+        {
+            std::uint32_t code = 0;
+            if (!fault_guard::guarded([&] { e_.lock(); }, &code)) {
+                TlsState partial;
+                if (detail::read_tls(tls_, partial)) {
+                    if (partial.lock_counts[idx_] == lock_target_ + 1) {
+                        locked_ = true;  // taken before the fault: the cleanup releases it
+                    } else if (partial.enter_counts[idx_] != enter_target_) {
+                        // The lock's own counter was bumped but the depth was not: whether the lock word
+                        // was taken is unknown. Only the counter is put back.
+                        fault_guard::guarded([&] {
+                            store<std::int32_t>(tls_, kTlsEnterCountBase + static_cast<std::size_t>(idx_) * 4,
+                                                enter_target_);
+                        });
+                        problem(Result::LockFaulted, Stage::Lock, code);
+                    }
+                }
+                finish(Result::LockFaulted, Stage::Lock, code, true, false);
+                return false;
+            }
+            locked_ = true;
+        }
+        return true;
+    }
+
+    // Undoes everything begin() did (and, when slot_dirty, puts the active slot back), verifies, and
+    // fills the result into `out`.
+    Outcome& finish(Result r, Stage s, std::uint32_t code, bool latch, bool slot_dirty) noexcept {
+        unwind(slot_dirty);
+        out_.result = r; out_.stage = s; out_.fault_code = code; out_.latch = latch;
+        out_.cleanup_verified = !cleanup_problem_;
+        if (cleanup_problem_) {
+            out_.latch = true;
+            if (r == Result::Ok) { out_.result = cleanup_result_; out_.stage = cleanup_stage_; out_.fault_code = cleanup_code_; }
+        }
+        return out_;
+    }
+
+    volatile std::uint8_t* tls() const noexcept { return tls_; }
+    const detail::TlsState& before() const noexcept { return before_; }
+
+private:
+    // The first problem met while undoing steps (the call's own failure is reported separately).
+    void problem(Result r, Stage s, std::uint32_t code) noexcept {
+        if (cleanup_problem_) return;
+        cleanup_problem_ = true; cleanup_result_ = r; cleanup_stage_ = s; cleanup_code_ = code;
+    }
+
+    // Undo, in reverse order: active slot, VM lock (down to the recorded depth, never below), domain.
+    // Then compare the whole TLS state with the snapshot taken before the first step.
+    void unwind(bool slot_dirty) noexcept {
+        using detail::load;
+        using detail::store;
+        if (slot_dirty)
+            fault_guard::guarded([&] { store<std::uint64_t>(tls_, kTlsSlotOffset, before_.slot); });
+        if (locked_) {
+            int n = 0;
+            while (n < kMaxUnlocks) {
+                std::int32_t depth = 0;
+                if (!fault_guard::guarded([&] {
+                        depth = load<std::int32_t>(tls_, kTlsLockCountBase + static_cast<std::size_t>(idx_) * 4);
+                    })) { problem(Result::UnlockFaulted, Stage::Unlock, 0); break; }
+                if (depth <= lock_target_) break;
+                std::uint32_t code = 0;
+                if (!fault_guard::guarded([&] { e_.unlock(); }, &code)) {
+                    problem(Result::UnlockFaulted, Stage::Unlock, code);
+                    ++n;
+                    break;
+                }
+                ++n;
+            }
+            out_.unlocks = n;
+            locked_ = false;
+        }
+        if (domain_set_) {
+            std::uint32_t code = 0;
+            if (!fault_guard::guarded([&] { e_.restore_domain(saved_domain_); }, &code)) {
+                problem(Result::RestoreFaulted, Stage::Restore, code);
+                // saved[1] == -1: no lock to take back, so putting the two fields back is the whole job.
+                if (saved_domain_[1] == -1)
+                    fault_guard::guarded([&] {
+                        store<std::int32_t>(tls_, kTlsDomainOffset, before_.domain);
+                        store<std::uint64_t>(tls_, kTlsHeapOffset, before_.heap);
+                    });
+            }
+            domain_set_ = false;
+        }
+        detail::TlsState after;
+        if (!detail::read_tls(tls_, after)) {
+            problem(Result::CleanupNotVerified, Stage::Restore, 0);
+        } else {
+            out_.lock_after = after.lock_counts[idx_];
+            out_.enter_after = after.enter_counts[idx_];
+            if (!after.same(before_)) problem(Result::CleanupNotVerified, Stage::Restore, 0);
+        }
+    }
+
+    const Engine& e_;
+    Outcome& out_;
+    volatile std::uint8_t* tls_;
+    detail::TlsState before_;
+    std::int32_t saved_domain_[2] = {0, 0};
+    bool domain_set_ = false;
+    bool locked_ = false;
+    int idx_ = 0;
+    std::int32_t lock_target_ = 0;   // the lock depth before our lock: cleanup never unlocks below it
+    std::int32_t enter_target_ = 0;
+    bool cleanup_problem_ = false;
+    Result cleanup_result_ = Result::Ok;
+    Stage cleanup_stage_ = Stage::None;
+    std::uint32_t cleanup_code_ = 0;
+};
+
 // Runs one request in `context`. Script thread only. Never nests: refuses while the active slot is set.
 inline Outcome run(const Engine& e, std::uintptr_t context, const Request& req) noexcept {
     using detail::load;
@@ -215,146 +391,15 @@ inline Outcome run(const Engine& e, std::uintptr_t context, const Request& req) 
     if (!context || !req.fill) { out.result = Result::NoContext; return out; }
     if (!e.tls) { out.result = Result::NoTls; return out; }
 
-    volatile std::uint8_t* const tls = e.tls;
-    out.tls = reinterpret_cast<std::uintptr_t>(tls);
-    TlsState before;
-    if (!detail::read_tls(tls, before)) { out.result = Result::NoTls; return out; }
-    out.domain_before = before.domain;
-    // Before anything is changed: is this the game's block? (An all-zero block, what slot 0 held
-    // under the runner, has domain 0 and no heap: rejected.)
-    if (!detail::plausible(before)) { out.result = Result::BadTls; return out; }
-    if (before.slot != 0) { out.result = Result::SlotBusy; return out; }
-
+    Frame frame(e, out);
+    if (!frame.begin()) return out;
+    volatile std::uint8_t* const tls = frame.tls();
+    const TlsState& before = frame.before();
     alignas(16) std::uint8_t save[kSaveSize] = {};
     save[kSaveFlagOffset] = 1;
-    std::int32_t saved_domain[2] = {0, 0};
-    bool domain_set = false;
-    bool locked = false;
-    int idx = 0;
-    std::int32_t lock_target = 0;   // the lock depth before our lock: cleanup never unlocks below it
-    std::int32_t enter_target = 0;
-
-    // The first problem met while undoing steps (the call's own failure is reported separately).
-    bool cleanup_problem = false;
-    Result cleanup_result = Result::Ok;
-    Stage cleanup_stage = Stage::None;
-    std::uint32_t cleanup_code = 0;
-    auto problem = [&](Result r, Stage s, std::uint32_t code) {
-        if (cleanup_problem) return;
-        cleanup_problem = true; cleanup_result = r; cleanup_stage = s; cleanup_code = code;
-    };
-
-    // Undo, in reverse order: active slot, VM lock (down to the recorded depth, never below), domain.
-    // Then compare the whole TLS state with the snapshot taken before the first step.
-    auto unwind = [&](bool slot_dirty) {
-        if (slot_dirty)
-            fault_guard::guarded([&] { store<std::uint64_t>(tls, kTlsSlotOffset, before.slot); });
-        if (locked) {
-            int n = 0;
-            while (n < kMaxUnlocks) {
-                std::int32_t depth = 0;
-                if (!fault_guard::guarded([&] {
-                        depth = load<std::int32_t>(tls, kTlsLockCountBase + static_cast<std::size_t>(idx) * 4);
-                    })) { problem(Result::UnlockFaulted, Stage::Unlock, 0); break; }
-                if (depth <= lock_target) break;
-                std::uint32_t code = 0;
-                if (!fault_guard::guarded([&] { e.unlock(); }, &code)) {
-                    problem(Result::UnlockFaulted, Stage::Unlock, code);
-                    ++n;
-                    break;
-                }
-                ++n;
-            }
-            out.unlocks = n;
-            locked = false;
-        }
-        if (domain_set) {
-            std::uint32_t code = 0;
-            if (!fault_guard::guarded([&] { e.restore_domain(saved_domain); }, &code)) {
-                problem(Result::RestoreFaulted, Stage::Restore, code);
-                // saved[1] == -1: no lock to take back, so putting the two fields back is the whole job.
-                if (saved_domain[1] == -1)
-                    fault_guard::guarded([&] {
-                        store<std::int32_t>(tls, kTlsDomainOffset, before.domain);
-                        store<std::uint64_t>(tls, kTlsHeapOffset, before.heap);
-                    });
-            }
-            domain_set = false;
-        }
-        TlsState after;
-        if (!detail::read_tls(tls, after)) {
-            problem(Result::CleanupNotVerified, Stage::Restore, 0);
-        } else {
-            out.lock_after = after.lock_counts[idx];
-            out.enter_after = after.enter_counts[idx];
-            if (!after.same(before)) problem(Result::CleanupNotVerified, Stage::Restore, 0);
-        }
-    };
     auto finish = [&](Result r, Stage s, std::uint32_t code, bool latch, bool slot_dirty) -> Outcome {
-        unwind(slot_dirty);
-        out.result = r; out.stage = s; out.fault_code = code; out.latch = latch;
-        out.cleanup_verified = !cleanup_problem;
-        if (cleanup_problem) {
-            out.latch = true;
-            if (r == Result::Ok) { out.result = cleanup_result; out.stage = cleanup_stage; out.fault_code = cleanup_code; }
-        }
-        return out;
+        return frame.finish(r, s, code, latch, slot_dirty);
     };
-
-    // 1. set_domain
-    {
-        std::uint32_t code = 0;
-        if (!fault_guard::guarded([&] { e.set_domain(saved_domain, kStoryDomain); }, &code)) {
-            // What it can leave: saved[0] stored, the old heap's depth zeroed and its lock released
-            // (only when the old domain was neither 4 nor 2), the two fields half written. The fields
-            // are put back; the verification reports a changed depth.
-            fault_guard::guarded([&] {
-                store<std::int32_t>(tls, kTlsDomainOffset, before.domain);
-                store<std::uint64_t>(tls, kTlsHeapOffset, before.heap);
-            });
-            return finish(Result::SetDomainFaulted, Stage::Domain, code, true, false);
-        }
-        domain_set = true;
-    }
-
-    // 2. the heap of the domain must exist, and be the domain's own
-    TlsState now;
-    if (!detail::read_tls(tls, now)) return finish(Result::NoTls, Stage::Domain, 0, false, false);
-    out.heap = static_cast<std::uintptr_t>(now.heap);
-    if (now.domain != kStoryDomain || now.heap < 0x10000) return finish(Result::NoHeap, Stage::Domain, 0, false, false);
-    std::int32_t heap_index = -1;
-    if (!fault_guard::guarded([&] { heap_index = load<std::int32_t>(reinterpret_cast<const volatile std::uint8_t*>(
-                                        static_cast<std::uintptr_t>(now.heap)), kHeapIndexOffset); }))
-        return finish(Result::BadHeap, Stage::Domain, 0, false, false);
-    out.heap_index = heap_index;
-    if (heap_index != kStoryDomain) return finish(Result::BadHeap, Stage::Domain, 0, false, false);
-    idx = heap_index;
-    lock_target = now.lock_counts[idx];
-    enter_target = now.enter_counts[idx];
-    out.lock_before = lock_target;
-    out.enter_before = enter_target;
-
-    // 3. VM lock
-    {
-        std::uint32_t code = 0;
-        if (!fault_guard::guarded([&] { e.lock(); }, &code)) {
-            TlsState partial;
-            if (detail::read_tls(tls, partial)) {
-                if (partial.lock_counts[idx] == lock_target + 1) {
-                    locked = true;  // taken before the fault: the cleanup releases it
-                } else if (partial.enter_counts[idx] != enter_target) {
-                    // The lock's own counter was bumped but the depth was not: whether the lock word
-                    // was taken is unknown. Only the counter is put back.
-                    fault_guard::guarded([&] {
-                        store<std::int32_t>(tls, kTlsEnterCountBase + static_cast<std::size_t>(idx) * 4, enter_target);
-                    });
-                    problem(Result::LockFaulted, Stage::Lock, code);
-                }
-            }
-            return finish(Result::LockFaulted, Stage::Lock, code, true, false);
-        }
-        locked = true;
-    }
 
     // 4. arguments, resolved inside the lock
     CallSpec spec;
@@ -422,8 +467,34 @@ inline Outcome run(const Engine& e, std::uintptr_t context, const Request& req) 
     if (after_faulted) return finish(Result::AfterFaulted, Stage::After, after_code, true, false);
 
     // 9. unlock and 10. restore the domain, then verify
-    auto result = finish(Result::Ok, Stage::None, 0, false, false);
-    return result;
+    return finish(Result::Ok, Stage::None, 0, false, false);
+}
+
+// A scope for a callback that only needs the story domain and the VM lock, no script thread: Natives
+// that allocate a script array (0xABF64623D443A26C and others reach the heap at TLS+0x1470 through
+// RVA 0x0068F130, which is null in our UpdateAll hook). Order: TLS check, set_domain, heap check,
+// VM lock, body, unlock, restore_domain, verification. `body` runs under the fault guard inside the
+// lock, so script heap addresses it sees cannot be moved by the GC: it must copy what it needs out
+// and must not allocate, log or take other locks. A fault in the body gives BodyFaulted with
+// latch = true (the Native may have leaked an engine lock the scope cannot see); the scope itself is
+// undone either way. Script thread only; nothing is entered, the active slot is never written.
+struct ScopeRequest {
+    void (*body)(void* user) noexcept{};
+    void* user{};
+};
+
+inline Outcome run_scope(const Engine& e, const ScopeRequest& req) noexcept {
+    Outcome out;
+    if (!e.set_domain || !e.lock || !e.unlock || !e.restore_domain) return out;
+    if (!req.body) { out.result = Result::NoContext; return out; }
+    if (!e.tls) { out.result = Result::NoTls; return out; }
+
+    Frame frame(e, out);
+    if (!frame.begin()) return out;
+    std::uint32_t code = 0;
+    if (!fault_guard::guarded([&] { req.body(req.user); }, &code))
+        return frame.finish(Result::BodyFaulted, Stage::Body, code, true, false);
+    return frame.finish(Result::Ok, Stage::None, 0, false, false);
 }
 
 }  // namespace core

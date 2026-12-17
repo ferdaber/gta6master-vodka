@@ -53,6 +53,23 @@ Result invoke(std::uintptr_t context, const char* caller, Fill& fill, After& aft
     return invoke(context, request, caller);
 }
 
+// Runs `body` in the story domain with the VM lock held, with no script thread: for Natives that
+// allocate script arrays and so need the heap at TLS+0x1470 (null in our hook; see
+// script_call_core.hpp, run_scope). The body runs under the fault guard: copy what you need out of
+// script heap data inside it and do not allocate, log or call other Natives that may block. Returns
+// Ok, BodyFaulted (the scope was still undone; the caller decides what to disable) or the reason the
+// scope was not entered (nothing ran). Script thread only, never nested. A scope that could not be
+// undone and verified latches suspect() like a call does.
+Result invoke_scope(const core::ScopeRequest& request, const char* caller) noexcept;
+
+template <typename Body>
+Result invoke_scope(const char* caller, Body& body) noexcept {
+    core::ScopeRequest request;
+    request.user = &body;
+    request.body = [](void* user) noexcept { (*static_cast<Body*>(user))(); };
+    return invoke_scope(request, caller);
+}
+
 [[nodiscard]] const char* describe(Result result) noexcept;
 
 }  // namespace script_call

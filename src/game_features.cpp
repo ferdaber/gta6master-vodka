@@ -12,6 +12,8 @@
 #include "fitness_features.hpp"
 #include "cheat_features.hpp"
 #include "builtin_cheats.hpp"
+#include "group_members.hpp"
+#include "script_call.hpp"
 
 #include <Windows.h>
 
@@ -397,52 +399,92 @@ void apply_player_policies() noexcept {
 }
 
 // 0xABF64623D443A26C(ped, &array) does not fill a buffer: `array` is one reference to a game-managed
-// array. The Native (worker 0x02145B10) allocates the array into it when it is null and returns the
-// count; the members are 16-byte handles appended by 0x04BEBD20 through 0x00E5EEE0, which stores
-// element i at array + i * [array+0x10] + 0x28 (count at +8, flag at +0x14 bit 0 = pointer
-// elements). The array can move with the GC, so the pointer is used only right here: the handles
-// are copied out before any other Native runs.
-constexpr std::uintptr_t kArrayCountOffset = 0x08;
-constexpr std::uintptr_t kArrayElementSizeOffset = 0x10;
-constexpr std::uintptr_t kArrayFlagsOffset = 0x14;
-constexpr std::uintptr_t kArrayElementsOffset = 0x28;
+// script array. The Native (worker 0x02145B10) allocates the array into it when it is null and
+// returns the count; the members are 16-byte handles (layout and copying: group_members.hpp).
+// The allocation goes through the script heap of the current domain (RVA 0x0068F130 with the heap
+// from TLS+0x1470, read at 0x051A4311..0x051A434D), which is null in our UpdateAll hook where no
+// domain is selected: the first version faulted there, unwound out of the Native's own recursive
+// mutex (acquired at the start of the Native, released after the worker returns) and froze the
+// game. So it runs only inside script_call::invoke_scope (story domain + VM lock, no script
+// thread), the handles are copied out before the lock is released, a fault disables it for the
+// session, and the companion list is cached and refreshed at most every 500 ms.
 static_assert(sizeof(native_invoker::Entity) == 16);
+using GroupRoster = group_members::Roster<native_invoker::Entity, native_invoker::Ped, kMaxGroupMembers>;
+GroupRoster g_group_roster;
+bool g_group_unavailable_logged = false;
 
-// Returns the number of companion handles copied into `members` (at most kMaxGroupMembers).
-std::int32_t read_group_members(native_invoker::Ped ped, native_invoker::Entity (&members)[kMaxGroupMembers]) noexcept {
-    std::uintptr_t array = 0;
-    const auto reported = native_invoker::invoke<std::int32_t>(kGetGroupMembers, ped, &array);
-    if (!array || reported <= 0) return 0;
-    std::uint32_t count = 0, element_size = 0;
-    std::uint8_t flags = 0;
-    if (process_memory::read(array + kArrayCountOffset, {reinterpret_cast<char*>(&count), sizeof(count)}) ||
-        process_memory::read(array + kArrayElementSizeOffset, {reinterpret_cast<char*>(&element_size), sizeof(element_size)}) ||
-        process_memory::read(array + kArrayFlagsOffset, {reinterpret_cast<char*>(&flags), sizeof(flags)}))
-        return 0;
-    if (element_size != sizeof(native_invoker::Entity) || (flags & 1) != 0) return 0;
-    count = (std::min)({count, static_cast<std::uint32_t>(reported), static_cast<std::uint32_t>(kMaxGroupMembers)});
-    if (!count) return 0;
-    if (process_memory::read(array + kArrayElementsOffset,
-            {reinterpret_cast<char*>(members), count * sizeof(native_invoker::Entity)})) return 0;
-    return static_cast<std::int32_t>(count);
+bool read_game_memory(std::uintptr_t address, void* out, std::size_t size) noexcept {
+    return process_memory::read(address, {static_cast<char*>(out), size}) == nullptr;
 }
 
-// The ped and its companions. `prepare` is the game's one-time enable call.
-void drunk_apply(native_invoker::Ped ped, bool prepare) noexcept {
+// One scope: the Native and the copy of the handles, nothing else. Runs under the VM lock.
+group_members::Fetch fetch_group_members(native_invoker::Ped ped, native_invoker::Entity (&members)[kMaxGroupMembers],
+                                         std::int32_t& count) noexcept {
+    struct Probe {
+        native_invoker::Ped ped;
+        native_invoker::Entity* members;
+        std::int32_t count;
+        bool ran;
+        bool faulted;
+    } probe{ped, members, 0, false, false};
+    auto body = [&probe]() noexcept {
+        if (!native_invoker::find_handler(kGetGroupMembers)) return;
+        probe.ran = true;
+        std::uintptr_t array = 0;
+        const auto reported = native_invoker::invoke<std::int32_t>(kGetGroupMembers, probe.ped, &array);
+        // The invoker guards the call itself and reports a fault only through this.
+        if (native_invoker::last_call_fault() != 0) { probe.faulted = true; return; }
+        probe.count = group_members::copy_members<native_invoker::Entity>(read_game_memory, array, reported,
+                                                                          probe.members, kMaxGroupMembers);
+    };
+    const auto result = script_call::invoke_scope("Drunk", body);
+    if (result == script_call::Result::BodyFaulted || (result == script_call::Result::Ok && probe.faulted))
+        return group_members::Fetch::Faulted;
+    if (result != script_call::Result::Ok || !probe.ran) return group_members::Fetch::Failed;
+    count = probe.count;
+    return group_members::Fetch::Ok;
+}
+
+// The companions of `ped`, from the cache (refreshed at most every 500 ms, at once for another ped or
+// when `force`). 0 when the list is unavailable: the effect then applies to the player only.
+std::int32_t read_group_members(native_invoker::Ped ped, native_invoker::Entity (&members)[kMaxGroupMembers],
+                                bool force) noexcept {
+    group_members::Event event{};
+    const auto count = g_group_roster.get(ped, GetTickCount64(), force,
+        [ped](auto& list, std::int32_t& n) noexcept { return fetch_group_members(ped, list, n); }, members, event);
+    if (event == group_members::Event::BecameDead) {
+        gta6master_log::write("Drunk: the companion list Native faulted inside the script scope. It will not be called "
+                              "again this session; Drunk now applies to the player only.");
+    } else if (event == group_members::Event::Failed && !g_group_unavailable_logged) {
+        g_group_unavailable_logged = true;
+        gta6master_log::write("Drunk: the companion list is unavailable (the script scope was refused, see the "
+                              "script_call line before this). Drunk applies to the player only; retrying every 10 s.");
+    }
+    return count;
+}
+
+// The ped and its companions. `prepare` is the game's one-time enable call. Returns the number of
+// companions it was applied to.
+std::int32_t drunk_apply(native_invoker::Ped ped, bool prepare, bool force_roster = false) noexcept {
     native_invoker::Entity members[kMaxGroupMembers]{};
-    const auto count = read_group_members(ped, members);
+    const auto count = read_group_members(ped, members, force_roster || prepare);
     if (prepare) native_invoker::invoke<void>(kDrunkPrepare, ped, 1.0f, 1.0f);
     native_invoker::invoke<void>(kSetPedDrunkness, ped, true, 1.0f);
+    std::int32_t applied = 0;
     for (std::int32_t i = 0; i < count; ++i) {
         if (!members[i].IsValid() || !native_invoker::invoke<bool>(kDoesEntityExist, members[i])) continue;
         if (prepare) native_invoker::invoke<void>(kDrunkPrepare, members[i], 1.0f, 1.0f);
         native_invoker::invoke<void>(kSetPedDrunkness, members[i], true, 1.0f);
+        ++applied;
     }
+    return applied;
 }
 
+// Clears the effect on the ped and on the companions it was applied to (the cached list: no Native
+// that allocates runs here, also not at shutdown).
 void drunk_clear(native_invoker::Ped ped) noexcept {
     native_invoker::Entity members[kMaxGroupMembers]{};
-    const auto count = read_group_members(ped, members);
+    const auto count = g_group_roster.peek(ped, members);
     native_invoker::invoke<void>(kClearDrunk, ped);
     for (std::int32_t i = 0; i < count; ++i)
         if (members[i].IsValid() && native_invoker::invoke<bool>(kDoesEntityExist, members[i]))
@@ -2353,16 +2395,23 @@ bool set_drunk_effect_enabled(bool enabled) {
                 drunk_clear(g_drunk_effect_ped);
             drunk_clear(ped);
             g_drunk_effect_ped = {};
-            gta6master_log::write("Drunk cleared on the player and companions.");
+            g_group_roster.forget();
+            gta6master_log::write("Drunk cleared on the player and the companions it was applied to.");
             return Text::ModifiersRestored;
         }
         if (g_drunk_effect_ped.IsValid() && !(ped == g_drunk_effect_ped) &&
             native_invoker::invoke<bool>(kDoesEntityExist, g_drunk_effect_ped))
             drunk_clear(g_drunk_effect_ped);
-        drunk_apply(ped, !(ped == g_drunk_effect_ped));
+        const auto companions = drunk_apply(ped, !(ped == g_drunk_effect_ped), true);
         g_drunk_effect_ped = ped;
         g_drunk_effect_enabled.store(true, std::memory_order_release);
-        gta6master_log::write("Drunk applied to the player and companions.");
+        char line[160];
+        if (g_group_roster.unavailable())
+            std::snprintf(line, sizeof(line), "Drunk applied to the player only (the companion list is %s).",
+                          g_group_roster.dead() ? "disabled after a fault" : "unavailable");
+        else
+            std::snprintf(line, sizeof(line), "Drunk applied to the player and %d companion(s).", companions);
+        gta6master_log::write(line);
         return Text::ModifiersApplied;
     });
 }

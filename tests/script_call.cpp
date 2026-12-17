@@ -1,5 +1,6 @@
 // Context selection on fake memory, and the domain / lock / enter / call / exit sequence with fake engine functions.
 #include "script_call_core.hpp"
+#include "group_members.hpp"
 #include "script_context.hpp"
 #include "script_tls.hpp"
 
@@ -672,9 +673,173 @@ void test_tls_site() {
     script_tls::Site unknown;
     CHECK(script_tls::block(unknown, fake_gs58) == 0);
 }
+
+// ---- run_scope: domain + VM lock around a callback, no thread ----------------------------------
+int g_body_mode = 0;   // 0 fine, 1 faults, 2 leaves two extra nested locks
+std::int32_t g_body_domain = -1, g_body_depth = -1;
+std::uint64_t g_body_slot = 1;
+int g_body_runs = 0;
+void fake_body(void*) noexcept {
+    g_order.push_back('B');
+    ++g_body_runs;
+    g_body_domain = ld<std::int32_t>(core::kTlsDomainOffset);
+    g_body_depth = ld<std::int32_t>(core::kTlsLockCountBase + 2 * 4);
+    g_body_slot = ld<std::uint64_t>(core::kTlsSlotOffset);
+    if (g_body_mode == 2) { bump(1); bump(1); }
+    if (g_body_mode == 1) *static_cast<volatile int*>(nullptr) = 1;
+}
+core::Outcome run_scope_fake() {
+    g_order.clear();
+    g_body_domain = -1; g_body_depth = -1; g_body_slot = 1; g_body_runs = 0;
+    core::ScopeRequest request;
+    request.body = fake_body;
+    return core::run_scope(make_engine(), request);
+}
+
+void test_scope() {
+    // Success: domain 2 and the lock held around the body, no thread entered, everything back after.
+    reset();
+    auto o = run_scope_fake();
+    CHECK(o.result == Result::Ok && !o.latch && o.cleanup_verified && o.unlocks == 1);
+    CHECK(order() == "DLBUR");
+    CHECK(g_body_domain == 2 && g_body_depth == 1 && g_body_slot == 0);   // the slot is never written
+    CHECK(o.heap == reinterpret_cast<std::uintptr_t>(g_heaps[2]) && o.heap_index == 2 && o.domain_before == 4);
+    CHECK(tls_is(4));
+    // From another domain, twice in a row, next to a normal call.
+    reset(1);
+    CHECK(run_scope_fake().result == Result::Ok && tls_is(1));
+    reset();
+    CHECK(run_scope_fake().result == Result::Ok && run_scope_fake().result == Result::Ok && tls_is(4));
+    CHECK(run_fake().result == Result::Ok && order() == "DLFECAXUR" && tls_is(4));
+
+    // A fault in the body: the scope is still undone, the caller gets BodyFaulted and a latch flag.
+    reset(); g_body_mode = 1;
+    o = run_scope_fake();
+    CHECK(o.result == Result::BodyFaulted && o.stage == Stage::Body && o.latch && o.cleanup_verified);
+    CHECK(o.fault_code == 0xC0000005u && order() == "DLBUR" && tls_is(4));
+    g_body_mode = 0;
+    // Locks the body leaves behind are released down to the depth before the scope, never below.
+    reset(); g_body_mode = 2;
+    o = run_scope_fake();
+    CHECK(o.result == Result::Ok && o.unlocks == 3 && tls_is(4));
+    g_body_mode = 0;
+
+    // Refusals: the body never runs and nothing is changed.
+    reset(); st<std::uint64_t>(core::kTlsSlotOffset, 0x777000);
+    o = run_scope_fake();
+    CHECK(o.result == Result::SlotBusy && g_body_runs == 0 && g_order.empty() && ld<std::uint64_t>(core::kTlsSlotOffset) == 0x777000);
+    reset();
+    for (std::size_t i = 0; i < sizeof(g_tls); ++i) g_tls[i] = 0;   // the block of the wrong TLS slot
+    o = run_scope_fake();
+    CHECK(o.result == Result::BadTls && !o.latch && g_body_runs == 0 && g_order.empty());
+    reset(); g_null_heap = true;
+    o = run_scope_fake();
+    CHECK(o.result == Result::NoHeap && !o.latch && g_body_runs == 0 && order() == "DR" && tls_is(4));
+    reset(); g_heap_index = 2; *reinterpret_cast<std::int32_t*>(g_heaps[2] + core::kHeapIndexOffset) = 1;
+    o = run_scope_fake();
+    CHECK(o.result == Result::BadHeap && g_body_runs == 0 && order() == "DR");
+    reset(); g_fault = SetDomain;
+    o = run_scope_fake();
+    CHECK(o.result == Result::SetDomainFaulted && o.latch && g_body_runs == 0);
+    reset(); g_fault = Lock;
+    o = run_scope_fake();
+    CHECK(o.result == Result::LockFaulted && o.latch && g_body_runs == 0);
+    // Cleanup failures after the body ran.
+    reset(); g_fault = Unlock;
+    o = run_scope_fake();
+    CHECK(o.result == Result::UnlockFaulted && o.latch && g_body_runs == 1);
+    reset(); g_restore_noop = true;
+    o = run_scope_fake();
+    CHECK(o.result == Result::CleanupNotVerified && o.latch && !o.cleanup_verified && g_body_runs == 1);
+    reset(); g_fault = Restore;
+    o = run_scope_fake();
+    CHECK(o.result == Result::RestoreFaulted && o.latch && g_body_runs == 1);
+    // Missing pieces.
+    reset();
+    auto missing = make_engine(); missing.lock = nullptr;
+    core::ScopeRequest request; request.body = fake_body;
+    CHECK(core::run_scope(missing, request).result == Result::Unavailable && g_order.empty());
+    auto no_tls = make_engine(); no_tls.tls = nullptr;
+    CHECK(core::run_scope(no_tls, request).result == Result::NoTls && g_order.empty());
+    core::ScopeRequest empty;
+    CHECK(core::run_scope(make_engine(), empty).result == Result::NoContext && g_order.empty());
+    // The scope does not need the enter/call/exit functions.
+    auto bare = make_engine(); bare.enter = nullptr; bare.call = nullptr; bare.exit = nullptr;
+    CHECK(core::run_scope(bare, request).result == Result::Ok);
+}
+
+// ---- the companion list: copying out of the array, and when the Native is called -----------------
+struct Handle { std::uint64_t a, b; bool operator==(const Handle& o) const { return a == o.a && b == o.b; } };
+static_assert(sizeof(Handle) == 16);
+
+void test_group_members() {
+    using namespace group_members;
+    // A fake array: count +8, element size +0x10, flags +0x14, elements +0x28.
+    std::vector<std::uint8_t> mem(0x28 + 16 * 5, 0);
+    const std::uintptr_t base = reinterpret_cast<std::uintptr_t>(mem.data());
+    auto put32 = [&](std::size_t off, std::uint32_t v) { std::memcpy(mem.data() + off, &v, 4); };
+    put32(0x08, 3); put32(0x10, 16); mem[0x14] = 0;
+    for (std::uint64_t i = 0; i < 3; ++i) { Handle h{0x100 + i, 0x200 + i}; std::memcpy(mem.data() + 0x28 + i * 16, &h, 16); }
+    auto reader = [&](std::uintptr_t a, void* out, std::size_t n) {
+        if (a < base || a + n > base + mem.size()) return false;
+        std::memcpy(out, reinterpret_cast<void*>(a), n); return true;
+    };
+    Handle out[8]{};
+    CHECK(copy_members<Handle>(reader, base, 3, out, 8) == 3 && out[0].a == 0x100 && out[2].b == 0x202);
+    CHECK(copy_members<Handle>(reader, base, 2, out, 8) == 2);                 // the Native's own count wins when smaller
+    CHECK(copy_members<Handle>(reader, base, 9, out, 2) == 2);                 // the capacity wins
+    CHECK(copy_members<Handle>(reader, base, 0, out, 8) == 0);                 // nothing reported
+    CHECK(copy_members<Handle>(reader, base, -1, out, 8) == 0);
+    CHECK(copy_members<Handle>(reader, 0, 3, out, 8) == 0);                    // no array
+    CHECK(copy_members<Handle>(reader, base + 0x1000, 3, out, 8) == 0);        // unreadable
+    put32(0x10, 8);  CHECK(copy_members<Handle>(reader, base, 3, out, 8) == 0);   // not 16-byte elements
+    put32(0x10, 16); mem[0x14] = 1; CHECK(copy_members<Handle>(reader, base, 3, out, 8) == 0);  // pointer elements
+    mem[0x14] = 0; put32(0x08, 0); CHECK(copy_members<Handle>(reader, base, 3, out, 8) == 0);   // empty array
+    put32(0x08, 3);
+    // The array's count is not trusted beyond the capacity or the memory.
+    put32(0x08, 1000);
+    CHECK(copy_members<Handle>(reader, base, 1000, out, 8) == 0);             // 8 handles do not fit in the fake block
+    put32(0x08, 3);
+
+    // Roster: when the Native is called.
+    Roster<Handle, int, 8> roster;
+    int calls = 0;
+    Fetch next = Fetch::Ok;
+    std::int32_t produce = 2;
+    auto fetch = [&](Handle (&list)[8], std::int32_t& count) { ++calls; for (int i = 0; i < produce; ++i) list[i] = Handle{std::uint64_t(i + 1), 7}; count = produce; return next; };
+    Handle got[8]{};
+    Event ev{};
+    CHECK(roster.get(1, 1000, false, fetch, got, ev) == 2 && calls == 1 && got[1].a == 2 && ev == Event::None);
+    CHECK(roster.get(1, 1100, false, fetch, got, ev) == 2 && calls == 1);       // cached: no Native call, no allocation
+    CHECK(roster.get(1, 1499, false, fetch, got, ev) == 2 && calls == 1);
+    produce = 3;
+    CHECK(roster.get(1, 1500, false, fetch, got, ev) == 3 && calls == 2);       // refreshed after 500 ms
+    CHECK(roster.get(1, 1600, true, fetch, got, ev) == 3 && calls == 3);        // forced (enable / disable)
+    CHECK(roster.get(2, 1700, false, fetch, got, ev) == 3 && calls == 4);       // another ped: at once
+    CHECK(roster.peek(2, got) == 3 && roster.peek(1, got) == 0);                // clear uses the cache of that ped only
+    CHECK(!roster.unavailable());
+
+    // A failed refresh (the scope was refused): player only, no new attempt for 10 s, event reported once.
+    next = Fetch::Failed;
+    CHECK(roster.get(2, 2200, false, fetch, got, ev) == 0 && calls == 5 && ev == Event::Failed && roster.unavailable());
+    CHECK(roster.get(2, 2300, false, fetch, got, ev) == 0 && calls == 5 && ev == Event::None);
+    CHECK(roster.get(2, 12199, false, fetch, got, ev) == 0 && calls == 5);
+    next = Fetch::Ok;
+    CHECK(roster.get(2, 12200, false, fetch, got, ev) == 3 && calls == 6 && !roster.unavailable());   // recovers
+
+    // A fault: never called again, not even when forced or for another ped.
+    next = Fetch::Faulted;
+    CHECK(roster.get(2, 13000, true, fetch, got, ev) == 0 && calls == 7 && ev == Event::BecameDead && roster.dead() && roster.unavailable());
+    next = Fetch::Ok;
+    CHECK(roster.get(2, 13100, true, fetch, got, ev) == 0 && calls == 7 && ev == Event::None);
+    CHECK(roster.get(5, 99999, false, fetch, got, ev) == 0 && calls == 7);
+    CHECK(roster.peek(2, got) == 0);
+}
 }  // namespace
 
 int main() {
+    test_scope();
+    test_group_members();
     test_tls_site();
     test_selection();
     test_root_and_rejections();
