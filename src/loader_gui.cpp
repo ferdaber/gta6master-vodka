@@ -1,11 +1,14 @@
 #include "i18n.hpp"
 #include "hotkeys.hpp"
 #include "ipc.hpp"
+#include "mods_copy.hpp"
 #include "process_windows.hpp"
 #include "updater.hpp"
 
 #include <commctrl.h>
+#include <objbase.h>
 #include <shellapi.h>
+#include <shobjidl.h>
 #include <tlhelp32.h>
 
 #include <algorithm>
@@ -40,6 +43,7 @@ constexpr int ID_AUTO_PAUSE = 111;
 constexpr int ID_CHECK_UPDATES = 112;
 constexpr int ID_AUTO_UPDATE = 113;
 constexpr int ID_AUTO_MINIMIZE = 114;
+constexpr int ID_MODS_COPY = 115;
 // One menu item per i18n::Language, in enum order.
 constexpr int ID_LANGUAGE_FIRST = 200;
 constexpr int ID_LANGUAGE_LAST = ID_LANGUAGE_FIRST + static_cast<int>(i18n::language_count) - 1;
@@ -75,6 +79,9 @@ bool auto_attach_enabled = true;
 bool auto_pause_enabled{};
 // Minimize the loader to the taskbar after each successful injection.
 bool auto_minimize_enabled = true;
+// Keep a copy of the DLL in vodka's mods folder (src/mods_copy.hpp), updated when the loader starts.
+bool mods_copy_enabled{};
+std::filesystem::path mods_copy_folder;
 // vodka.exe must have been running this long before auto-injection, so the game image is mapped.
 constexpr ULONGLONG auto_attach_min_age_ms = 15000;
 // Windows already auto-injected (or found loaded). A manual unload is never undone, but a new
@@ -353,6 +360,21 @@ void save_string(const wchar_t* name, const std::wstring& value) {
         static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
 }
 
+// The mods folder copy: on or off, the mods folder, and the folder of the loader that keeps it. Every
+// build shares these settings, so a loader in another folder must leave the copy alone.
+constexpr wchar_t mods_copy_value[] = L"ModsCopy";
+constexpr wchar_t mods_copy_folder_value[] = L"ModsCopyFolder";
+constexpr wchar_t mods_copy_owner_value[] = L"ModsCopyOwner";
+
+std::filesystem::path load_path(const wchar_t* name) {
+    std::wstring value(32768, L'\0');
+    DWORD size = static_cast<DWORD>(value.size() * sizeof(wchar_t));
+    if (RegGetValueW(HKEY_CURRENT_USER, settings_key, name, RRF_RT_REG_SZ, nullptr, value.data(), &size) != ERROR_SUCCESS)
+        return {};
+    value.resize(wcslen(value.c_str()));
+    return value;
+}
+
 // Milliseconds since the process started, or 0 when it cannot be read.
 ULONGLONG process_age_ms(DWORD pid) {
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
@@ -540,6 +562,125 @@ std::wstring tag_message(Text key, const std::wstring& tag) {
     return std::vformat(text(key), std::make_wformat_args(tag));
 }
 
+std::wstring path_message(Text key, const std::filesystem::path& path) {
+    const std::wstring name = path.wstring();
+    return std::vformat(text(key), std::make_wformat_args(name));
+}
+
+void append_log(const std::wstring& line) {
+    std::wstring log(static_cast<std::size_t>(GetWindowTextLengthW(log_text)) + 1, L'\0');
+    log.resize(GetWindowTextW(log_text, log.data(), static_cast<int>(log.size())));
+    if (!log.empty()) log += L"\r\n";
+    SetWindowTextW(log_text, (log + line).c_str());
+}
+
+// The mods folder of the vodka that is running (the game or its launcher), or empty.
+std::optional<std::filesystem::path> running_mods_folder() {
+    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return std::nullopt;
+    std::optional<std::filesystem::path> folder;
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    for (BOOL more = Process32FirstW(snapshot, &entry); more && !folder; more = Process32NextW(snapshot, &entry)) {
+        if (CompareStringOrdinal(entry.szExeFile, -1, L"vodka.exe", -1, TRUE) != CSTR_EQUAL &&
+            CompareStringOrdinal(entry.szExeFile, -1, L"vodka-launcher.exe", -1, TRUE) != CSTR_EQUAL)
+            continue;
+        const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID);
+        if (!process) continue;
+        const std::filesystem::path path = process_windows::process_path(process);
+        CloseHandle(process);
+        if (!path.empty()) folder = mods_copy::mods_folder(path.parent_path());
+    }
+    CloseHandle(snapshot);
+    return folder;
+}
+
+// Asks for vodka's folder. Empty when the user cancels or the folder has no vodka.exe.
+std::optional<std::filesystem::path> pick_mods_folder() {
+    IFileOpenDialog* dialog{};
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))))
+        return std::nullopt;
+    FILEOPENDIALOGOPTIONS options{};
+    dialog->GetOptions(&options);
+    dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+    dialog->SetTitle(text(Text::ModsCopyPick));
+    std::filesystem::path chosen;
+    IShellItem* item{};
+    if (SUCCEEDED(dialog->Show(main_window)) && SUCCEEDED(dialog->GetResult(&item))) {
+        PWSTR name{};
+        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &name))) {
+            chosen = name;
+            CoTaskMemFree(name);
+        }
+        item->Release();
+    }
+    dialog->Release();
+    if (chosen.empty()) return std::nullopt;
+    auto folder = mods_copy::mods_folder(chosen);
+    if (!folder) message_box(text(Text::ModsCopyBadFolder), MB_OK | MB_ICONWARNING);
+    return folder;
+}
+
+void toggle_mods_copy() {
+    std::wstring error;
+    if (mods_copy_enabled) {
+        if (!mods_copy::remove(mods_copy_folder, error)) {
+            message_box(path_message(Text::ModsCopyFailed, mods_copy_folder) + L"\n\n" + error, MB_OK | MB_ICONWARNING);
+            return;
+        }
+        mods_copy_enabled = false;
+        save_flag(mods_copy_value, false);
+        append_log(path_message(Text::ModsCopyRemoved, mods_copy_folder));
+        return;
+    }
+    auto folder = running_mods_folder();
+    if (!folder) folder = pick_mods_folder();
+    if (!folder) return;
+    const auto install_dir = std::filesystem::path(module_path()).parent_path();
+    const auto result = mods_copy::write(install_dir / L"gta6master.dll", *folder, true, error);
+    if (result == mods_copy::Result::Duplicate) {
+        message_box(path_message(Text::ModsCopyDuplicate, *folder), MB_OK | MB_ICONWARNING);
+        return;
+    }
+    if (result == mods_copy::Result::Failed) {
+        message_box(path_message(Text::ModsCopyFailed, *folder) + L"\n\n" + error, MB_OK | MB_ICONWARNING);
+        return;
+    }
+    mods_copy_folder = *folder;
+    mods_copy_enabled = true;
+    save_string(mods_copy_folder_value, mods_copy_folder.wstring());
+    save_string(mods_copy_owner_value, install_dir.wstring());
+    save_flag(mods_copy_value, true);
+    if (mods_copy::find(mods_copy_folder) == mods_copy::Found::Disabled)
+        message_box(text(Text::ModsCopyDisabled), MB_OK | MB_ICONINFORMATION);
+    else
+        append_log(path_message(Text::ModsCopyAdded, mods_copy_folder));
+}
+
+// At startup, which is also right after an update. Problems only go to the log: they must not get in
+// the way of using the loader.
+void refresh_mods_copy(const std::filesystem::path& install_dir) {
+    if (!mods_copy_enabled) return;
+    std::wstring error;
+    switch (mods_copy::write(install_dir / L"gta6master.dll", mods_copy_folder, false, error)) {
+        case mods_copy::Result::Current: break;
+        case mods_copy::Result::Updated:
+            append_log(path_message(Text::ModsCopyUpdated, mods_copy_folder));
+            break;
+        case mods_copy::Result::Missing:
+            mods_copy_enabled = false;
+            save_flag(mods_copy_value, false);
+            append_log(path_message(Text::ModsCopyMissing, mods_copy_folder));
+            break;
+        case mods_copy::Result::Duplicate:
+            append_log(path_message(Text::ModsCopyDuplicate, mods_copy_folder));
+            break;
+        case mods_copy::Result::Failed:
+            append_log(path_message(Text::ModsCopyFailed, mods_copy_folder) + L"\r\n" + error);
+            break;
+    }
+}
+
 void start_update_check(bool manual) {
     if (update_stage == UpdateStage::Checking) update_manual = update_manual || manual;
     if (update_stage != UpdateStage::Idle || update_thread.joinable()) return;
@@ -678,6 +819,8 @@ void update_options_menu() {
     set_menu_label(options_menu, ID_AUTO_PAUSE, false, Text::AutoPauseGame);
     CheckMenuItem(options_menu, ID_AUTO_MINIMIZE, MF_BYCOMMAND | (auto_minimize_enabled ? MF_CHECKED : MF_UNCHECKED));
     set_menu_label(options_menu, ID_AUTO_MINIMIZE, false, Text::AutoMinimizeLoader);
+    CheckMenuItem(options_menu, ID_MODS_COPY, MF_BYCOMMAND | (mods_copy_enabled ? MF_CHECKED : MF_UNCHECKED));
+    set_menu_label(options_menu, ID_MODS_COPY, false, Text::ModsCopyOption);
     CheckMenuItem(options_menu, ID_AUTO_UPDATE, MF_BYCOMMAND | (auto_update_enabled ? MF_CHECKED : MF_UNCHECKED));
     set_menu_label(options_menu, ID_AUTO_UPDATE, false, Text::AutoUpdateCheck);
     set_menu_label(options_menu, ID_CHECK_UPDATES, false, Text::CheckUpdatesNow);
@@ -899,6 +1042,10 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
                         save_flag(auto_minimize_value, auto_minimize_enabled);
                         update_options_menu();
                         return 0;
+                    case ID_MODS_COPY:
+                        toggle_mods_copy();
+                        update_options_menu();
+                        return 0;
                     case ID_AUTO_UPDATE:
                         auto_update_enabled = !auto_update_enabled;
                         save_flag(auto_update_value, auto_update_enabled);
@@ -949,6 +1096,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_LISTVIEW_CLASSES};
     InitCommonControlsEx(&controls);
+    (void)CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE); // The folder picker.
 
     WNDCLASSW window_class{};
     window_class.lpfnWndProc = window_proc;
@@ -965,6 +1113,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     auto_pause_enabled = load_flag(auto_pause_value, false);
     auto_minimize_enabled = load_flag(auto_minimize_value, true);
     auto_update_enabled = load_flag(auto_update_value, true);
+    const auto install_dir = std::filesystem::path(module_path()).parent_path();
+    if (CompareStringOrdinal(load_path(mods_copy_owner_value).c_str(), -1, install_dir.c_str(), -1, TRUE) == CSTR_EQUAL) {
+        mods_copy_folder = load_path(mods_copy_folder_value);
+        mods_copy_enabled = !mods_copy_folder.empty() && load_flag(mods_copy_value, false);
+    }
     // Started by a finished update: gta6master.exe --updated <tag>
     std::wstring updated_to;
     int argument_count{};
@@ -980,6 +1133,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         !AppendMenuW(options_menu, MF_STRING, ID_AUTO_ATTACH, text(Text::AutoAttachVodka)) ||
         !AppendMenuW(options_menu, MF_STRING, ID_AUTO_PAUSE, text(Text::AutoPauseGame)) ||
         !AppendMenuW(options_menu, MF_STRING, ID_AUTO_MINIMIZE, text(Text::AutoMinimizeLoader)) ||
+        !AppendMenuW(options_menu, MF_STRING, ID_MODS_COPY, text(Text::ModsCopyOption)) ||
         !AppendMenuW(options_menu, MF_SEPARATOR, 0, nullptr) ||
         !AppendMenuW(options_menu, MF_STRING, ID_AUTO_UPDATE, text(Text::AutoUpdateCheck)) ||
         !AppendMenuW(options_menu, MF_STRING, ID_CHECK_UPDATES, text(Text::CheckUpdatesNow)) ||
@@ -1009,16 +1163,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     ShowWindow(main_window, show);
     UpdateWindow(main_window);
 
-    const auto install_dir = std::filesystem::path(module_path()).parent_path();
     if (!updated_to.empty()) {
         // This build reports an older version than the tag it was installed as (a release built
         // without bumping updater::current_version): do not offer that tag again.
         if (updater::is_newer(updated_to, updater::current_version)) save_string(skipped_update_value, updated_to);
         SetWindowTextW(log_text, tag_message(Text::UpdateInstalled, updated_to).c_str());
     }
-    // Backups of the replaced files; the old loader may still be exiting, so retry for a while.
-    std::thread([install_dir] {
-        for (int attempt = 0; attempt < 30 && !updater::remove_leftovers(install_dir); ++attempt) Sleep(1000);
+    refresh_mods_copy(install_dir);
+    update_options_menu();
+    // Backups of the replaced files; the old loader may still be exiting, so retry for a while. A game
+    // that still runs a replaced mods folder copy keeps that one until a later start of the loader.
+    std::thread([install_dir, folder = mods_copy_folder] {
+        for (int attempt = 0; attempt < 30; ++attempt) {
+            const bool clean = updater::remove_leftovers(install_dir);
+            if ((folder.empty() || mods_copy::remove_leftovers(folder)) && clean) return;
+            Sleep(1000);
+        }
     }).detach();
     wchar_t no_check[2]{};
     if (auto_update_enabled && !GetEnvironmentVariableW(L"GTA6MASTER_NO_UPDATE_CHECK", no_check, 2))

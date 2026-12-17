@@ -126,11 +126,31 @@ function Send-ButtonClick {
     }
 }
 
+# Menu commands have no control, only an id.
+function Send-MenuCommand {
+    param([IntPtr]$Window,[int]$Id)
+    if(-not [LoaderGuiSmoke]::PostMessage($Window,0x0111,[IntPtr]$Id,[IntPtr]::Zero)) { throw "Could not send command $Id." }
+}
+
 # The loader checks GitHub for updates at startup; an update prompt would block the test.
 $env:GTA6MASTER_NO_UPDATE_CHECK = '1'
+# A mods folder copy that is out of date and disabled in vodka, kept by this loader.
+$settings = 'HKCU:\Software\gta6master'
+$modsValues = 'ModsCopy','ModsCopyFolder','ModsCopyOwner'
+$savedMods = @{}
+if(-not (Test-Path $settings)) { [void](New-Item $settings) }
+foreach($name in $modsValues) { $savedMods[$name] = (Get-ItemProperty $settings).$name }
+$modsFolder = Join-Path ([IO.Path]::GetTempPath()) "gta6master-gui-smoke-$PID"
+[void](New-Item -ItemType Directory -Force $modsFolder)
+$disabledCopy = Join-Path $modsFolder 'gta6master.dll.disabled'
+[IO.File]::WriteAllText($disabledCopy,'old')
+$loaderFolder = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($GuiLoader))
 $hostProcess = Start-Process -FilePath $TestHost -PassThru
 $guiProcess = $null
 try {
+    Set-ItemProperty $settings ModsCopy 1 -Type DWord
+    Set-ItemProperty $settings ModsCopyFolder $modsFolder -Type String
+    Set-ItemProperty $settings ModsCopyOwner $loaderFolder -Type String
     Wait-Until {
         $hostProcess.Refresh()
         $hostProcess.MainWindowHandle -ne [IntPtr]::Zero
@@ -142,6 +162,13 @@ try {
         $guiProcess.MainWindowHandle -ne [IntPtr]::Zero
     } 'The GUI loader window did not start.'
     $guiWindow = $guiProcess.MainWindowHandle
+
+    $newHash = (Get-FileHash (Join-Path $loaderFolder 'gta6master.dll')).Hash
+    Wait-Until { (Get-FileHash $disabledCopy -ErrorAction SilentlyContinue).Hash -eq $newHash } 'The disabled mods folder copy was not updated.'
+    if(Test-Path (Join-Path $modsFolder 'gta6master.dll')) { throw 'Updating the mods folder copy enabled a disabled mod.' }
+    Send-MenuCommand $guiWindow 115
+    Wait-Until { -not (Test-Path $disabledCopy) } 'Switching the mods folder option off did not remove the copy.'
+    Wait-Until { (Get-ItemProperty $settings).ModsCopy -eq 0 } 'The mods folder option was not saved.'
 
     $list = [LoaderGuiSmoke]::GetDlgItem($guiWindow,100)
     Wait-Until {
@@ -203,6 +230,11 @@ try {
         -not ($modules.ModuleName -contains 'gta6master.dll')
     } 'Closing the GUI loader did not unload gta6master.'
 } finally {
+    foreach($name in $modsValues) {
+        if($null -eq $savedMods[$name]) { Remove-ItemProperty $settings $name -ErrorAction SilentlyContinue }
+        else { Set-ItemProperty $settings $name $savedMods[$name] }
+    }
+    Remove-Item -Recurse -Force $modsFolder -ErrorAction SilentlyContinue
     if($guiProcess) {
         $guiProcess.Refresh()
         if(-not $guiProcess.HasExited) {
