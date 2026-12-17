@@ -886,3 +886,7 @@ MESSAGE(ModsCopyRemoved, "Trainer removed from {}.", "已从 {} 移除修改器�
 MESSAGE(ModsCopyFailed, "Could not change the trainer in {}.", "无法更改 {} 中的修改器。")
 MESSAGE(ModsCopyForceOff, "Turn the option off anyway? A copy of the trainer may stay there.", "仍要关闭此选项吗？该处可能会留下一份修改器副本。")
 MESSAGE(ModsCopyForcedOff, "The mods folder option was turned off. A copy of the trainer may still be in {}.", "已关闭 mods 文件夹选项。{} 中可能仍有一份修改器副本。")
+MESSAGE(AutoSkipJourney, "Auto Skip Journey", "自动跳过行程")
+MESSAGE(TeleportRidesSection, "Taxi and RydeMe rides", "出租车与 RydeMe 行程")
+MESSAGE(AutoSkipJourneyHint, "Uses the game's Skip Journey as soon as it is available on a ride. The game's usual charge applies.", "乘车时一旦可以跳过行程，就自动使用游戏自带的功能。游戏会照常收费。")
+MESSAGE(AutoSkipJourneyStarted, "Skipping the journey.", "正在跳过行程。")

@@ -58,7 +58,7 @@ Most options and actions apply on the game script thread, so `set` and `run` onl
 | --- | --- |
 | Player | `invincibility`, `infinite_stamina`, `keep_vitals`, `disable_special_ability`, `one_shot_kill`, `teleport_gun`, `auto_walk`, `drunk_effect`, `first_person`, `fast_run`, `no_gravity`, `entity_no_gravity`, `no_ragdoll`, `invisible`, `infinite_breath`, `noclip`, `auto_heal`, `no_damage`, `freeze_position`, `no_collision`, `only_player_damage`, `infinite_focus`, `disable_strength_decay`, `disable_cardio_decay`, `disable_hunger`, `disable_tiredness`, `disable_strength_cooldown`, `disable_cardio_cooldown` |
 | Wanted level | `never_wanted`, `disable_wanted`, `everyone_ignore`, `police_ignore` |
-| Teleport | `auto_waypoint` |
+| Teleport | `auto_waypoint`, `auto_skip_journey` |
 | Vehicle | `auto_repair`, `vehicle_invincible`, `vehicle_invisible`, `bulletproof_tyres`, `nitro`, `infinite_fuel`, `auto_upright`, `vehicle_no_gravity` |
 | Weapons | `keep_weapons_on_death`, `auto_refill_ammo`, `infinite_ammo_clip`, `infinite_ammo` |
 | World | `follow_system_clock`, `pause_clock`, `pause_game`, `blackout`, `random_peds_flee`, `game_speed`, `traffic_density`, `pedestrian_density`, `ambient_density`, `random_police`, `random_trains`, `random_boats`, `hold_clock`, `hold_weather` |

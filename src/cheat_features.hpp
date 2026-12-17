@@ -93,6 +93,14 @@ bool disable_hook() noexcept;
 bool remove_hook() noexcept;
 
 [[nodiscard]] bool available() noexcept;
+
+// Addresses of the story script heap's two space pointers, 0 when they were not found. For other
+// features that look up a live script object by its type (ride_skip).
+struct ScriptHeap {
+    std::uintptr_t old_space{};
+    std::uintptr_t young_space{};
+};
+[[nodiscard]] ScriptHeap script_heap() noexcept;
 [[nodiscard]] bool toggle_enabled(Toggle toggle) noexcept;
 bool set_toggle(Toggle toggle, bool value) noexcept;
 

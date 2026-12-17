@@ -12,6 +12,7 @@
 #include "fitness_features.hpp"
 #include "cheat_features.hpp"
 #include "builtin_cheats.hpp"
+#include "ride_skip.hpp"
 #include "group_members.hpp"
 #include "script_call.hpp"
 
@@ -924,6 +925,7 @@ void tick() {
     fitness_features::tick();
     cheat_features::tick();
     builtin_cheats::tick();
+    ride_skip::tick();
     trainer_features::tick();
     tick_shooting_modifiers();
     if (g_auto_waypoint_reset_requested.exchange(false, std::memory_order_acq_rel)) {
@@ -1390,6 +1392,7 @@ bool shutdown() {
         fitness_features::shutdown();
         cheat_features::shutdown();
         builtin_cheats::shutdown();
+        ride_skip::shutdown();
         g_weapon_acquisition.reset();
         g_weapon_acquisition_pending.store(false, std::memory_order_release);
         g_weapon_collection_scan = {};
