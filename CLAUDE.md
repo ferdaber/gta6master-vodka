@@ -14,16 +14,49 @@ There are three binaries:
 | `gta6master-cli.exe` | `src/loader.cpp` | Does the real work. `list`, `attach [PID]`, `detach PID`. Injects with `CreateRemoteThread(LoadLibraryW)`. |
 | `gta6master.dll` | `src/app.cpp` plus most of `src/` | Injected module. Draws an ImGui/D3D11 menu in its own popup window owned by the game window, and runs game Natives on the script thread. |
 
+## Start every change in a worktree
+
+Several agents work on this repository at the same time. **Before the first edit, create a branch in its own worktree, and do all the work there.** This covers every change: features, fixes, refactors, docs and tooling. Reading and investigating in the main checkout (`gta6master-vodka/`) is fine; editing, building and switching branches there is not.
+
+1. **Create the worktree** from the latest `main`, next to the main checkout. If your session already started in its own worktree, use that one. To continue an open PR, use that branch's worktree (`git worktree list`).
+
+   ```powershell
+   git fetch origin
+   git worktree add --no-track ../wt-<topic> -b feat/<topic> origin/main
+   ```
+
+   Use the `feat/`, `fix/`, `docs/` or `ci/` prefix. Then run every command from `../wt-<topic>`.
+2. **Build and test in the worktree.** Each worktree has its own ignored `build/` folder, so its output is enough to test a change: run `build/ci/bin/Release/gta6master.exe` from the worktree. The loader injects the `gta6master.dll` beside it. Never copy builds into the main checkout or another worktree. When you report work that needs checking in the game, give the full path of that `gta6master.exe`.
+3. **Commit as you go**, on the branch. Never end a turn with your changes uncommitted; commit unfinished work with a `WIP:` subject. You do not need to ask before committing or pushing your own branch.
+4. **Open a PR and merge it yourself** when the change is finished: see "Pull requests" below.
+5. **Clean up after the merge**, from the main checkout: `git worktree remove ../wt-<topic>`, then `git branch -D feat/<topic>` and `git push origin --delete feat/<topic>`.
+
+Shared between worktrees, so take care:
+
+- **Other people's work.** Uncommitted changes, branches and worktrees you did not create belong to someone else, including any in the main checkout. Do not commit, stash, revert or delete them. If your task needs them, ask.
+- **The stash** is one list for all worktrees. Use a `WIP:` commit instead.
+- **The running game and the test host.** A game process can hold only one `gta6master.dll`, so unload one build before injecting another. The smoke tests open real windows; do not run `ctest` in two worktrees at once.
+- **User data.** Every build reads and writes the same `HKCU\Software\gta6master` and `%LOCALAPPDATA%\gta6master`.
+
 ## Build and test
 
-cmake is not on PATH. Run it through vcvars from PowerShell:
+Run these from the root of your worktree. A new worktree has no `build/` folder, so configure it once; after that only the build commands are needed.
 
 ```powershell
-cmd /c '"C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul && cmake --build build/ci --config Release 2>&1'
+# Release build, for trying the change in the game
+cmake -S . -B build/ci -A x64 -DBUILD_TESTING=OFF
+cmake --build build/ci --config Release
+
+# Test build
+cmake -S . -B build/test -A x64 -DBUILD_TESTING=ON
+cmake --build build/test --config Release
+ctest --test-dir build/test -C Release --output-on-failure
 ```
 
-- `build/ci` is the Release tree used for releases. It is configured with `-DBUILD_TESTING=OFF` and the "Visual Studio 18 2026" generator. Outputs go to `build/ci/bin/Release/`.
-- For tests, configure a separate tree with `-DBUILD_TESTING=ON` (for example `build/test`) and run `ctest --test-dir build/test -C Release --output-on-failure`. `BUILD_TESTING` defines `GTA6MASTER_TESTING`, which compiles test-only hooks into the DLL. Never ship a testing DLL.
+If cmake is not on PATH, it is usually `C:\Program Files\CMake\bin\cmake.exe`. CMake picks the newest installed Visual Studio (or Build Tools) by itself.
+
+- `build/ci` is the Release tree. Outputs go to `build/ci/bin/Release/`.
+- `build/test` is the separate tree for tests. `BUILD_TESTING` defines `GTA6MASTER_TESTING`, which compiles test-only hooks into the DLL. Never ship a testing DLL.
 - Tests: unit tests (`tests/native_context.cpp`, `tests/hotkeys.cpp` (hotkey defaults, None, conflicts), `tests/focus_lock.cpp`, `tests/fitness_features.cpp`, `tests/saved_locations.cpp` (reordering in memory and through a temporary locations file), `tests/game_speed_hook.cpp`, `tests/fault_guard.cpp`, `tests/menu_search.cpp` (headless ImGui: text folding, recent searches, widget indexing and jumps), `tests/updater.cpp`, which is offline and covers tag ordering, release JSON parsing, install, rollback and backup cleanup), plus `tests/smoke.ps1` (CLI injects into `tests/host.cpp` and runs `tests/*.lua`), `tests/gui_smoke.ps1` (drives the loader GUI) and `tests/mod_smoke.ps1` (the test host loads the DLL itself, as vodka's mods folder does, with and without a window). There is no game in CI, so game behaviour is only verified by playing.
 - **Any change to the menu's look must be validated with `tools/ui-check.ps1`** (no game needed): run it with `-Before` before editing, run it again after, open the PNGs of the changed pages and go through the review list, then `-Check` must report 0 new issues. A green build or passing checks alone do not validate the UI. Workflow, rules and review list: [docs/ui-validation.md](docs/ui-validation.md). **Before designing or reviewing a menu change**, read [docs/ui-design.md](docs/ui-design.md): the principles and settled decisions, which category and control to use, and the review procedure. `tests/ui/preview.cpp` compiles the real `app.cpp` against a fake `native_invoker`; live values come from `tests/ui/shims.hpp`.
 - Linux cross-check: `tools/mingw-check.sh [--smoke]` (MinGW-w64 and Wine).
@@ -79,8 +112,33 @@ cmd /c '"C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Bui
 - The icon (`assets/gta6master.ico`, resource id 1 from `src/app_icon.rc`) is generated by `tools/make_trainer_icon.py <source.ico>`, which needs Pillow.
 - Keep the README short and user-focused. Put the developer and API detail in `docs/` and here. The root `README.md` is English only; translations live in `docs/README.<tag>.md` (zh-CN, de, fr, es, it, pt-BR, nl, ja, ar) with a language bar at the top of each. When you change the README, update every translation and keep the UI labels identical to `src/lang/<tag>.inc`. They are packaged in the ZIP's `docs/` folder together with the Lua references.
 
+## Pull requests
+
+Agents merge their own PRs. Once you have opened a PR, you do not need the maintainer's approval to merge it: merge it as soon as its checks succeed.
+
+1. Before opening it, run the tests in your worktree (and `tools/ui-check.ps1` for menu changes). CI only builds the code, so passing checks do not show that the tests pass.
+2. Push the branch and open the PR against this repository. Always pass `--repo`, because `gh` can otherwise pick the upstream repository:
+
+   ```powershell
+   git push -u origin HEAD
+   gh pr create --repo ferdaber/gta6master-vodka --base main --title "<title>" --body-file <file>
+   ```
+
+   Merging publishes a release to users, so fill in `## What's new`, or put `[skip release]` in the title for docs-only and chore-only PRs.
+3. Wait for the checks, then merge. `main` is not protected and GitHub's auto-merge is off, so nothing stops a merge before the checks finish: you have to wait for the result yourself.
+
+   ```powershell
+   gh pr checks <number> --repo ferdaber/gta6master-vodka --watch --fail-fast
+   gh pr merge <number> --repo ferdaber/gta6master-vodka --squash
+   ```
+
+   "Windows x64 Release" must pass; the two release jobs show as skipped on a PR. "No checks reported" means they have not started yet, not that they passed. Use `--merge` instead of `--squash` for upstream syncs.
+4. If a check fails, fix it on the branch and wait again. If `main` has moved and the PR conflicts, merge `origin/main` into the branch, rebuild, run the tests, push and wait for the new checks.
+
+Do not merge when a check fails, when the maintainer asked you to hold the PR, or when the PR is not yours. Never push to `main` directly.
+
 ## Release workflow
 
 Releases are published automatically by CI (`.github/workflows/build.yml`) on every push/merge to `main` unless `[skip release]` is present in the commit message or the merged PR's title/body (use `[skip release]` for docs-only or chore-only PRs). Fill in the PR body's `## What's new` section (`.github/pull_request_template.md`): top-level bullets, each starting with a short **bold** summary (optionally followed by a parenthesis such as `(World tab)`), because the loader's update prompt shows those bold leads. When the PR merges to `main`, the `version` job (`tools/release-version.ps1`) computes the next date tag (`YYYY-MM-DD`, or `YYYY-MM-DD.N` if today already has a release), the `build` job passes `-DGTA6MASTER_VERSION=<tag>` to CMake (injecting `updater::current_version` at compile time without editing `src/updater.hpp`) and packages `gta6master-vodka-x64.zip`, and the `release` job publishes it with notes from `tools/release-notes.ps1` (the PR's `## What's new`, or the commit subjects since the previous release). To retry a failed release or force a release on a `[skip release]` commit, re-run the workflow on `main` with `workflow_dispatch` (optionally setting `ignore_skip`).
 
-Manual fallback: pass `-DGTA6MASTER_VERSION=<tag>` when configuring `build/ci`, build `build/ci`, `cmake --install build/ci --config Release --prefix build/install`, zip the CI package file list into `build/gta6master-vodka-x64.zip`, and `gh release create <tag> --target <full SHA>` with the same notes format. Only commit, push or release when the user asks.
+Manual fallback: pass `-DGTA6MASTER_VERSION=<tag>` when configuring `build/ci`, build `build/ci`, `cmake --install build/ci --config Release --prefix build/install`, zip the CI package file list into `build/gta6master-vodka-x64.zip`, and `gh release create <tag> --target <full SHA>` with the same notes format. Make a manual release only when the user asks.
