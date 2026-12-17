@@ -13,11 +13,18 @@ namespace ride_skip {
 inline constexpr std::uint32_t kProgramHash = 0x0E8E47D1u;
 inline constexpr std::uint64_t kServiceTypeHash = 0x62001D400DA97CE6ull;  // T2754
 inline constexpr std::uint64_t kRideTypeHash = 0x575674178190DC8Aull;     // T2449
+// The way to the service: f_0256fb stores the container in a static of c3607fd5, and nothing else
+// writes that static. The main story script 5b5eeffe (f_04bc06) creates both objects once.
+inline constexpr std::uint32_t kMainProgramHash = 0x5B5EEFFEu;
+inline constexpr std::uint32_t kContainerProgramHash = 0xC3607FD5u;
+inline constexpr std::uint64_t kContainerTypeHash = 0xE9B5D96A49B84556ull;  // c3607fd5:T1050
+inline constexpr std::uint32_t kStaticContainer = 0x238;                    // static of c3607fd5: ref
 // f_3e4d45(service, event). Event 1 is what the prompt's "pressed" callback (T2449 slot 4) sends.
 inline constexpr std::uint32_t kServiceEventFunction = 0x3E4D45u;
 inline constexpr std::uint64_t kEventSkipPressed = 1;
 
 inline constexpr std::uintptr_t kFieldBase = 8;
+inline constexpr std::uintptr_t kContainerService = 0x1A8;  // ref: the ride service
 inline constexpr std::uintptr_t kServiceController = 224;  // ref: the skip controller
 inline constexpr std::uintptr_t kServiceMachine = 232;     // ref: the ride state machine
 inline constexpr std::uintptr_t kServiceKind = 424;        // i32, 0 to 3
