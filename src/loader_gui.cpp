@@ -117,6 +117,9 @@ bool locked() {
     return busy || update_stage == UpdateStage::Downloading || update_stage == UpdateStage::Installing;
 }
 
+// What the startup and the mods folder option reported. update_log() keeps these lines in the log box.
+std::wstring log_notices;
+
 OperationResult completed_operation;
 OperationResult last_operation;
 std::mutex operation_mutex;
@@ -484,9 +487,11 @@ void begin_operation(bool attach, DWORD pid) {
     });
 }
 
+// Returns the message of the last operation, without the notices.
 std::wstring update_log() {
+    const std::wstring notices = log_notices.empty() ? L"" : L"\r\n" + log_notices;
     if (!last_operation.pid) {
-        SetWindowTextW(log_text, text(Text::AttachPrompt));
+        SetWindowTextW(log_text, (text(Text::AttachPrompt) + notices).c_str());
         return {};
     }
     const auto heading = last_operation.attach
@@ -495,7 +500,7 @@ std::wstring update_log() {
     auto message = pid_message(heading, last_operation.pid);
     if (last_operation.attach && last_operation.succeeded) message += L"\r\n" + injected_hint();
     if (!last_operation.details.empty()) message += L"\r\n" + last_operation.details;
-    SetWindowTextW(log_text, message.c_str());
+    SetWindowTextW(log_text, (message + notices).c_str());
     return message;
 }
 
@@ -568,10 +573,16 @@ std::wstring path_message(Text key, const std::filesystem::path& path) {
 }
 
 void append_log(const std::wstring& line) {
+    if (!log_notices.empty()) log_notices += L"\r\n";
+    log_notices += line;
     std::wstring log(static_cast<std::size_t>(GetWindowTextLengthW(log_text)) + 1, L'\0');
     log.resize(GetWindowTextW(log_text, log.data(), static_cast<int>(log.size())));
     if (!log.empty()) log += L"\r\n";
-    SetWindowTextW(log_text, (log + line).c_str());
+    log += line;
+    SetWindowTextW(log_text, log.c_str());
+    // Setting the text scrolls to the top, so show the new line.
+    SendMessageW(log_text, EM_SETSEL, log.size(), static_cast<LPARAM>(log.size()));
+    SendMessageW(log_text, EM_SCROLLCARET, 0, 0);
 }
 
 // The mods folder of the vodka that is running (the game or its launcher), or empty.
@@ -628,6 +639,7 @@ void toggle_mods_copy() {
             message_box(path_message(Text::ModsCopyFailed, mods_copy_folder) + L"\n\n" + error, MB_OK | MB_ICONWARNING);
             return;
         }
+        mods_copy::remove_leftovers(mods_copy_folder);
         mods_copy_enabled = false;
         save_flag(mods_copy_value, false);
         append_log(path_message(Text::ModsCopyRemoved, mods_copy_folder));
@@ -646,15 +658,18 @@ void toggle_mods_copy() {
         message_box(path_message(Text::ModsCopyFailed, *folder) + L"\n\n" + error, MB_OK | MB_ICONWARNING);
         return;
     }
+    mods_copy::remove_leftovers(*folder);
     mods_copy_folder = *folder;
     mods_copy_enabled = true;
     save_string(mods_copy_folder_value, mods_copy_folder.wstring());
     save_string(mods_copy_owner_value, install_dir.wstring());
     save_flag(mods_copy_value, true);
-    if (mods_copy::find(mods_copy_folder) == mods_copy::Found::Disabled)
+    if (mods_copy::find(mods_copy_folder) == mods_copy::Found::Disabled) {
+        append_log(text(Text::ModsCopyDisabled));
         message_box(text(Text::ModsCopyDisabled), MB_OK | MB_ICONINFORMATION);
-    else
+    } else {
         append_log(path_message(Text::ModsCopyAdded, mods_copy_folder));
+    }
 }
 
 // At startup, which is also right after an update. Problems only go to the log: they must not get in
@@ -665,7 +680,8 @@ void refresh_mods_copy(const std::filesystem::path& install_dir) {
     switch (mods_copy::write(install_dir / L"gta6master.dll", mods_copy_folder, false, error)) {
         case mods_copy::Result::Current: break;
         case mods_copy::Result::Updated:
-            append_log(path_message(Text::ModsCopyUpdated, mods_copy_folder));
+            append_log(mods_copy::find(mods_copy_folder) == mods_copy::Found::Disabled ? text(Text::ModsCopyDisabled) :
+                path_message(Text::ModsCopyUpdated, mods_copy_folder));
             break;
         case mods_copy::Result::Missing:
             mods_copy_enabled = false;
@@ -1167,7 +1183,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         // This build reports an older version than the tag it was installed as (a release built
         // without bumping updater::current_version): do not offer that tag again.
         if (updater::is_newer(updated_to, updater::current_version)) save_string(skipped_update_value, updated_to);
-        SetWindowTextW(log_text, tag_message(Text::UpdateInstalled, updated_to).c_str());
+        append_log(tag_message(Text::UpdateInstalled, updated_to));
     }
     refresh_mods_copy(install_dir);
     update_options_menu();
