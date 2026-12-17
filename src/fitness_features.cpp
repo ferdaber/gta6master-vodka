@@ -655,9 +655,9 @@ bool increase_level(int character, Skill skill) {
             }
         }
 
-        const std::uintptr_t thread = native_invoker::find_script_thread_for_program(kGamemodesProgramHash);
-        if (!thread) {
-            gta6master_log::write("Fitness level-up failed: no running script thread available for script_call.");
+        const auto context = native_invoker::find_script_context_for_programs({kGamemodesProgramHash});
+        if (!context.context) {
+            gta6master_log::write("Fitness level-up failed: no running script context for the gamemodes program.");
             return i18n::Text::LocalPlayerNotReady;
         }
 
@@ -669,28 +669,67 @@ bool increase_level(int character, Skill skill) {
         // Pass 2x req (clamped internally to req) so 0.75x hunger/fatigue penalty cannot leave a pass short.
         constexpr auto kMaxInt32 = (std::numeric_limits<std::int32_t>::max)();
         const std::int32_t pts = tuning.req <= (kMaxInt32 / 2) ? tuning.req * 2 : kMaxInt32;
-        const std::uint64_t args[3]{
-            static_cast<std::uint64_t>(ctrl),
-            static_cast<std::uint64_t>(static_cast<std::uint32_t>(pts)),
-            0ull,
+
+        // The controller and save objects live on the script GC heap and can move while the VM lock
+        // is not held. Everything used across a call is resolved again right before it: the call's
+        // arguments inside the lock (script_call's fill callback), the save pointer for the timer
+        // maintenance and the level read from the validated cache.
+        auto live_save = [&]() -> std::uintptr_t {
+            ensure_characters_located(false);
+            return g_chars[character].save;
         };
 
         for (int pass = 0; pass < passes; ++pass) {
-            if (clear_cd.strip_strength_cooldown || clear_cd.strip_cardio_cooldown)
-                maintain_character_timers(save, clear_cd);
-            if (script_call::invoke(thread, code_off, static_cast<std::uint64_t>(program), argc, args, "Fitness") !=
-                script_call::Result::Ok) {
+            if (clear_cd.strip_strength_cooldown || clear_cd.strip_cardio_cooldown) {
+                if (const auto fresh = live_save()) maintain_character_timers(fresh, clear_cd);
+            }
+            auto fill = [&](script_call::CallSpec& spec) noexcept -> bool {
+                const auto live = g_chars[character].ctrl;
+                std::uintptr_t live_save_ptr{};
+                if (!validate_character_pair(character, live, live_save_ptr)) {
+                    spec.refusal = "the character controller moved or is no longer valid";
+                    return false;
+                }
+                std::uint64_t header{};
+                std::uintptr_t rec{}, live_program{}, live_vtable{};
+                std::uint16_t live_count{};
+                std::uint32_t live_hash{};
+                std::uint32_t live_code{};
+                if (!safe_read(live, header)) { spec.refusal = "the controller header could not be read"; return false; }
+                rec = static_cast<std::uintptr_t>(header & kHeaderMask);
+                if (!safe_read(rec + kTypeRecordProgramOffset, live_program) ||
+                    !safe_read(rec + kTypeRecordVtableOffset, live_vtable) ||
+                    !safe_read(rec + kTypeRecordVtableCountOffset, live_count) ||
+                    !safe_read(live_program + kProgramNameHashOffset, live_hash) || live_hash != kGamemodesProgramHash) {
+                    spec.refusal = "the controller type record or program could not be validated";
+                    return false;
+                }
+                if (!read_vtable_method_offset(reinterpret_cast<const void*>(live_vtable), live_count, slot, live_code) ||
+                    live_code != code_off) {
+                    spec.refusal = "the Add*Points vtable entry changed";
+                    return false;
+                }
+                spec.code_offset = code_off;
+                spec.program = live_program;
+                spec.argc = argc;
+                spec.args[0] = live;
+                spec.args[1] = static_cast<std::uint32_t>(pts);
+                spec.args[2] = 0;
+                return true;
+            };
+            if (script_call::invoke(context.context, "Fitness", fill) != script_call::Result::Ok) {
                 refresh_snapshots();
                 return i18n::Text::ProgressFailed;
             }
         }
 
         // Remove any cooldown timer imposed by our own cheat level-up passes.
-        if (clear_cd.strip_strength_cooldown || clear_cd.strip_cardio_cooldown)
-            maintain_character_timers(save, clear_cd);
+        if (clear_cd.strip_strength_cooldown || clear_cd.strip_cardio_cooldown) {
+            if (const auto fresh = live_save()) maintain_character_timers(fresh, clear_cd);
+        }
 
         std::int32_t after_lvl = cur_lvl;
-        safe_read(save + lvl_off, after_lvl);
+        if (const auto fresh = live_save()) safe_read(fresh + lvl_off, after_lvl);
         refresh_snapshots();
 
         char msg[160];

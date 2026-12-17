@@ -628,14 +628,10 @@ void tick() {
     g_managed_unlock_all = unlock_all;
 }
 
-bool locate_manager(Manager& out, const char*& failure, bool force_scan) noexcept {
-    out = {};
-    failure = nullptr;
-    if (!g_heap_available.load(std::memory_order_acquire)) {
-        failure = "the GC heap globals were not found at startup";
-        return false;
-    }
-    if (!ensure_manager_located(force_scan) || !g_manager_obj) {
+namespace {
+// Reads the cached manager. Never scans and never allocates.
+bool read_cached_manager(Manager& out, const char*& failure) noexcept {
+    if (!g_manager_obj) {
         failure = "the cheat manager object was not found (not in Story Mode?)";
         return false;
     }
@@ -658,6 +654,31 @@ bool locate_manager(Manager& out, const char*& failure, bool force_scan) noexcep
     }
     out = {g_manager_obj, program, flags};
     return true;
+}
+} // namespace
+
+bool locate_manager(Manager& out, const char*& failure, bool force_scan) noexcept {
+    out = {};
+    failure = nullptr;
+    if (!g_heap_available.load(std::memory_order_acquire)) {
+        failure = "the GC heap globals were not found at startup";
+        return false;
+    }
+    if (!ensure_manager_located(force_scan) || !g_manager_obj) {
+        failure = "the cheat manager object was not found (not in Story Mode?)";
+        return false;
+    }
+    return read_cached_manager(out, failure);
+}
+
+bool revalidate_manager(Manager& out, const char*& failure) noexcept {
+    out = {};
+    failure = nullptr;
+    if (!g_heap_available.load(std::memory_order_acquire)) {
+        failure = "the GC heap globals were not found at startup";
+        return false;
+    }
+    return read_cached_manager(out, failure);
 }
 
 void shutdown() {

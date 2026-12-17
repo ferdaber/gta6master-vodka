@@ -106,6 +106,9 @@ struct Manager {
 // name the T829 type record of program c3607fd5) and scans the heap when none is cached. Returns
 // false, with `failure` naming the step, when the manager cannot be used.
 bool locate_manager(Manager& out, const char*& failure, bool force_scan) noexcept;
+// The same checks on the cached manager only: never scans, never allocates. For use while the
+// script VM lock is held (script_call's argument callback), where the GC cannot move the object.
+bool revalidate_manager(Manager& out, const char*& failure) noexcept;
 
 void tick();
 void shutdown();

@@ -111,6 +111,8 @@ inline constexpr int kCheatMaxStartLevel = 5;  // at or above this a press chang
 // touch the active slot (those are f_09c10e and f_09c959, which are never called).
 // ---------------------------------------------------------------------------------------------
 inline constexpr std::uint32_t kCheatsProgramHash = 0xC3607FD5u;
+// The main story context also runs gamemodes; the handlers are called in that context.
+inline constexpr std::uint32_t kGamemodesProgramHash = 0x17CA1D94u;
 inline constexpr std::uint32_t kActivateCheatSystem = 0x0975A2u;  // f_0975a2(manager, true)
 inline constexpr std::uint32_t kHandlerCash = 0x040FF1u;           // $250,000
 inline constexpr std::uint32_t kHandlerMaxAmmo = 0x040EA8u;

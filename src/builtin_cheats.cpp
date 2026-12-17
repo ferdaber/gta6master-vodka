@@ -315,13 +315,14 @@ Text run_game_cheat(const char* name, std::uint32_t offset, GameCheatKind kind) 
     if (!script_call::usable())
         return stop(script_call::suspect() ? "script_call is latched off after an earlier failure"
                                            : "script_call was not found at startup", Text::GameCheatUnavailable);
-    const auto thread = native_invoker::find_script_thread_for_program(kCheatsProgramHash);
-    if (!thread) return stop("no running script thread for program c3607fd5", Text::GameCheatFailed);
-
-    // The root program of the thread, for the log: it should be c3607fd5 itself.
-    std::uint32_t root_hash = 0;
-    std::uintptr_t root = 0;
-    if (mem_read(thread + 0x20, root)) mem_read(root + 0x10, root_hash);
+    // A script context, not a thread: script_call borrows a thread for each call.
+    const auto context = native_invoker::find_script_context_for_programs({kCheatsProgramHash, kGamemodesProgramHash});
+    if (!context.context) return stop("no running script context that runs both c3607fd5 and 17ca1d94", Text::GameCheatFailed);
+    static std::atomic<bool> logged_context{false};
+    if (!logged_context.exchange(true))
+        note("game cheats use script context id " + std::to_string(context.id) + " (" + hex(context.context) +
+             "), status " + std::to_string(context.status) + ", root hash " + hex(context.root_hash) + ", matched as " +
+             (context.kind == script_context::MatchKind::Root ? "the root program" : "an import") + ".");
 
     cheat_features::Manager manager;
     const char* why = nullptr;
@@ -344,59 +345,107 @@ Text run_game_cheat(const char* name, std::uint32_t offset, GameCheatKind kind) 
         }
     }
 
+    // Each round (activation, handler) is one script_call. The manager is resolved AGAIN inside the
+    // script VM lock, where the GC cannot move it; the address found before the lock is never used
+    // for a call. Nothing in these callbacks allocates or logs: they run under the fault guard.
+    struct Round {
+        std::uint32_t offset{};
+        bool handler{};
+        GameCheatKind kind{};
+        // results, read inside the lock
+        std::uintptr_t object{};
+        std::uint32_t flags_after{};
+        bool flags_read{};
+        std::uint8_t saved_variant{};
+        bool variant_changed{};
+        bool variant_restored{};
+        std::int32_t spawn_state{-1};
+        bool spawn_read{};
+    };
+    auto fill_round = [](Round& r, script_call::CallSpec& spec) noexcept -> bool {
+        cheat_features::Manager current;
+        const char* why = nullptr;
+        if (!cheat_features::revalidate_manager(current, why)) { spec.refusal = why; return false; }
+        if (r.handler && !cheat_system_active(current.flags)) {
+            spec.refusal = "the cheat system is not active";
+            return false;
+        }
+        if (r.handler && r.kind == GameCheatKind::WeatherVariantOne) {
+            std::uint8_t one = 1;
+            if (!mem_read(current.object + kManagerVariantOffset, r.saved_variant)) {
+                spec.refusal = "the handler variant byte could not be read";
+                return false;
+            }
+            if (!mem_write(current.object + kManagerVariantOffset, one)) {
+                spec.refusal = "the handler variant byte could not be set";
+                return false;
+            }
+            r.variant_changed = true;
+        }
+        r.object = current.object;
+        spec.code_offset = r.offset;
+        spec.program = current.program;
+        spec.argc = 2;
+        spec.args[0] = current.object;
+        spec.args[1] = 1;
+        return true;
+    };
+    auto after_round = [](Round& r, bool) noexcept {
+        // Still inside the lock: r.object is valid here and nowhere else.
+        if (!r.object) return;
+        r.flags_read = mem_read(r.object + kManagerFlagsOffset, r.flags_after);
+        if (r.variant_changed && !r.variant_restored)
+            r.variant_restored = mem_write(r.object + kManagerVariantOffset, r.saved_variant);
+        if (r.kind == GameCheatKind::VehicleSpawn && r.handler) {
+            std::uintptr_t request = 0;
+            r.spawn_read = mem_read(r.object + kManagerSpawnRequestOffset, request) && request >= 0x10000 &&
+                           mem_read(request + kSpawnRequestStateOffset, r.spawn_state);
+        }
+    };
+    auto run_round = [&](Round& r, const char* caller) {
+        auto fill = [&](script_call::CallSpec& spec) noexcept { return fill_round(r, spec); };
+        auto after = [&](bool finished) noexcept { after_round(r, finished); };
+        const auto result = script_call::invoke(context.context, caller, fill, after);
+        if (r.variant_changed && !r.variant_restored) {
+            // The call never ran (enter failed): put the variant back from outside the lock.
+            cheat_features::Manager again;
+            const char* reason = nullptr;
+            if (cheat_features::revalidate_manager(again, reason) &&
+                mem_write(again.object + kManagerVariantOffset, r.saved_variant))
+                r.variant_restored = true;
+            else
+                note(label + ": the handler variant byte could not be put back after a failed call.");
+        }
+        return result;
+    };
+
     if (!cheat_system_active(manager.flags)) {
-        const std::uint64_t args[2]{manager.object, 1};
-        const auto result = script_call::invoke(thread, kActivateCheatSystem, manager.program, 2, args,
-                                                "In-game cheats (activate)");
+        Round activate;
+        activate.offset = kActivateCheatSystem;
+        const auto result = run_round(activate, "In-game cheats (activate)");
         if (result != script_call::Result::Ok)
             return stop(std::string("f_0975a2 (activate): ") + script_call::describe(result), Text::GameCheatFailed);
-        cheat_features::Manager after;
-        if (!cheat_features::locate_manager(after, why, false))
-            return stop(std::string("manager lost after activation: ") + (why ? why : "unknown"), Text::GameCheatFailed);
-        if (after.object != manager.object || !cheat_system_active(after.flags))
-            return stop("the active bit (flags&2) is still clear after f_0975a2, flags=" + hex(after.flags),
+        if (!activate.flags_read || !cheat_system_active(activate.flags_after))
+            return stop("the active bit (flags&2) is still clear after f_0975a2, flags=" + hex(activate.flags_after),
                         Text::GameCheatFailed);
-        manager = after;
     }
 
-    // Revalidate right before the handler call.
-    cheat_features::Manager current;
-    if (!cheat_features::locate_manager(current, why, false) || current.object != manager.object ||
-        current.program != manager.program)
-        return stop(std::string("manager changed before the call: ") + (why ? why : "different object"),
-                    Text::GameCheatFailed);
+    Round main_round;
+    main_round.offset = offset;
+    main_round.handler = true;
+    main_round.kind = kind;
+    const auto result = run_round(main_round, "In-game cheats");
 
-    std::uint8_t saved_variant = 0;
-    bool variant_changed = false;
-    if (kind == GameCheatKind::WeatherVariantOne) {
-        if (!mem_read(current.object + kManagerVariantOffset, saved_variant))
-            return stop("the handler variant byte could not be read", Text::GameCheatFailed);
-        const std::uint8_t one = 1;
-        if (!mem_write(current.object + kManagerVariantOffset, one))
-            return stop("the handler variant byte could not be set", Text::GameCheatFailed);
-        variant_changed = true;
-    }
-    const std::uint64_t args[2]{current.object, 1};
-    const auto result = script_call::invoke(thread, offset, current.program, 2, args, "In-game cheats");
-    if (variant_changed) mem_write(current.object + kManagerVariantOffset, saved_variant);
-
-    std::uint32_t flags_after = 0;
-    mem_read(current.object + kManagerFlagsOffset, flags_after);
-    std::string line = label + ": thread=" + hex(thread) + " root=" + hex(root_hash) + " manager=" + hex(current.object) +
-        " flags before=" + hex(flags_before) + " after=" + hex(flags_after) + " result=" + script_call::describe(result);
+    std::string line = label + ": context=" + hex(context.context) + " id=" + std::to_string(context.id) + " root=" + hex(context.root_hash) +
+        " manager=" + hex(main_round.object) + " flags before=" + hex(flags_before) + " after=" +
+        (main_round.flags_read ? hex(main_round.flags_after) : std::string("?")) + " result=" + script_call::describe(result);
     if (result != script_call::Result::Ok) {
         note(line);
         return Text::GameCheatFailed;
     }
-    if (kind == GameCheatKind::VehicleSpawn) {
-        // The request object exists now even if it did not before the call.
-        std::uintptr_t after_request = 0;
-        std::int32_t state = -1;
-        if (mem_read(current.object + kManagerSpawnRequestOffset, after_request) &&
-            mem_read(after_request + kSpawnRequestStateOffset, state)) {
-            line += " spawn state=" + std::to_string(state);
-            g_spawn_watch = {true, state, GetTickCount64(), 0, name};
-        }
+    if (kind == GameCheatKind::VehicleSpawn && main_round.spawn_read) {
+        line += " spawn state=" + std::to_string(main_round.spawn_state);
+        g_spawn_watch = {true, main_round.spawn_state, GetTickCount64(), 0, name};
     }
     note(line);
     return Text::CheatApplied;
