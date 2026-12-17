@@ -230,21 +230,34 @@ try {
         -not ($modules.ModuleName -contains 'gta6master.dll')
     } 'Closing the GUI loader did not unload gta6master.'
 } finally {
-    foreach($name in $modsValues) {
-        if($null -eq $savedMods[$name]) { Remove-ItemProperty $settings $name -ErrorAction SilentlyContinue }
-        else { Set-ItemProperty $settings $name $savedMods[$name] }
-    }
-    Remove-Item -Recurse -Force $modsFolder -ErrorAction SilentlyContinue
-    if($guiProcess) {
-        $guiProcess.Refresh()
-        if(-not $guiProcess.HasExited) {
-            [void]$guiProcess.CloseMainWindow()
-            if(-not $guiProcess.WaitForExit(3000)) { Stop-Process -Id $guiProcess.Id }
+    # Each step has its own try, so that a failure never skips the next ones. The loader goes first: while
+    # it runs, it can still write ModsCopy over the restored value.
+    try {
+        if($guiProcess) {
+            $guiProcess.Refresh()
+            if(-not $guiProcess.HasExited) {
+                [void]$guiProcess.CloseMainWindow()
+                if(-not $guiProcess.WaitForExit(3000)) {
+                    Stop-Process -Id $guiProcess.Id -Force
+                    if(-not $guiProcess.WaitForExit(5000)) { throw 'The GUI loader is still running.' }
+                }
+            }
         }
+    } catch { Write-Warning "Could not stop the GUI loader: $_" }
+    foreach($name in $modsValues) {
+        try {
+            if($null -eq $savedMods[$name]) { Remove-ItemProperty $settings $name -ErrorAction SilentlyContinue }
+            else { Set-ItemProperty $settings $name $savedMods[$name] }
+        } catch { Write-Warning "Could not restore ${name}: $_" }
     }
-    $hostProcess.Refresh()
-    if(-not $hostProcess.HasExited) {
-        [void]$hostProcess.CloseMainWindow()
-        if(-not $hostProcess.WaitForExit(3000)) { Stop-Process -Id $hostProcess.Id }
-    }
+    try {
+        if(Test-Path $modsFolder) { Remove-Item -Recurse -Force $modsFolder }
+    } catch { Write-Warning "Could not delete ${modsFolder}: $_" }
+    try {
+        $hostProcess.Refresh()
+        if(-not $hostProcess.HasExited) {
+            [void]$hostProcess.CloseMainWindow()
+            if(-not $hostProcess.WaitForExit(3000)) { Stop-Process -Id $hostProcess.Id }
+        }
+    } catch { Write-Warning "Could not stop the test host: $_" }
 }
