@@ -936,7 +936,7 @@ void slot_forget(const char* why) {
 // AF's cleanup through the shared worker f_07306d(manager, 0, AF), leaving the slot alone.
 void slot_af_cleanup(bool need_zero_slot, const char* why) {
     g_slot.af_cleanup_done = true;  // once: never retried, whatever the result
-    const auto context = slot_context(false);
+    const auto context = slot_context(true);  // fresh: a round never runs in a cached context
     if (!context || !script_call::usable()) {
         note(std::string("slot cheats: Attack Force cleanup (") + why + ") not run: " +
              (context ? "script_call is unavailable or latched off" : "no script context") +
@@ -958,7 +958,7 @@ void slot_af_cleanup(bool need_zero_slot, const char* why) {
 bool slot_switch_off(const char* why) {
     const auto cheat = g_slot.owned;
     const auto id = slot_cheat_id(cheat);
-    const auto context = slot_context(false);
+    const auto context = script_call::usable() ? slot_context(true) : g_slot.context;  // fresh for a round
     if (!script_call::usable() || !context) {
         // No locked round is possible, so the slot is not written (rule: slot writes only inside the
         // lock). The cheat stays on; the game's own button combination still switches it off.
@@ -1079,15 +1079,10 @@ void tick_slot() {
     }
 
     // 1. State check, before anything else: plain guarded reads of the cached manager and statics.
-    const auto context = g_slot.context ? g_slot.context : slot_context(true);
-    auto s = read_slot_snapshot(context);
-    if (!s.statics.ok && (g_slot.owned != SlotCheat::None || g_slot.guard_id) &&
-        now - g_slot.context_checked >= 1000) {
-        // The context may have changed (new session): look for it again, at most once a second.
-        const auto again = slot_context(true);
-        if (again != context) s = read_slot_snapshot(again);
-        log_statics(again, s.statics);
-    }
+    // The context is looked up again at most every 5 s (a walk of the script table, no allocation).
+    const auto context = slot_context(false);
+    const auto s = read_slot_snapshot(context);
+    if (!s.statics.ok && (g_slot.owned != SlotCheat::None || g_slot.guard_id)) log_statics(context, s.statics);
     zero_saved_id_if_needed(s, g_slot.owned != SlotCheat::None ? "while ours is on" : "after ours went off");
 
     if (g_slot.owned != SlotCheat::None) {
@@ -1579,8 +1574,9 @@ SlotStatus slot_status() noexcept { return g_slot_status.load(std::memory_order_
 
 void tick() {
     if (g_stopping.load(std::memory_order_acquire)) return;
-    tick_impl();
+    // The slot cheats' state check comes first on every tick (spec 7.3).
     if (native_invoker::ready()) tick_slot();
+    tick_impl();
 }
 
 void shutdown() {
