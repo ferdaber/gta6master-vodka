@@ -859,3 +859,7 @@ TRANSLATION(SlotCheatNoSaveGuard, "غير متاح: تعذّر إعداد حما
 TRANSLATION(SlotCheatPenalty, "ربما منعت اللعبة الحفظ. شغّل \"Keep saving & progress with cheats\" لإصلاح ذلك.")
 TRANSLATION(SlotCheatCallsOff, "لا يستطيع المدرب إيقافه الآن. استخدم مجموعة أزراره في اللعبة.")
 TRANSLATION(SlotCheatSuspendedTryLater, "أوقفت اللعبة الغش مؤقتًا. حاول مرة أخرى بعد المهمة.")
+TRANSLATION(AutoSkipJourney, "تخطي الرحلة تلقائيًا")
+TRANSLATION(TeleportRidesSection, "رحلات التاكسي وRydeMe")
+TRANSLATION(AutoSkipJourneyHint, "يستخدم ميزة تخطي الرحلة في اللعبة فور توفرها. تُحتسب الرسوم المعتادة في اللعبة.")
+TRANSLATION(AutoSkipJourneyStarted, "جارٍ تخطي الرحلة.")

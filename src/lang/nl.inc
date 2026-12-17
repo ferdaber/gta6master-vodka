@@ -859,3 +859,7 @@ TRANSLATION(SlotCheatNoSaveGuard, "Niet beschikbaar: de bescherming van je opsla
 TRANSLATION(SlotCheatPenalty, "Het spel heeft opslaan mogelijk geblokkeerd. Zet \"Keep saving & progress with cheats\" aan om dit te verhelpen.")
 TRANSLATION(SlotCheatCallsOff, "De trainer kan hem nu niet uitzetten. Gebruik de knoppencombinatie in het spel.")
 TRANSLATION(SlotCheatSuspendedTryLater, "Het spel heeft cheats gepauzeerd. Probeer het na de missie opnieuw.")
+TRANSLATION(AutoSkipJourney, "Rit automatisch overslaan")
+TRANSLATION(TeleportRidesSection, "Taxi- en RydeMe-ritten")
+TRANSLATION(AutoSkipJourneyHint, "Slaat de rit over met de functie van het spel zodra die beschikbaar is. Het spel rekent de gewone prijs.")
+TRANSLATION(AutoSkipJourneyStarted, "Rit wordt overgeslagen.")

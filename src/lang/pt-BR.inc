@@ -861,3 +861,7 @@ TRANSLATION(SlotCheatNoSaveGuard, "Indisponível: não foi possível ativar a pr
 TRANSLATION(SlotCheatPenalty, "O jogo pode ter bloqueado o salvamento. Ative \"Keep saving & progress with cheats\" para corrigir.")
 TRANSLATION(SlotCheatCallsOff, "O trainer não consegue desativá-la agora. Use a combinação de botões dela no jogo.")
 TRANSLATION(SlotCheatSuspendedTryLater, "O jogo pausou as trapaças. Tente de novo depois da missão.")
+TRANSLATION(AutoSkipJourney, "Pular a viagem automaticamente")
+TRANSLATION(TeleportRidesSection, "Corridas de táxi e RydeMe")
+TRANSLATION(AutoSkipJourneyHint, "Pula a viagem com a função do jogo assim que ela estiver disponível. O jogo cobra o preço normal.")
+TRANSLATION(AutoSkipJourneyStarted, "Pulando a viagem.")

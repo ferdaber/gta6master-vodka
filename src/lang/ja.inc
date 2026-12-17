@@ -859,3 +859,7 @@ TRANSLATION(SlotCheatNoSaveGuard, "使用できません：セーブデータの
 TRANSLATION(SlotCheatPenalty, "ゲームがセーブをブロックした可能性があります。「Keep saving & progress with cheats」をオンにすると直ります。")
 TRANSLATION(SlotCheatCallsOff, "今はトレーナーからオフにできません。ゲーム内でボタンコマンドを入力してください。")
 TRANSLATION(SlotCheatSuspendedTryLater, "ゲームがチートを一時停止しています。ミッション後にもう一度試してください。")
+TRANSLATION(AutoSkipJourney, "移動を自動でスキップ")
+TRANSLATION(TeleportRidesSection, "タクシーと RydeMe")
+TRANSLATION(AutoSkipJourneyHint, "乗車中、ゲームの移動スキップが使えるようになるとすぐに使用します。料金は通常どおりかかります。")
+TRANSLATION(AutoSkipJourneyStarted, "移動をスキップしています。")

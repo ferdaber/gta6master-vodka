@@ -859,3 +859,7 @@ TRANSLATION(SlotCheatNoSaveGuard, "Indisponible : la protection de votre sauvega
 TRANSLATION(SlotCheatPenalty, "Le jeu a peut-être bloqué la sauvegarde. Activez \"Keep saving & progress with cheats\" pour corriger cela.")
 TRANSLATION(SlotCheatCallsOff, "Le trainer ne peut pas le désactiver maintenant. Utilisez sa combinaison de touches dans le jeu.")
 TRANSLATION(SlotCheatSuspendedTryLater, "Le jeu a mis les codes en pause. Réessaie après la mission.")
+TRANSLATION(AutoSkipJourney, "Passer le trajet automatiquement")
+TRANSLATION(TeleportRidesSection, "Trajets en taxi et RydeMe")
+TRANSLATION(AutoSkipJourneyHint, "Passe le trajet avec la fonction du jeu dès qu'elle est disponible. Le jeu facture le prix habituel.")
+TRANSLATION(AutoSkipJourneyStarted, "Le trajet est passé.")

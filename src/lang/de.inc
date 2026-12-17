@@ -861,3 +861,7 @@ TRANSLATION(SlotCheatNoSaveGuard, "Nicht verfügbar: Der Schutz für deinen Spie
 TRANSLATION(SlotCheatPenalty, "Das Spiel hat das Speichern eventuell gesperrt. Schalte \"Keep saving & progress with cheats\" ein, um das zu beheben.")
 TRANSLATION(SlotCheatCallsOff, "Der Trainer kann ihn jetzt nicht ausschalten. Gib seine Tastenkombination im Spiel ein.")
 TRANSLATION(SlotCheatSuspendedTryLater, "Das Spiel hat Cheats pausiert. Versuch es nach der Mission erneut.")
+TRANSLATION(AutoSkipJourney, "Fahrt automatisch überspringen")
+TRANSLATION(TeleportRidesSection, "Taxi- und RydeMe-Fahrten")
+TRANSLATION(AutoSkipJourneyHint, "Überspringt die Fahrt mit der Funktion des Spiels, sobald sie verfügbar ist. Das Spiel berechnet den üblichen Preis.")
+TRANSLATION(AutoSkipJourneyStarted, "Fahrt wird übersprungen.")

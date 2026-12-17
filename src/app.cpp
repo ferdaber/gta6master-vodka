@@ -11,6 +11,7 @@
 #include "vehicle_paint.hpp"
 #include "fitness_features.hpp"
 #include "builtin_cheats.hpp"
+#include "ride_skip.hpp"
 #include "cheat_features.hpp"
 #include "host_input.hpp"
 #include "menu_search.hpp"
@@ -122,7 +123,7 @@ enum class Option {
     CheatFilter00, CheatFilter01, CheatFilter02, CheatFilter03, CheatFilter04, CheatFilter05, CheatFilter06,
     CheatFilter07, CheatFilter08, CheatFilter09, CheatFilter10, CheatFilter11, CheatFilter12, CheatFilter13,
     CheatFilter14, CheatFilter15,
-    CheatAttackForce, CheatVehicleForce, CheatExplodingBalls, CheatExplodingBottles, Count
+    CheatAttackForce, CheatVehicleForce, CheatExplodingBalls, CheatExplodingBottles, AutoSkipJourney, Count
 };
 
 struct OptionSpec {
@@ -322,6 +323,9 @@ constexpr OptionSpec option_specs[]{
         builtin_cheats::SlotCheat::ExplodingBalls),
     SLOT_CHEAT_TOGGLE(Option::CheatExplodingBottles, "cheat_exploding_bottles", Text::CheatExplodingBottles,
         builtin_cheats::SlotCheat::ExplodingBottles),
+    {Option::AutoSkipJourney, "auto_skip_journey", Text::AutoSkipJourney,
+        [] { return ride_skip::available(); }, [] { return ride_skip::enabled(); },
+        [](bool value) { return ride_skip::set_enabled(value); }},
 };
 
 #undef TRAINER_TOGGLE
@@ -1709,6 +1713,13 @@ private:
             }, true, text(Text::TeleportDisableStreetFindingTooltip))});
     }
 
+    void draw_teleport_rides() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        section(text(Text::TeleportRidesSection));
+        option_grid({cell(Option::AutoSkipJourney)});
+        help(text(Text::AutoSkipJourneyHint));
+    }
+
     void draw_teleport_saved() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::SavedLocations));
@@ -1817,6 +1828,7 @@ private:
             next_location_load_ = now + 1000;
         }
         draw_teleport_waypoint();
+        draw_teleport_rides();
         draw_teleport_saved();
         draw_teleport_nudge();
         draw_teleport_coordinates();

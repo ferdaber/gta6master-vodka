@@ -859,3 +859,7 @@ TRANSLATION(SlotCheatNoSaveGuard, "Non disponibile: non è stato possibile impos
 TRANSLATION(SlotCheatPenalty, "Il gioco potrebbe aver bloccato il salvataggio. Attiva \"Keep saving & progress with cheats\" per risolvere.")
 TRANSLATION(SlotCheatCallsOff, "Il trainer ora non può disattivarlo. Usa la sua combinazione di tasti nel gioco.")
 TRANSLATION(SlotCheatSuspendedTryLater, "Il gioco ha messo in pausa i trucchi. Riprova dopo la missione.")
+TRANSLATION(AutoSkipJourney, "Salta il viaggio automaticamente")
+TRANSLATION(TeleportRidesSection, "Corse in taxi e RydeMe")
+TRANSLATION(AutoSkipJourneyHint, "Salta il viaggio con la funzione del gioco appena è disponibile. Il gioco addebita il prezzo normale.")
+TRANSLATION(AutoSkipJourneyStarted, "Viaggio saltato.")

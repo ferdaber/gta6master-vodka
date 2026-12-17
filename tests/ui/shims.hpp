@@ -12,6 +12,7 @@
 #include "../../src/fitness_features.hpp"
 #include "../../src/game_features.hpp"
 #include "../../src/logger.hpp"
+#include "../../src/ride_skip.hpp"
 #include "../../src/trainer_features.hpp"
 #include "../../src/vehicle_paint.hpp"
 #include "../../src/vehicle_spawn.hpp"
@@ -81,6 +82,11 @@ inline bool toggle_available(Toggle) noexcept { return ui_preview::game_ready();
 inline bool action_available(Action) noexcept { return ui_preview::game_ready(); }
 inline bool slot_cheats_available() noexcept { return ui_preview::game_ready(); }
 } // namespace shim_builtin_cheats
+
+namespace shim_ride_skip {
+using namespace ::ride_skip;
+inline bool available() noexcept { return ui_preview::game_ready(); }
+} // namespace shim_ride_skip
 
 namespace shim_vehicle_spawn {
 using namespace ::vehicle_spawn;

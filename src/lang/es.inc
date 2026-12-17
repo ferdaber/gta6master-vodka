@@ -859,3 +859,7 @@ TRANSLATION(SlotCheatNoSaveGuard, "No disponible: no se pudo preparar la protecc
 TRANSLATION(SlotCheatPenalty, "Puede que el juego haya bloqueado el guardado. Activa \"Keep saving & progress with cheats\" para arreglarlo.")
 TRANSLATION(SlotCheatCallsOff, "El trainer no puede desactivarlo ahora. Usa su combinación de botones en el juego.")
 TRANSLATION(SlotCheatSuspendedTryLater, "El juego ha pausado los trucos. Inténtalo de nuevo tras la misión.")
+TRANSLATION(AutoSkipJourney, "Saltar el trayecto automáticamente")
+TRANSLATION(TeleportRidesSection, "Trayectos en taxi y RydeMe")
+TRANSLATION(AutoSkipJourneyHint, "Salta el trayecto con la función del juego en cuanto está disponible. El juego cobra el precio habitual.")
+TRANSLATION(AutoSkipJourneyStarted, "Saltando el trayecto.")
