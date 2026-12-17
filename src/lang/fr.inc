@@ -858,3 +858,4 @@ TRANSLATION(SlotCheatWaitingBalls, "Attente des balles avant la désactivation."
 TRANSLATION(SlotCheatNoSaveGuard, "Indisponible : la protection de votre sauvegarde n’a pas pu être mise en place. Voir le journal.")
 TRANSLATION(SlotCheatPenalty, "Le jeu a peut-être bloqué la sauvegarde. Activez \"Keep saving & progress with cheats\" pour corriger cela.")
 TRANSLATION(SlotCheatCallsOff, "Le trainer ne peut pas le désactiver maintenant. Utilisez sa combinaison de touches dans le jeu.")
+TRANSLATION(SlotCheatSuspendedTryLater, "Le jeu a mis les codes en pause. Réessaie après la mission.")

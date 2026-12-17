@@ -561,6 +561,17 @@ struct BallsInput {
 inline constexpr std::uint64_t kBallsSpawnWaitMs = 10000;
 inline constexpr std::uint64_t kBallsArmedEmptyMs = 1000;
 inline constexpr std::uint64_t kBallsTimeoutMs = 15000;
+
+// Tracks since when the armed-balls set has been present and empty (0 = not empty now). Called on
+// every tick while Exploding Balls is ours and not suspended, and again right before each off
+// decision, so the 1 s rule of balls_off_decision is already met when an off or the trainer close
+// comes. `read` false (the sets could not be read), a missing set or any armed ball resets it.
+constexpr std::uint64_t track_armed_empty_since(std::uint64_t since, bool read, bool armed_present,
+                                                std::int32_t armed_count, std::uint64_t now) noexcept {
+    if (!read || !armed_present || armed_count != 0) return 0;
+    if (since) return since;
+    return now ? now : 1;  // 0 means "not empty"
+}
 [[nodiscard]] constexpr BallsOff balls_off_decision(const BallsInput& in) noexcept {
     const bool spawned_ok = in.spawned_present &&
         (in.spawned_count == kBallsSpawnCount || in.ms_since_on >= kBallsSpawnWaitMs);
@@ -592,7 +603,36 @@ enum class SlotStatus : std::uint8_t {
     NoSaveGuard,      // static 0x224 could not be resolved: none can be switched on
     PenaltyApplied,   // a suspend and resume fell between two ticks and the game applied the penalty
     CallsOff,         // script_call is latched off while ours holds the slot
+    SuspendedRefused, // switching on was refused because the game has cheats suspended
 };
+
+// Whether a refusal status shown while none of ours is on is out of date (polled once a second).
+// GameCheatActive ends when the slot is free; SuspendedRefused when the game's suspension ended;
+// NoSaveGuard when the statics resolve and 0x224 and 0x220 are clear again. A manager that is not
+// valid ends every one of them (new session, Story Mode left).
+struct IdleStatusInput {
+    bool manager_valid{};
+    std::uint32_t flags{};
+    std::uint32_t slot{};
+    bool statics_ok{};
+    std::uint8_t static_suspended{};
+    std::uint32_t static_saved_id{};
+};
+constexpr bool idle_status_polled(SlotStatus status) noexcept {
+    return status == SlotStatus::GameCheatActive || status == SlotStatus::SuspendedRefused ||
+        status == SlotStatus::NoSaveGuard;
+}
+constexpr bool idle_status_stale(SlotStatus status, const IdleStatusInput& in) noexcept {
+    if (!idle_status_polled(status)) return false;
+    if (!in.manager_valid) return true;
+    switch (status) {
+    case SlotStatus::GameCheatActive: return in.slot == 0;
+    case SlotStatus::SuspendedRefused:
+        return (in.flags & kManagerSuspendedBit) == 0 && (!in.statics_ok || in.static_suspended == 0);
+    case SlotStatus::NoSaveGuard: return in.statics_ok && in.static_suspended == 0 && in.static_saved_id == 0;
+    default: return false;
+    }
+}
 
 // ---------------------------------------------------------------------------------------------
 // Runtime (src/builtin_cheats.cpp).

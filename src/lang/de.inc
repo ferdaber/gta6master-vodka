@@ -860,3 +860,4 @@ TRANSLATION(SlotCheatWaitingBalls, "Warte auf die Bälle, dann wird ausgeschalte
 TRANSLATION(SlotCheatNoSaveGuard, "Nicht verfügbar: Der Schutz für deinen Spielstand konnte nicht eingerichtet werden. Siehe Log.")
 TRANSLATION(SlotCheatPenalty, "Das Spiel hat das Speichern eventuell gesperrt. Schalte \"Keep saving & progress with cheats\" ein, um das zu beheben.")
 TRANSLATION(SlotCheatCallsOff, "Der Trainer kann ihn jetzt nicht ausschalten. Gib seine Tastenkombination im Spiel ein.")
+TRANSLATION(SlotCheatSuspendedTryLater, "Das Spiel hat Cheats pausiert. Versuch es nach der Mission erneut.")

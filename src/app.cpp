@@ -3224,6 +3224,7 @@ private:
         case builtin_cheats::SlotStatus::NoSaveGuard: status = Text::SlotCheatNoSaveGuard; break;
         case builtin_cheats::SlotStatus::PenaltyApplied: status = Text::SlotCheatPenalty; break;
         case builtin_cheats::SlotStatus::CallsOff: status = Text::SlotCheatCallsOff; break;
+        case builtin_cheats::SlotStatus::SuspendedRefused: status = Text::SlotCheatSuspendedTryLater; break;
         case builtin_cheats::SlotStatus::Idle: break;
         }
         if (status != Text::Count) {

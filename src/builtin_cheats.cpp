@@ -627,6 +627,11 @@ BallSets read_ball_sets(const CheatStatics& statics) noexcept {
     return b;
 }
 
+// Keeps g_slot.armed_empty_since up to date from a fresh read of the sets.
+void track_armed(const BallSets& b, ULONGLONG now) noexcept {
+    g_slot.armed_empty_since = track_armed_empty_since(g_slot.armed_empty_since, b.read, b.armed_present, b.armed_count, now);
+}
+
 BallsInput balls_input(const BallSets& b, ULONGLONG now, bool waiting) noexcept {
     BallsInput in;
     in.spawned_present = b.spawned_present;
@@ -811,7 +816,7 @@ Text slot_refusal_status(SlotRefusal refusal) noexcept {
     case SlotRefusal::NoManager: return Text::GameCheatNoManager;
     case SlotRefusal::NoSaveGuard:
     case SlotRefusal::GuardMismatch: return Text::SlotCheatNoSaveGuard;
-    case SlotRefusal::Suspended: return Text::SlotCheatPaused;
+    case SlotRefusal::Suspended: return Text::SlotCheatSuspendedTryLater;
     case SlotRefusal::SlotInUse: return Text::SlotCheatGameActive;
     case SlotRefusal::Inactive:
     case SlotRefusal::None: break;
@@ -824,7 +829,7 @@ SlotStatus slot_refusal_view(SlotRefusal refusal) noexcept {
     case SlotRefusal::NoSaveGuard:
     case SlotRefusal::GuardMismatch: return SlotStatus::NoSaveGuard;
     case SlotRefusal::SlotInUse: return SlotStatus::GameCheatActive;
-    case SlotRefusal::Suspended: return SlotStatus::Paused;
+    case SlotRefusal::Suspended: return SlotStatus::SuspendedRefused;
     default: break;
     }
     return SlotStatus::Idle;
@@ -1027,11 +1032,7 @@ bool slot_clear_without_handler(const char* why) {
 bool slot_balls_off(const SlotSnapshot& s, ULONGLONG now, const char* why) {
     const auto sets = read_ball_sets(s.statics);
     if (!g_slot.balls_wait_since) g_slot.balls_wait_since = now;
-    if (sets.read && sets.armed_present && sets.armed_count == 0) {
-        if (!g_slot.armed_empty_since) g_slot.armed_empty_since = now;
-    } else {
-        g_slot.armed_empty_since = 0;
-    }
+    track_armed(sets, now);
     const auto decision = sets.read ? balls_off_decision(balls_input(sets, now, true))
         : (now - g_slot.balls_wait_since >= kBallsTimeoutMs ? BallsOff::Timeout : BallsOff::WaitNoSet);
     if (decision != g_slot.balls_last || decision == BallsOff::Now || decision == BallsOff::Timeout) {
@@ -1063,20 +1064,23 @@ bool slot_balls_off(const SlotSnapshot& s, ULONGLONG now, const char* why) {
 void tick_slot() {
     const auto desired = g_slot_desired.load(std::memory_order_acquire);
     const auto now = GetTickCount64();
-    if (g_slot.owned == SlotCheat::None && desired == SlotCheat::None && !g_slot.guard_id) {
-        // Idle: keep a "cheat from the game" status honest with a cheap poll once a second.
+    if (g_slot.owned == SlotCheat::None && now >= g_slot.next_idle_poll) {
+        // None of ours is on: keep a refusal status honest with cheap guarded reads once a second.
         const auto status = g_slot_status.load(std::memory_order_acquire);
-        if (status == SlotStatus::GameCheatActive && now >= g_slot.next_idle_poll) {
+        if (idle_status_polled(status)) {
             g_slot.next_idle_poll = now + 1000;
-            cheat_features::Manager manager;
-            const char* why = nullptr;
-            std::uint32_t slot = 0;
-            if (!cheat_features::revalidate_manager(manager, why) || !mem_read(manager.object + kManagerSlotOffset, slot) ||
-                slot == 0)
-                g_slot_status.store(SlotStatus::Idle, std::memory_order_release);
+            const auto context = slot_context(false);
+            const auto s = read_slot_snapshot(context);
+            const IdleStatusInput in{s.manager_valid, s.manager.flags, s.slot, s.statics.ok, s.static_suspended, s.saved_id};
+            if (idle_status_stale(status, in)) {
+                // Compare and exchange: a refusal stored meanwhile on this thread is never wiped.
+                auto expected = status;
+                if (g_slot_status.compare_exchange_strong(expected, SlotStatus::Idle, std::memory_order_acq_rel))
+                    note(std::string("slot cheats: status cleared (") + slot_state_text(s) + ").");
+            }
         }
-        return;
     }
+    if (g_slot.owned == SlotCheat::None && desired == SlotCheat::None && !g_slot.guard_id) return;  // idle
 
     // 1. State check, before anything else: plain guarded reads of the cached manager and statics.
     // The context is looked up again at most every 5 s (a walk of the script table, no allocation).
@@ -1187,6 +1191,9 @@ void tick_slot() {
                 g_slot_status.store(SlotStatus::PenaltyApplied, std::memory_order_release);
             }
             if (in.manager_moved) g_slot.owned_object = s.manager.object;  // still ours: moved by the GC
+            // Exploding Balls: track the armed set on every tick, so an off (or the trainer close)
+            // with no ball thrown does not have to wait the 1 s first.
+            if (owned == SlotCheat::ExplodingBalls) track_armed(read_ball_sets(s.statics), now);
             break;
         case TickState::Taken: {
             const auto taker = slot_cheat_from_id(s.slot);
@@ -1239,8 +1246,7 @@ void tick_slot() {
     if (g_slot.owned != SlotCheat::None && g_slot.balls_wait_since) {
         // The user ticked Exploding Balls again while it was waiting: it simply stays on.
         note("slot cheats: Exploding Balls off cancelled, it stays on.");
-        g_slot.balls_wait_since = 0;
-        g_slot.armed_empty_since = 0;
+        g_slot.balls_wait_since = 0;  // armed_empty_since keeps being tracked every tick
         g_slot.balls_last = BallsOff::Now;
         g_slot_balls_waiting.store(false, std::memory_order_release);
         g_slot_status.store(SlotStatus::Idle, std::memory_order_release);
@@ -1273,7 +1279,13 @@ void shutdown_slot() {
         } else if (owned == SlotCheat::ExplodingBalls) {
             const auto now = GetTickCount64();
             const auto sets = read_ball_sets(s.statics);
+            track_armed(sets, now);  // an armed ball now resets it, so it takes the path without the handler
             const auto in = balls_input(sets, now, false);
+            note(std::string("slot cheats: Exploding Balls at close: ") + balls_off_name(balls_off_decision(in)) +
+                 (sets.read ? ", spawned " + std::string(sets.spawned_present ? std::to_string(sets.spawned_count) : "null") +
+                  ", armed " + (sets.armed_present ? std::to_string(sets.armed_count) : std::string("null")) +
+                  ", armed set empty for " + std::to_string(in.ms_armed_empty) + " ms"
+                            : std::string(", the sets could not be read")) + ".");
             if (sets.read && balls_off_decision(in) == BallsOff::Now) slot_switch_off("trainer closing");
             else slot_clear_without_handler("trainer closing while the balls are not safe to remove");
         } else {

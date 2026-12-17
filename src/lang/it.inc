@@ -858,3 +858,4 @@ TRANSLATION(SlotCheatWaitingBalls, "In attesa delle palle prima di disattivare."
 TRANSLATION(SlotCheatNoSaveGuard, "Non disponibile: non è stato possibile impostare la protezione del salvataggio. Vedi il log.")
 TRANSLATION(SlotCheatPenalty, "Il gioco potrebbe aver bloccato il salvataggio. Attiva \"Keep saving & progress with cheats\" per risolvere.")
 TRANSLATION(SlotCheatCallsOff, "Il trainer ora non può disattivarlo. Usa la sua combinazione di tasti nel gioco.")
+TRANSLATION(SlotCheatSuspendedTryLater, "Il gioco ha messo in pausa i trucchi. Riprova dopo la missione.")

@@ -324,6 +324,91 @@ int slot_cheat_tests() {
         CHECK(balls_off_decision(c) == BallsOff::Now);
     }
 
+    // ---- Armed-set tracking on every tick, and what it means for an off and for the trainer close.
+    {
+        // Switched on at t=1000; the armed set is present and empty from the first tick.
+        std::uint64_t since = 0;
+        since = track_armed_empty_since(since, true, true, 0, 1000);
+        CHECK(since == 1000);
+        since = track_armed_empty_since(since, true, true, 0, 1500);  // later ticks keep the start
+        CHECK(since == 1000);
+        // A ball is thrown: reset; empty again: a new start.
+        CHECK(track_armed_empty_since(since, true, true, 1, 1600) == 0);
+        since = track_armed_empty_since(0, true, true, 0, 1700);
+        CHECK(since == 1700);
+        // Missing set or unreadable sets: reset.
+        CHECK(track_armed_empty_since(since, true, false, 0, 1800) == 0);
+        CHECK(track_armed_empty_since(since, false, true, 0, 1800) == 0);
+        CHECK(track_armed_empty_since(0, true, true, 0, 0) != 0);  // 0 stays "not empty"
+        // Cancelling an off does not reset the tracking: the same start is kept.
+        CHECK(track_armed_empty_since(1700, true, true, 0, 9000) == 1700);
+
+        // A normal off 5 s after on with no ball thrown: safe at once (no extra 1 s wait).
+        {
+            const std::uint64_t on = 1000, now = 6000;
+            std::uint64_t t = 0;
+            for (std::uint64_t tick = on; tick <= now; tick += 33) t = track_armed_empty_since(t, true, true, 0, tick);
+            const BallsInput in{true, 4, true, 0, now - on, now - t, 0};
+            CHECK(balls_off_decision(in) == BallsOff::Now);
+        }
+        // Trainer close with idle balls for more than 1 s: the real off handler (Now).
+        {
+            const std::uint64_t on = 1000, close = 3100;
+            std::uint64_t t = 0;
+            for (std::uint64_t tick = on; tick <= close; tick += 100) t = track_armed_empty_since(t, true, true, 0, tick);
+            t = track_armed_empty_since(t, true, true, 0, close);  // the fresh read at close
+            const BallsInput in{true, 4, true, 0, close - on, close - t, 0};  // ms_waiting 0 at close
+            CHECK(close - t > 1000);
+            CHECK(balls_off_decision(in) == BallsOff::Now);
+        }
+        // Trainer close with an armed ball: the fresh read resets it, so not Now (path without the handler).
+        {
+            const std::uint64_t close = 20000;
+            const auto t = track_armed_empty_since(1000, true, true, 1, close);
+            const BallsInput in{true, 4, true, 1, close - 1000, t ? close - t : 0, 0};
+            CHECK(t == 0);
+            CHECK(balls_off_decision(in) != BallsOff::Now);
+        }
+        // Trainer close right after the last ball went off (less than 1 s empty): not Now.
+        {
+            const std::uint64_t close = 20000;
+            const auto t = track_armed_empty_since(0, true, true, 0, close - 500);
+            const BallsInput in{true, 4, true, 0, close - 1000, close - track_armed_empty_since(t, true, true, 0, close), 0};
+            CHECK(balls_off_decision(in) == BallsOff::WaitArmed);
+        }
+    }
+
+    // ---- Refusal statuses shown while none of ours is on go away when their reason does.
+    {
+        CHECK(idle_status_polled(SlotStatus::GameCheatActive) && idle_status_polled(SlotStatus::SuspendedRefused) &&
+              idle_status_polled(SlotStatus::NoSaveGuard));
+        CHECK(!idle_status_polled(SlotStatus::Idle) && !idle_status_polled(SlotStatus::Paused) &&
+              !idle_status_polled(SlotStatus::WaitingForBalls) && !idle_status_polled(SlotStatus::PenaltyApplied) &&
+              !idle_status_polled(SlotStatus::CallsOff));
+        const IdleStatusInput suspended{true, 0x2 | 0x20, 0, true, 1, 0};
+        CHECK(!idle_status_stale(SlotStatus::SuspendedRefused, suspended));
+        auto in = suspended;
+        in.flags = 0x2;  // flag cleared but static 0x220 still 1: not yet
+        CHECK(!idle_status_stale(SlotStatus::SuspendedRefused, in));
+        in.static_suspended = 0;
+        CHECK(idle_status_stale(SlotStatus::SuspendedRefused, in));
+        in.statics_ok = false;  // statics unknown: the flag alone decides
+        in.static_suspended = 1;
+        CHECK(idle_status_stale(SlotStatus::SuspendedRefused, in));
+        CHECK(idle_status_stale(SlotStatus::SuspendedRefused, IdleStatusInput{false, 0, 0, false, 0, 0}));
+        // Game cheat in the slot: stays until the slot is free.
+        CHECK(!idle_status_stale(SlotStatus::GameCheatActive, IdleStatusInput{true, 0x2, 0x231DCEC9u, true, 0, 0}));
+        CHECK(idle_status_stale(SlotStatus::GameCheatActive, IdleStatusInput{true, 0x2, 0, true, 0, 0}));
+        // No save guard: stays while the statics fail or 0x224 / 0x220 are set.
+        CHECK(!idle_status_stale(SlotStatus::NoSaveGuard, IdleStatusInput{true, 0x2, 0, false, 0, 0}));
+        CHECK(!idle_status_stale(SlotStatus::NoSaveGuard, IdleStatusInput{true, 0x2, 0, true, 0, kAttackForceId}));
+        CHECK(!idle_status_stale(SlotStatus::NoSaveGuard, IdleStatusInput{true, 0x2, 0, true, 1, 0}));
+        CHECK(idle_status_stale(SlotStatus::NoSaveGuard, IdleStatusInput{true, 0x2, 0, true, 0, 0}));
+        // Statuses of an owned cheat are never cleared by this poll.
+        CHECK(!idle_status_stale(SlotStatus::Paused, IdleStatusInput{false, 0, 0, false, 0, 0}));
+        CHECK(!idle_status_stale(SlotStatus::CallsOff, IdleStatusInput{false, 0, 0, false, 0, 0}));
+    }
+
     // ---- The static resolver on fake memory.
     {
         // Root 0E8E47D1 imports c3607fd5 as record 5, statics at 0xA590, next record at 0xAA28.

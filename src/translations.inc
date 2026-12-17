@@ -894,3 +894,4 @@ MESSAGE(SlotCheatWaitingBalls, "Waiting for the balls before switching off.", "�
 MESSAGE(SlotCheatNoSaveGuard, "Unavailable: the protection for your save could not be set up. See the log.", "不可用：无法设置存档保护。请查看日志。")
 MESSAGE(SlotCheatPenalty, "The game may have blocked saving. Turn on \"Keep saving & progress with cheats\" to fix it.", "游戏可能已禁止存档。开启“启用秘籍时保留存档与进度”即可修复。")
 MESSAGE(SlotCheatCallsOff, "The trainer cannot switch it off now. Use its button combination in the game.", "修改器现在无法关闭它。请在游戏中输入它的按键组合。")
+MESSAGE(SlotCheatSuspendedTryLater, "The game has paused cheats. Try again after the mission.", "游戏已暂停作弊。任务结束后再试。")

@@ -858,3 +858,4 @@ TRANSLATION(SlotCheatWaitingBalls, "ボールを待ってからオフにしま�
 TRANSLATION(SlotCheatNoSaveGuard, "使用できません：セーブデータの保護を設定できませんでした。ログを確認してください。")
 TRANSLATION(SlotCheatPenalty, "ゲームがセーブをブロックした可能性があります。「Keep saving & progress with cheats」をオンにすると直ります。")
 TRANSLATION(SlotCheatCallsOff, "今はトレーナーからオフにできません。ゲーム内でボタンコマンドを入力してください。")
+TRANSLATION(SlotCheatSuspendedTryLater, "ゲームがチートを一時停止しています。ミッション後にもう一度試してください。")

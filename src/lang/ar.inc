@@ -858,3 +858,4 @@ TRANSLATION(SlotCheatWaitingBalls, "بانتظار الكرات قبل الإي�
 TRANSLATION(SlotCheatNoSaveGuard, "غير متاح: تعذّر إعداد حماية حفظك. راجع السجل.")
 TRANSLATION(SlotCheatPenalty, "ربما منعت اللعبة الحفظ. شغّل \"Keep saving & progress with cheats\" لإصلاح ذلك.")
 TRANSLATION(SlotCheatCallsOff, "لا يستطيع المدرب إيقافه الآن. استخدم مجموعة أزراره في اللعبة.")
+TRANSLATION(SlotCheatSuspendedTryLater, "أوقفت اللعبة الغش مؤقتًا. حاول مرة أخرى بعد المهمة.")
