@@ -82,14 +82,14 @@ The mechanics are in CLAUDE.md under "Release workflow". The following is not vi
 - **GitHub Actions had to be enabled by hand.** GitHub disables workflows on a new fork until the owner turns them on in the repository's Actions tab. If a push or PR shows no "Windows build" run, check that first.
 - **One workflow, three jobs.** `version` runs on `main` for push and `workflow_dispatch` events, checks for `[skip release]` (in the commit message or merged PR title/body), and computes the next `YYYY-MM-DD[.N]` tag. `build` runs on every PR to `main`, on every push to `main` and on `workflow_dispatch` (passing `-DGTA6MASTER_VERSION=<tag>` to CMake when publishing). `release` runs only when `version` sets `publish=true`, after `build`, and downloads the ZIP artifact that `build` produced. PR runs are cancelled when a newer commit arrives; runs on `main` are never cancelled, because they may be publishing.
 - **Releases are made by `github-actions[bot]`** with the workflow's `GITHUB_TOKEN` (`contents: write`). No personal token or secret is involved, and releases made this way do not start other workflows.
-- **CI builds with Visual Studio 2022** on `windows-2022`, while local builds use Visual Studio 18 (2026). A change that only compiles with the newer toolset fails CI.
+- **CI builds with Visual Studio 2022** on `windows-2022`, while local builds use whichever Visual Studio CMake finds. A change that only compiles with the local toolset fails CI.
 - **PowerShell exit codes.** The Actions `pwsh` shell fails a step when the script's last `$LASTEXITCODE` is non-zero, even if the script handled the error. The release scripts call `gh api` and expect some lookups to answer 404, so they must end with `exit 0`. The first release run failed for exactly this reason.
 - **Retrying a release.** Fix the cause, then re-run the workflow on `main` (Actions tab, "Run workflow"). Nothing is published twice: if the commit is already the latest release, `publish` is `false`. To force a release on a commit whose PR/message had `[skip release]`, run `workflow_dispatch` with `ignore_skip` enabled.
 - **Binaries are not code-signed.** Windows SmartScreen and some antivirus products may warn about the ZIP's executables. Code signing has been considered but not set up.
 
 ## Repository settings
 
-- `main` is the default branch and is not protected. Changes go through PRs so that CI builds them; agents push to their own branches and do not push to `main` directly.
+- `main` is the default branch and is not protected. Changes go through PRs so that CI builds them; agents work on their own branch in their own worktree, never push to `main` directly, and merge their own PRs once the checks succeed, without waiting for approval (see "Start every change in a worktree" and "Pull requests" in CLAUDE.md).
 - Merge commits, squash and rebase merges are all allowed. Use a merge commit for upstream syncs (see above); use either merge or squash for this repository's own PRs.
 - Issues are turned off. Bug reports come in as the trainer's log files (`%LOCALAPPDATA%\gta6master\logs`).
 
