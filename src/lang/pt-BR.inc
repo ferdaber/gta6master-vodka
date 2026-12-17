@@ -812,3 +812,5 @@ TRANSLATION(ModsCopyMissing, "O trainer não está mais em {}, então a opção 
 TRANSLATION(ModsCopyDuplicate, "{} contém gta6master.dll e gta6master.dll.disabled ao mesmo tempo. Nada foi alterado. Apague um deles e tente de novo.")
 TRANSLATION(ModsCopyRemoved, "Trainer removido de {}.")
 TRANSLATION(ModsCopyFailed, "Não foi possível alterar o trainer em {}.")
+TRANSLATION(ModsCopyForceOff, "Desativar a opção mesmo assim? Uma cópia do trainer pode continuar lá.")
+TRANSLATION(ModsCopyForcedOff, "A opção da pasta de mods foi desativada. Ainda pode haver uma cópia do trainer em {}.")

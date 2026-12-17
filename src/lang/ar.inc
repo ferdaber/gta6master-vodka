@@ -810,3 +810,5 @@ TRANSLATION(ModsCopyMissing, "لم يعد المدرب موجودًا في {}، 
 TRANSLATION(ModsCopyDuplicate, "يحتوي {} على gta6master.dll وgta6master.dll.disabled معًا. لم يتغيّر شيء. احذف أحدهما ثم حاول مرة أخرى.")
 TRANSLATION(ModsCopyRemoved, "أُزيل المدرب من {}.")
 TRANSLATION(ModsCopyFailed, "تعذّر تغيير المدرب في {}.")
+TRANSLATION(ModsCopyForceOff, "هل تريد إيقاف الخيار على أي حال؟ قد تبقى نسخة من المدرب هناك.")
+TRANSLATION(ModsCopyForcedOff, "أُوقف خيار مجلد mods. قد تبقى نسخة من المدرب في {}.")

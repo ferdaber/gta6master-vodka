@@ -635,14 +635,16 @@ std::optional<std::filesystem::path> pick_mods_folder() {
 void toggle_mods_copy() {
     std::wstring error;
     if (mods_copy_enabled) {
-        if (!mods_copy::remove(mods_copy_folder, error)) {
-            message_box(path_message(Text::ModsCopyFailed, mods_copy_folder) + L"\n\n" + error, MB_OK | MB_ICONWARNING);
-            return;
+        const bool removed = mods_copy::remove(mods_copy_folder, error);
+        if (removed) {
+            mods_copy::remove_leftovers(mods_copy_folder);
+        } else if (message_box(path_message(Text::ModsCopyFailed, mods_copy_folder) + L"\n\n" + error + L"\n\n" +
+                       text(Text::ModsCopyForceOff), MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES) {
+            return; // Without the question, a vodka folder that was moved or deleted would leave the option stuck on.
         }
-        mods_copy::remove_leftovers(mods_copy_folder);
         mods_copy_enabled = false;
         save_flag(mods_copy_value, false);
-        append_log(path_message(Text::ModsCopyRemoved, mods_copy_folder));
+        append_log(path_message(removed ? Text::ModsCopyRemoved : Text::ModsCopyForcedOff, mods_copy_folder));
         return;
     }
     auto folder = running_mods_folder();

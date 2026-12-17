@@ -810,3 +810,5 @@ TRANSLATION(ModsCopyMissing, "トレーナーが{}にないため、modsフォ�
 TRANSLATION(ModsCopyDuplicate, "{}にgta6master.dllとgta6master.dll.disabledの両方があります。何も変更していません。どちらかを削除してからやり直してください。")
 TRANSLATION(ModsCopyRemoved, "{}からトレーナーを削除しました。")
 TRANSLATION(ModsCopyFailed, "{}のトレーナーを変更できませんでした。")
+TRANSLATION(ModsCopyForceOff, "それでもオプションをオフにしますか？トレーナーのコピーが残る場合があります。")
+TRANSLATION(ModsCopyForcedOff, "modsフォルダーのオプションをオフにしました。{}にトレーナーのコピーが残っている可能性があります。")

@@ -829,3 +829,5 @@ MESSAGE(ModsCopyMissing, "The trainer is no longer in {}, so the mods folder opt
 MESSAGE(ModsCopyDuplicate, "{} contains both gta6master.dll and gta6master.dll.disabled. Nothing was changed. Delete one of them and try again.", "{} 中同时存在 gta6master.dll 和 gta6master.dll.disabled。未做任何更改。请删除其中一个后重试。")
 MESSAGE(ModsCopyRemoved, "Trainer removed from {}.", "已从 {} 移除修改器。")
 MESSAGE(ModsCopyFailed, "Could not change the trainer in {}.", "无法更改 {} 中的修改器。")
+MESSAGE(ModsCopyForceOff, "Turn the option off anyway? A copy of the trainer may stay there.", "仍要关闭此选项吗？该处可能会留下一份修改器副本。")
+MESSAGE(ModsCopyForcedOff, "The mods folder option was turned off. A copy of the trainer may still be in {}.", "已关闭 mods 文件夹选项。{} 中可能仍有一份修改器副本。")
