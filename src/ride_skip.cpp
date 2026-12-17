@@ -290,6 +290,9 @@ void poll(ULONGLONG now) {
     const bool in_vehicle = player_in_vehicle();
     const bool entered = in_vehicle && !g_in_vehicle;
     g_in_vehicle = in_vehicle;
+    // Out of the vehicle the ride is over. The service may have moved or gone by then, so its state
+    // alone cannot be relied on to clear the latch before the next ride.
+    if (!in_vehicle) g_latch = {};
 
     std::erase_if(g_services, [](std::uintptr_t object) { Live live; return !read_service(object, live); });
     std::uintptr_t service = 0;
