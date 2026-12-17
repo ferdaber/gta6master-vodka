@@ -37,6 +37,7 @@ Inyecta en `vodka.exe`, no en `vodka-launcher.exe`. Mientras el menú está abie
 | Jugador | Modo dios, salud y blindaje, resistencia ilimitada, nivel de búsqueda y nunca buscado, noclip, correr rápido, invisibilidad, sin ragdoll, muerte de un disparo, pistola de teletransporte |
 | Vehículo | Generar entre 329 modelos por categoría, con favoritos y recientes, pintura (color principal y secundario), reparación y reparación automática, impulso, nitro, neumáticos antibalas, combustible infinito, puertas, luces, extras |
 | Armas | Obtener y equipar armas, colecciones de armas, recarga de munición y munición infinita |
+| Trucos del juego | Los trucos del propio juego, combinables: sin daño por caída, munición incendiaria, escopeta explosiva, filtros de pantalla, dinero, blindaje, paracaídas, hora y clima, vehículos de truco |
 | Teletransporte | Teletransporte al punto de ruta y automático, ubicaciones guardadas, coordenadas, deshacer teletransporte |
 | Mundo | Hora y clima, velocidad del juego (0.1x-2x), densidad de tráfico y peatones, apagón, acciones en la zona cercana |
 | Progreso | Rangos del personaje, perfil criminal, relaciones y dinero |

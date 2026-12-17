@@ -88,7 +88,7 @@ add_executable(gta6master_cli src/loader.cpp src/app_icon.rc)
 set_target_properties(gta6master_cli PROPERTIES OUTPUT_NAME gta6master-cli)
 add_library(gta6master_module SHARED src/app.cpp src/native_invoker.cpp src/game_features.cpp src/logger.cpp src/lua_scripts.cpp
     src/process_memory.cpp src/saved_locations.cpp src/world_features.cpp src/trainer_features.cpp src/player_progress.cpp
-    src/vehicle_spawn.cpp src/vehicle_paint.cpp src/focus_lock.cpp src/fitness_features.cpp src/cheat_features.cpp src/game_speed_hook.cpp src/fault_guard.cpp src/host_input.cpp
+    src/vehicle_spawn.cpp src/vehicle_paint.cpp src/fitness_features.cpp src/cheat_features.cpp src/builtin_cheats.cpp src/script_call.cpp src/game_speed_hook.cpp src/fault_guard.cpp src/host_input.cpp
     src/menu_search.cpp src/hotkeys.cpp
     "${imgui_SOURCE_DIR}/imgui.cpp"
     "${imgui_SOURCE_DIR}/imgui_draw.cpp"
@@ -135,10 +135,6 @@ if(BUILD_TESTING)
     add_executable(gta6master_native_context_test tests/native_context.cpp)
     target_include_directories(gta6master_native_context_test PRIVATE src)
     add_test(NAME native_call_context_limits COMMAND gta6master_native_context_test)
-    add_executable(gta6master_focus_lock_test tests/focus_lock.cpp src/focus_lock.cpp)
-    target_include_directories(gta6master_focus_lock_test PRIVATE src)
-    target_link_libraries(gta6master_focus_lock_test PRIVATE minhook)
-    add_test(NAME focus_lock_filters_only_focus_drain COMMAND gta6master_focus_lock_test)
     add_executable(gta6master_game_speed_hook_test tests/game_speed_hook.cpp src/game_speed_hook.cpp)
     target_include_directories(gta6master_game_speed_hook_test PRIVATE src)
     add_test(NAME game_speed_hook_scales_only_game_timers COMMAND gta6master_game_speed_hook_test)
@@ -169,6 +165,12 @@ if(BUILD_TESTING)
     add_executable(gta6master_cheat_features_test tests/cheat_features.cpp)
     target_include_directories(gta6master_cheat_features_test PRIVATE src)
     add_test(NAME cheat_features_logic COMMAND gta6master_cheat_features_test)
+    add_executable(gta6master_builtin_cheats_test tests/builtin_cheats.cpp)
+    target_include_directories(gta6master_builtin_cheats_test PRIVATE src)
+    add_test(NAME builtin_cheats_logic COMMAND gta6master_builtin_cheats_test)
+    add_executable(gta6master_script_call_test tests/script_call.cpp src/fault_guard.cpp)
+    target_include_directories(gta6master_script_call_test PRIVATE src)
+    add_test(NAME script_call_context_and_sequence COMMAND gta6master_script_call_test)
     add_executable(gta6master_saved_locations_test tests/saved_locations.cpp src/saved_locations.cpp)
     target_include_directories(gta6master_saved_locations_test PRIVATE src)
     add_test(NAME saved_locations_reorder COMMAND gta6master_saved_locations_test)
@@ -177,7 +179,7 @@ if(BUILD_TESTING)
     add_executable(gta6master_ui_preview tests/ui/preview.cpp tests/ui/search_hooks.cpp tests/ui/fake_runtime.cpp
         src/game_features.cpp src/logger.cpp src/lua_scripts.cpp src/process_memory.cpp src/saved_locations.cpp
         src/world_features.cpp src/trainer_features.cpp src/player_progress.cpp src/vehicle_spawn.cpp
-        src/vehicle_paint.cpp src/focus_lock.cpp src/fitness_features.cpp src/cheat_features.cpp
+        src/vehicle_paint.cpp src/fitness_features.cpp src/cheat_features.cpp src/builtin_cheats.cpp src/script_call.cpp
         src/game_speed_hook.cpp src/fault_guard.cpp src/host_input.cpp src/hotkeys.cpp
         "${imgui_SOURCE_DIR}/imgui.cpp"
         "${imgui_SOURCE_DIR}/imgui_draw.cpp"

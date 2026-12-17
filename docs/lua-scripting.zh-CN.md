@@ -59,7 +59,7 @@ trainer.run("acquire_weapon", trainer.catalog("weapons")[1], 100)
 | 武器 | `keep_weapons_on_death`、`auto_refill_ammo`、`infinite_ammo_clip`、`infinite_ammo` |
 | 世界 | `follow_system_clock`、`pause_clock`、`pause_game`、`blackout`、`random_peds_flee`、`game_speed`、`traffic_density`、`pedestrian_density`、`ambient_density`、`random_police`、`random_trains`、`random_boats`、`hold_clock`、`hold_weather` |
 
-`set("hold_clock", true, hour, minute)` 锁定指定时间，省略时间时锁定当前游戏时间。`set("hold_weather", true, weather)` 接受 `catalog("weather")` 中的名称或天气 hash。锁定开启时再次传入新参数即可修改锁定值。`infinite_focus` 由持有其 hook 的菜单线程应用，约 30 毫秒内生效。
+`set("hold_clock", true, hour, minute)` 锁定指定时间，省略时间时锁定当前游戏时间。`set("hold_weather", true, weather)` 接受 `catalog("weather")` 中的名称或天气 hash。锁定开启时再次传入新参数即可修改锁定值。
 
 | 分类 | 操作 |
 | --- | --- |

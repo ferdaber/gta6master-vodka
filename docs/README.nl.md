@@ -37,6 +37,7 @@ Injecteer in `vodka.exe`, niet in `vodka-launcher.exe`. Zolang het menu open is,
 | Speler | Godmodus, gezondheid en pantser, onbeperkt uithoudingsvermogen, wanted-niveau en nooit gezocht, noclip, snel rennen, onzichtbaarheid, geen ragdoll, in één schot dood, teleportgeweer |
 | Voertuig | Spawnen uit 329 modellen per categorie, met favorieten en recent, lak (primaire en secundaire kleur), reparatie en automatische reparatie, boost, nitro, kogelvrije banden, oneindige brandstof, deuren, lichten, extra's |
 | Wapens | Wapens krijgen en uitrusten, wapencollecties, munitie bijvullen en oneindige munitie |
+| Spelcheats | De eigen cheats van het spel, vrij te combineren: geen valschade, brandmunitie, explosief jachtgeweer, schermfilters, geld, pantser, parachute, tijd en weer, cheatvoertuigen |
 | Teleport | Teleporteren naar het waypoint en automatisch, opgeslagen locaties, coördinaten, teleport ongedaan maken |
 | Wereld | Tijd en weer, spelsnelheid (0.1x-2x), verkeers- en voetgangersdichtheid, stroomuitval, acties in de omgeving |
 | Voortgang | Rangen van het personage, crimineel profiel, relaties en geld |

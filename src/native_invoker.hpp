@@ -1,9 +1,12 @@
 #pragma once
 
+#include "script_context.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <initializer_list>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -105,36 +108,30 @@ bool call_guarded(Handler handler, CallContext* context, std::uint64_t hash) noe
 // Hardware exception code of this thread's most recent guarded Native call, or 0 if it returned.
 [[nodiscard]] std::uint32_t last_call_fault() noexcept;
 
-// Natives that create script-owned entities (CREATE_PED) register the entity with the game's
-// active script thread, read from the TLS block at +0x1478. The UpdateAll hook runs between
-// scripts, where that slot is null, so those Natives fault. This scope does what the game's
-// own call path at RVA 0x3DE2041 does: save the slot, point it at a running script thread for
-// the scope, and restore it. Use it only inside queued callbacks (the game script thread).
-class ScriptThreadScope {
-public:
-    ScriptThreadScope() noexcept;
-    ~ScriptThreadScope();
-    ScriptThreadScope(const ScriptThreadScope&) = delete;
-    ScriptThreadScope& operator=(const ScriptThreadScope&) = delete;
-    // False when no registered script thread passed validation; the slot is unchanged then.
-    [[nodiscard]] bool active() const noexcept { return slot_ != nullptr; }
-    [[nodiscard]] std::uint32_t thread_id() const noexcept { return thread_id_; }
-
-private:
-    std::uintptr_t* slot_{};
-    std::uintptr_t previous_{};
-    std::uint32_t thread_id_{};
-};
-
 bool initialize();
 bool shutdown();
 [[nodiscard]] bool ready() noexcept;
 [[nodiscard]] std::uintptr_t game_image_base();
 [[nodiscard]] std::size_t handler_count() noexcept;
 [[nodiscard]] std::wstring status();
-// Finds a live registered script thread whose root program (or imports) matches program_hash,
-// falling back to the lowest valid script thread id. Must be called on the game script thread.
-[[nodiscard]] std::uintptr_t find_script_thread_for_program(std::uint32_t program_hash) noexcept;
+// Finds the script context (not a thread: story contexts own none) of the running script whose
+// root program is program_hash or imports it, for script_call::invoke. The lowest id wins and
+// there is no fallback to another context: on failure `context` is 0 and one log line says why.
+// Must be called on the game script thread.
+// The context must be (or import) every program in `hashes`; fitness passes gamemodes, the cheats
+// pass the cheat script and gamemodes, which selects the main story context.
+[[nodiscard]] script_context::Selection find_script_context_for_programs(const std::uint32_t* hashes,
+                                                                         std::size_t count) noexcept;
+[[nodiscard]] inline script_context::Selection find_script_context_for_programs(
+    std::initializer_list<std::uint32_t> hashes) noexcept {
+    return find_script_context_for_programs(hashes.begin(), hashes.size());
+}
+// The game's script TLS block of the calling thread, or 0. It is found through the game's own
+// access site (script_tls.hpp), NOT as gs:[0x58][0]: under the runner the game's block is another
+// TLS slot. Resolved per call because it is per thread. Script thread only.
+[[nodiscard]] std::uintptr_t script_tls_block() noexcept;
+// True when the access site next to the "TLS holder" signature was recognised at startup.
+[[nodiscard]] bool script_tls_known() noexcept;
 bool queue(std::function<void()> callback);
 
 template<typename Return, typename... Arguments>

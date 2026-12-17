@@ -9,8 +9,8 @@
 #include "player_progress.hpp"
 #include "vehicle_spawn.hpp"
 #include "vehicle_paint.hpp"
-#include "focus_lock.hpp"
 #include "fitness_features.hpp"
+#include "builtin_cheats.hpp"
 #include "cheat_features.hpp"
 #include "host_input.hpp"
 #include "menu_search.hpp"
@@ -117,7 +117,11 @@ enum class Option {
     NoRandomPolice, NoRandomTrains, NoRandomBoats, PauseGame, Blackout, GameSpeed,
     DisableStrengthDecay, DisableCardioDecay, DisableHunger, DisableTiredness,
     DisableStrengthCooldown, DisableCardioCooldown,
-    CheatsKeepSavingAndProgress, CheatsUnlockBeforeStoryEnd, CheatsUnlockAll, Count
+    CheatsKeepSavingAndProgress, CheatsUnlockBeforeStoryEnd, CheatsUnlockAll,
+    CheatNoFallDamage, CheatIncendiaryAmmo, CheatExplosiveShotgun,
+    CheatFilter00, CheatFilter01, CheatFilter02, CheatFilter03, CheatFilter04, CheatFilter05, CheatFilter06,
+    CheatFilter07, CheatFilter08, CheatFilter09, CheatFilter10, CheatFilter11, CheatFilter12, CheatFilter13,
+    CheatFilter14, CheatFilter15, Count
 };
 
 struct OptionSpec {
@@ -147,6 +151,13 @@ using wf::RandomWorldFeature;
     {option, id, label, [] { return wf::random_world_feature_available(feature); }, \
         [] { return wf::random_world_feature_enabled(feature); }, \
         [](bool value) { return wf::set_random_world_feature_enabled(feature, value); }}
+#define BUILTIN_CHEAT_TOGGLE(option, id, label, toggle) \
+    {option, id, label, [] { return builtin_cheats::toggle_available(toggle); }, \
+        [] { return builtin_cheats::toggle_enabled(toggle); }, \
+        [](bool value) { return builtin_cheats::set_toggle(toggle, value); }}
+#define BUILTIN_CHEAT_FILTER(n, number) \
+    BUILTIN_CHEAT_TOGGLE(Option::CheatFilter##n, "cheat_filter_" #n, Text::CheatFilter##n, \
+        builtin_cheats::filter_toggle(number))
 
 constexpr OptionSpec option_specs[]{
     {Option::GodMode, "god_mode", Text::GodMode, [] { return gf::invincibility_available(); },
@@ -170,12 +181,8 @@ constexpr OptionSpec option_specs[]{
     {Option::FirstPerson, "first_person", Text::FirstPersonCamera, [] { return gf::first_person_available(); },
         [] { return gf::first_person_enabled(); }, [](bool value) { return gf::set_first_person_enabled(value); }},
     {Option::InfiniteFocus, "infinite_focus", Text::InfiniteFocus,
-        [] { return native_invoker::ready() && focus_lock::available(); }, [] { return focus_lock::enabled(); },
-        [](bool value) {
-            if (focus_lock::set_enabled(value)) return true;
-            gf::report_status(Text::InfiniteFocusFailed);
-            return false;
-        }},
+        [] { return gf::infinite_focus_available(); }, [] { return gf::infinite_focus_enabled(); },
+        [](bool value) { return gf::set_infinite_focus_enabled(value); }},
     {Option::FastRun, "fast_run", Text::FastRun,
         [] { return gf::move_rate_available() && !gf::fast_run_pending(); },
         [] { return gf::fast_run_enabled(); }, [](bool value) { return gf::set_fast_run_enabled(value); }},
@@ -288,11 +295,26 @@ constexpr OptionSpec option_specs[]{
         cheat_features::available,
         [] { return cheat_features::toggle_enabled(cheat_features::Toggle::UnlockAll); },
         [](bool value) { return cheat_features::set_toggle(cheat_features::Toggle::UnlockAll, value); }},
+    // In-Game Cheats page: the game's built-in cheats as stackable toggles (src/builtin_cheats.cpp).
+    BUILTIN_CHEAT_TOGGLE(Option::CheatNoFallDamage, "cheat_no_fall_damage", Text::CheatNoFallDamage,
+        builtin_cheats::Toggle::NoFallDamage),
+    BUILTIN_CHEAT_TOGGLE(Option::CheatIncendiaryAmmo, "cheat_incendiary_ammo", Text::CheatIncendiaryAmmo,
+        builtin_cheats::Toggle::IncendiaryAmmo),
+    BUILTIN_CHEAT_TOGGLE(Option::CheatExplosiveShotgun, "cheat_explosive_shotgun", Text::CheatExplosiveShotgun,
+        builtin_cheats::Toggle::ExplosiveShotgun),
+    BUILTIN_CHEAT_FILTER(00, 0), BUILTIN_CHEAT_FILTER(01, 1), BUILTIN_CHEAT_FILTER(02, 2),
+    BUILTIN_CHEAT_FILTER(03, 3), BUILTIN_CHEAT_FILTER(04, 4), BUILTIN_CHEAT_FILTER(05, 5),
+    BUILTIN_CHEAT_FILTER(06, 6), BUILTIN_CHEAT_FILTER(07, 7), BUILTIN_CHEAT_FILTER(08, 8),
+    BUILTIN_CHEAT_FILTER(09, 9), BUILTIN_CHEAT_FILTER(10, 10), BUILTIN_CHEAT_FILTER(11, 11),
+    BUILTIN_CHEAT_FILTER(12, 12), BUILTIN_CHEAT_FILTER(13, 13), BUILTIN_CHEAT_FILTER(14, 14),
+    BUILTIN_CHEAT_FILTER(15, 15),
 };
 
 #undef TRAINER_TOGGLE
 #undef POLICY_TOGGLE
 #undef RANDOM_WORLD_TOGGLE
+#undef BUILTIN_CHEAT_TOGGLE
+#undef BUILTIN_CHEAT_FILTER
 
 constexpr bool option_specs_ordered() {
     if (std::size(option_specs) != static_cast<std::size_t>(Option::Count)) return false;
@@ -318,15 +340,15 @@ static_assert(!autostart_allowed(Option::GameSpeed));
 // Menu tabs in display order. Search results and jumps refer to tabs by this value.
 // Menu categories in display order (the sidebar rows). Search results and jumps refer to them by this value;
 // nothing persisted stores it.
-enum class MenuTab { Favorites, Player, Vehicle, Weapons, Teleport, World, Progress, Scripts, Settings, Count };
+enum class MenuTab { Favorites, Player, Vehicle, Weapons, InGameCheats, Teleport, World, Progress, Scripts, Settings, Count };
 
 constexpr Text menu_tab_labels[]{Text::FavoritesTab, Text::PlayerTab, Text::VehicleTab, Text::WeaponsTab,
-    Text::MapTab, Text::WorldTab, Text::AttributesTab, Text::ScriptsTab, Text::SettingsTab};
+    Text::InGameCheatsTab, Text::MapTab, Text::WorldTab, Text::AttributesTab, Text::ScriptsTab, Text::SettingsTab};
 static_assert(std::size(menu_tab_labels) == static_cast<std::size_t>(MenuTab::Count));
 
 // Tabs the search indexes, in result order. Favorites comes last so options keep their own tab.
-constexpr MenuTab searchable_tabs[]{MenuTab::Player, MenuTab::Vehicle, MenuTab::Weapons, MenuTab::Teleport,
-    MenuTab::World, MenuTab::Progress, MenuTab::Scripts, MenuTab::Settings, MenuTab::Favorites};
+constexpr MenuTab searchable_tabs[]{MenuTab::Player, MenuTab::Vehicle, MenuTab::Weapons, MenuTab::InGameCheats,
+    MenuTab::Teleport, MenuTab::World, MenuTab::Progress, MenuTab::Scripts, MenuTab::Settings, MenuTab::Favorites};
 
 constexpr std::size_t recent_search_limit = 8;
 
@@ -647,8 +669,6 @@ public:
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
-            // Infinite Focus switched by a Lua script: the hook belongs to this thread.
-            if (!focus_lock::apply_request()) game_features::report_status(Text::InfiniteFocusFailed);
             // Game speeds above 1x: the frame timer hook also belongs to this thread.
             if (!world_features::sync_time_scale_hook()) game_features::report_status(Text::GameSpeedFastFailed);
             // Fitness gain multipliers: the GetSkillTuning hook also belongs to this thread.
@@ -2099,7 +2119,7 @@ private:
         // Infinite focus is last: its note belongs right under it.
         option_grid({cell(Option::DisableSpecialAbility), cell(Option::DrunkEffect), cell(Option::FirstPerson),
             cell(Option::Invisible), cell(Option::InfiniteFocus)});
-        const bool focus_available = native_invoker::ready() && focus_lock::available();
+        const bool focus_available = game_features::infinite_focus_available();
         if (focus_available) help(text(Text::InfiniteFocusHelp));
         else {
             gap(ui_style::kSpaceXS);
@@ -2119,6 +2139,10 @@ private:
     void draw_player_people() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::PlayerPeopleSection));
+        if (trainer_features::ped_spawn_off()) {
+            ImGui::TextWrapped("%s", text(Text::PedSpawnOff));
+            group_gap();
+        }
         flow_begin();
         if (flow_button(text(Text::BringSecondaryPlayer), game_features::secondary_player_available()))
             game_features::bring_secondary_player(spawn_distance_);
@@ -2387,14 +2411,6 @@ private:
             player_progress::add_cash(cash_amount_);
     }
 
-    void draw_progress_cheats() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
-        section(text(Text::CheatsSection));
-        option_grid({cell(Option::CheatsKeepSavingAndProgress), cell(Option::CheatsUnlockBeforeStoryEnd),
-            cell(Option::CheatsUnlockAll)});
-        help(text(Text::CheatsHint));
-    }
-
     void draw_progress_tab() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         help(text(Text::ProgressHelp));
@@ -2407,7 +2423,6 @@ private:
         draw_progress_fitness();
         draw_progress_relationship();
         draw_progress_cash();
-        draw_progress_cheats();
     }
 
     // Vehicle browser: Favorites, Recent, All and the catalog's classes on the left, the matching
@@ -3075,6 +3090,131 @@ private:
         draw_weapons_remove();
     }
 
+    // A button for a one-shot in-game cheat, in the current flow. Disabled while the feature is unavailable
+    // or another player action is pending; the tooltip says why when the game's own cheat call is missing.
+    bool cheat_button(Text label, builtin_cheats::Action action) {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        const bool available = builtin_cheats::action_available(action);
+        const bool clicked = flow_button(text(label), available && !game_features::queue_busy());
+        cheat_call_tooltip(available);
+        if (clicked) builtin_cheats::run_action(action);
+        return clicked;
+    }
+
+    // Tooltip of a disabled cheat button whose reason is the game's cheat call (previous item).
+    void cheat_call_tooltip(bool available) {
+        if (!available && !builtin_cheats::game_cheats_available() &&
+            ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip))
+            ImGui::SetTooltip("%s", i18n::utf8(language_, Text::GameCheatNeedsCall));
+    }
+
+    void draw_cheats_player() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        using builtin_cheats::Action;
+        section(text(Text::CheatSecPlayer));
+        flow_begin();
+        cheat_button(Text::CheatCash, Action::Cash);
+        cheat_button(Text::CheatBodyArmor, Action::BodyArmor);
+        cheat_button(Text::CheatParachute, Action::Parachute);
+        cheat_button(Text::CheatRaiseWanted, Action::RaiseWanted);
+        cheat_button(Text::CheatRaiseHeat, Action::RaiseHeat);
+        group_gap();
+        option_grid({cell(Option::CheatNoFallDamage), cell(Option::InfiniteFocus), cell(Option::DrunkEffect)});
+    }
+
+    void draw_cheats_combat() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        using builtin_cheats::Action;
+        section(text(Text::CheatSecCombat));
+        flow_begin();
+        cheat_button(Text::CheatMaxAmmo, Action::MaxAmmo);
+        cheat_button(Text::CheatRocketLauncher, Action::RocketLauncher);
+        cheat_button(Text::CheatAllExplosives, Action::AllExplosiveWeapons);
+        group_gap();
+        option_grid({cell(Option::InfiniteAmmo), cell(Option::InfiniteAmmoClip), cell(Option::CheatIncendiaryAmmo),
+            cell(Option::CheatExplosiveShotgun)});
+    }
+
+    void draw_cheats_vehicle() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        section(text(Text::CheatSecVehicle));
+        flow_begin();
+        cheat_button(Text::CheatRepairVehicle, builtin_cheats::Action::RepairVehicle);
+        group_gap();
+        option_grid({cell(Option::Nitro)});
+    }
+
+    void draw_cheats_world() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        using builtin_cheats::Action;
+        section(text(Text::CheatSecWorld));
+        flow_begin();
+        cheat_button(Text::CheatTimeForward, Action::TimeForward);
+        cheat_button(Text::CheatTimeBack, Action::TimeBack);
+        cheat_button(Text::CheatCycleWeather, Action::CycleWeather);
+        cheat_button(Text::CheatClearWeather, Action::ClearWeather);
+        group_gap();
+        option_grid({cell(Option::ClockPause)});
+    }
+
+    void draw_cheats_filters() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        section(text(Text::CheatSecFilters));
+        std::vector<GridCell> cells;
+        for (int i = 0; i < builtin_cheats::kFilterCount; ++i)
+            cells.push_back(cell(static_cast<Option>(static_cast<int>(Option::CheatFilter00) + i)));
+        option_grid(cells);
+    }
+
+    void draw_cheats_spawn() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        section(text(Text::CheatSecSpawn));
+        const bool available = builtin_cheats::vehicle_available();
+        flow_begin();
+        for (std::size_t i = 0; i < builtin_cheats::kVehicleCheats.size(); ++i) {
+            const bool clicked = flow_button(builtin_cheats::kVehicleCheats[i].name,
+                available && !game_features::queue_busy());
+            cheat_call_tooltip(available);
+            if (clicked) builtin_cheats::spawn_vehicle(i);
+        }
+    }
+
+    // The four force and exploding cheats need a method that does not exist yet.
+    void draw_cheats_unavailable() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        section(text(Text::CheatSecUnavailable));
+        bool off = false; // Never changes: the boxes are disabled.
+        std::vector<GridCell> cells;
+        for (const auto label : {Text::CheatAttackForce, Text::CheatVehicleForce, Text::CheatExplodingBalls,
+                Text::CheatExplodingBottles})
+            cells.push_back(check_cell(text(label), &off, nullptr, false));
+        option_grid(cells);
+        help(text(Text::CheatUnavailableHint));
+    }
+
+    // The three button-combo options are drawn only here (they used to be on the Progress page too).
+    void draw_cheats_combo() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        section(text(Text::CheatSecCombo));
+        option_grid({cell(Option::CheatsKeepSavingAndProgress), cell(Option::CheatsUnlockBeforeStoryEnd),
+            cell(Option::CheatsUnlockAll)});
+        help(text(Text::CheatComboHint));
+        help(text(Text::CheatsHint));
+    }
+
+    void draw_in_game_cheats_tab() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        help(text(Text::InGameCheatsHint));
+        draw_cheats_player();
+        draw_cheats_combat();
+        draw_cheats_vehicle();
+        draw_cheats_world();
+        draw_cheats_filters();
+        draw_cheats_spawn();
+        draw_cheats_unavailable();
+        draw_cheats_combo();
+    }
+
     void draw_favorites_tab() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         draw_favorite_vehicles();
@@ -3206,6 +3346,7 @@ private:
         case MenuTab::Player: draw_player_tab(); break;
         case MenuTab::Vehicle: draw_vehicle_tab(); break;
         case MenuTab::Weapons: draw_weapons_tab(); break;
+        case MenuTab::InGameCheats: draw_in_game_cheats_tab(); break;
         case MenuTab::Teleport: draw_teleport_tab(); break;
         case MenuTab::World: draw_world_tab(); break;
         case MenuTab::Progress: draw_progress_tab(); break;

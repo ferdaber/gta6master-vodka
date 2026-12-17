@@ -82,7 +82,7 @@ inline void set_section(std::string_view label) {
 #define trainer_features shim_trainer_features
 #define fitness_features shim_fitness_features
 #define cheat_features shim_cheat_features
-#define focus_lock shim_focus_lock
+#define builtin_cheats shim_builtin_cheats
 #define vehicle_spawn shim_vehicle_spawn
 #define vehicle_paint shim_vehicle_paint
 #define world_features shim_world_features
@@ -122,7 +122,7 @@ constexpr const char* text_names[]{
 #include "../../src/translations.inc"
 #undef MESSAGE
 };
-constexpr const char* tab_names[]{"favorites", "player", "vehicle", "weapons", "teleport", "world", "progress",
+constexpr const char* tab_names[]{"favorites", "player", "vehicle", "weapons", "ingamecheats", "teleport", "world", "progress",
     "scripts", "settings"};
 static_assert(std::size(tab_names) == static_cast<std::size_t>(MenuTab::Count));
 constexpr const char* language_tags[]{"en", "zh-CN", "de", "fr", "es", "it", "pt-BR", "nl", "ja", "ar"};

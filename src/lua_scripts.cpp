@@ -1,6 +1,5 @@
 #include "lua_scripts.hpp"
 
-#include "focus_lock.hpp"
 #include "fitness_features.hpp"
 #include "game_features.hpp"
 #include "i18n.hpp"
@@ -909,8 +908,7 @@ int api_on_event(lua_State* state) {
 
 // Boolean trainer switches exposed to Lua by name. Every setter used here is safe to
 // call from the scheduler and render threads: each either stores an atomic or queues
-// its work for the game script thread. Infinite Focus, whose hook belongs to the menu
-// thread, is handed to that thread (focus_lock::request).
+// its work for the game script thread.
 struct TrainerOption {
     const char* name;
     bool (*available)();
@@ -1112,8 +1110,8 @@ constexpr TrainerOption kTrainerOptions[]{
         [](bool value) { return world_features::set_clock_hold(value, 0, 0); }, hold_clock},
     {"hold_weather", world_features::weather_hold_available, world_features::weather_hold_enabled,
         [](bool value) { return world_features::set_weather_hold_enabled(value, 0); }, hold_weather},
-    {"infinite_focus", [] { return native_invoker::ready() && focus_lock::available(); }, focus_lock::enabled,
-        [](bool value) { focus_lock::request(value); return true; }},
+    {"infinite_focus", game_features::infinite_focus_available, game_features::infinite_focus_enabled,
+        game_features::set_infinite_focus_enabled},
     {"disable_strength_decay", fitness_features::toggles_available,
         [] { return fitness_features::toggle_enabled(fitness_features::Toggle::DisableStrengthDecay); },
         [](bool value) { return fitness_features::set_toggle(fitness_features::Toggle::DisableStrengthDecay, value); }},
@@ -1172,13 +1170,10 @@ int api_trainer_set(lua_State* state) {
     if (!lua_isboolean(state, 2)) return api_error(state, "set expects an option name and a boolean");
     const bool value = lua_toboolean(state, 2) != 0;
     const bool has_values = !lua_isnoneornil(state, 3);
-    bool pending_target{};
-    const bool has_pending_target = option->name == std::string_view{"infinite_focus"} &&
-        focus_lock::request_pending(pending_target);
     // Skip requests that would not change anything, so scripts can reassert a state on
     // every tick without occupying the single shared player-action slot. New values for a
     // hold (another time or weather) are always applied.
-    if (option->enabled() == value && !has_pending_target && !(value && has_values)) {
+    if (option->enabled() == value && !(value && has_values)) {
         lua_pushboolean(state, true);
         return 1;
     }

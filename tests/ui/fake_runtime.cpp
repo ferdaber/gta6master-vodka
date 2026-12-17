@@ -27,8 +27,6 @@ Handler find_handler(std::uint64_t) noexcept { return g_ready ? &unused_handler 
 bool call_guarded(Handler, CallContext*, std::uint64_t) noexcept { return false; }
 std::uint32_t last_call_fault() noexcept { return 0; }
 
-ScriptThreadScope::ScriptThreadScope() noexcept = default;
-ScriptThreadScope::~ScriptThreadScope() = default;
 
 bool initialize() { return g_ready; }
 bool shutdown() { return true; }
@@ -37,7 +35,9 @@ bool ready() noexcept { return g_ready; }
 std::uintptr_t game_image_base() { return 0; }
 std::size_t handler_count() noexcept { return g_ready ? 6000 : 0; }
 std::wstring status() { return g_ready ? L"Ready" : L"Waiting for the game"; }
-std::uintptr_t find_script_thread_for_program(std::uint32_t) noexcept { return 0; }
+script_context::Selection find_script_context_for_programs(const std::uint32_t*, std::size_t) noexcept { return {}; }
+std::uintptr_t script_tls_block() noexcept { return 0; }
+bool script_tls_known() noexcept { return false; }
 bool queue(std::function<void()>) { return g_ready; }
 
 } // namespace native_invoker

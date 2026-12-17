@@ -37,6 +37,7 @@ Injete no `vodka.exe`, não no `vodka-launcher.exe`. Enquanto o menu está abert
 | Jogador | Modo deus, vida e colete, fôlego infinito, nível de procurado e nunca procurado, noclip, corrida rápida, invisibilidade, sem ragdoll, morte com um tiro, arma de teleporte |
 | Veículo | Gerar entre 329 modelos por categoria, com favoritos e recentes, pintura (cor primária e secundária), reparo e reparo automático, boost, nitro, pneus à prova de balas, combustível infinito, portas, luzes, extras |
 | Armas | Pegar e equipar armas, coleções de armas, recarga de munição e munição infinita |
+| Cheats do jogo | Os cheats do próprio jogo, combináveis: sem dano de queda, munição incendiária, escopeta explosiva, filtros de tela, dinheiro, colete, paraquedas, hora e clima, veículos de cheat |
 | Teletransporte | Teleporte para o waypoint e automático, locais salvos, coordenadas, desfazer teleporte |
 | Mundo | Hora e clima, velocidade do jogo (0.1x-2x), densidade de trânsito e pedestres, apagão, ações na área próxima |
 | Progresso | Níveis do personagem, perfil criminal, relacionamentos e dinheiro |

@@ -1,9 +1,11 @@
 #include "trainer_features.hpp"
 
 #include "fault_guard.hpp"
+#include "builtin_cheats.hpp"
 #include "game_features.hpp"
 #include "logger.hpp"
 #include "process_memory.hpp"
+#include "script_call.hpp"
 #include "vehicle_spawn.hpp"
 #include <Windows.h>
 #include <algorithm>
@@ -63,7 +65,10 @@ constexpr std::uint64_t delete_entity = 0x18DF83E9A16B15F6;
 constexpr std::uint64_t is_entity_a_ped = 0xD225B15A307E896E;
 constexpr std::uint64_t mod_add = 0xF8D9720AB9633C40, mod_remove = 0xBAF45734DD937C4E;
 constexpr std::uint64_t nitro_fill = 0xF8608BD96BB7A1E7;
-constexpr std::uint32_t nitro_category = 0xCF237743, nitro_part = 0x587B20F4;
+constexpr std::uint32_t nitro_part = 0x587B20F4;
+// Unlimited Nitrous, as the game's built-in cheat does it (script c3607fd5, f_0693a0 / f_068025 / f_068308).
+constexpr std::uint64_t has_nitro_capacity = 0xCAC43A3DF62352DD, nitro_state = 0xB45E11C68DBF9030,
+    vehicle_fuel_value = 0x27AF2B2CB362AC7B;
 constexpr std::uint64_t tracker_burst_check = 0x0522993D57192214;
 constexpr std::uint64_t tracker_tyre_fix = 0xE96DF8FD94B93678;
 constexpr std::uint32_t tracker_category = 0x8C570222;
@@ -147,10 +152,7 @@ struct TeleportUndo {
 } last_teleport;
 std::atomic<bool> has_teleport_undo{};
 struct Nitro {
-    Entity vehicle{};
-    std::uint32_t original{};
-    enum class Phase { Idle, Installing, Active, Restoring } phase{};
-    ULONGLONG submitted{};
+    Entity vehicle{};  // The vehicle the cheat's entry steps ran on; invalid while none.
 } nitro;
 
 template<class T> bool read(std::uintptr_t address, T& value) noexcept {
@@ -204,17 +206,6 @@ std::uintptr_t component(Entity guid, std::uintptr_t getter) noexcept {
         result = reinterpret_cast<std::uintptr_t (*)(std::uint32_t)>(game_image_base() + getter)(id);
     });
     return result;
-}
-bool vehicle_part(Entity guid, std::uint32_t category, std::uint32_t& part) noexcept {
-    const auto entity = resolve(guid);
-    std::uint32_t id{};
-    if (!read(entity ? entity + 0x9C : 0, id) || !component(guid, 0x04E681D0) ||
-        !executable(0x01244DC0)) return false;
-    return fault_guard::guarded([&] {
-        // Scarlett's accessor reads the part at +0x20, unlike the PS5 menu's +0x1C.
-        reinterpret_cast<void (*)(std::uint32_t*, std::uint32_t, std::uint32_t)>(
-            game_image_base() + 0x01244DC0)(&part, id, category);
-    });
 }
 enum class TrackerScan { Failed, Absent, Found, NotRemovable };
 struct TrackerPart { std::uint32_t id{}; bool removable{}; };
@@ -416,56 +407,32 @@ void tracker_tick(Ped ped, Entity vehicle) {
     invoke<void>(mod_remove, vehicle, tracker_removal.part);
     gta6master_log::write("Tracker removal retry sent. attempt=" + std::to_string(tracker_removal.attempts));
 }
+// Leaving the vehicle or switching off: the game's 0xB45E11C6(vehicle, true). The nitro part stays
+// installed, as in the game.
 void restore_nitro() {
-    if (nitro.phase == Nitro::Phase::Idle || nitro.phase == Nitro::Phase::Restoring) return;
-    if (!invoke<bool>(exists, nitro.vehicle) || nitro.original == nitro_part) { nitro = {}; return; }
-    invoke<void>(mod_remove, nitro.vehicle, nitro_part);
-    if (nitro.original) invoke<void>(mod_add, nitro.vehicle, nitro.original);
-    nitro.phase = Nitro::Phase::Restoring;
-    nitro.submitted = GetTickCount64();
-    gta6master_log::write("Original nitro part restoration requested.");
+    if (!nitro.vehicle.IsValid()) return;
+    if (invoke<bool>(exists, nitro.vehicle)) invoke<void>(nitro_state, nitro.vehicle, true);
+    gta6master_log::write("Unlimited Nitrous released the vehicle.");
+    nitro = {};
 }
 void nitro_tick(Entity vehicle) {
-    auto& wanted = desired[static_cast<std::size_t>(Toggle::Nitro)];
-    const auto now = GetTickCount64();
-    if (!wanted.load() || !(nitro.vehicle == vehicle)) restore_nitro();
-    if (nitro.phase == Nitro::Phase::Restoring) {
-        std::uint32_t actual{};
-        if (!invoke<bool>(exists, nitro.vehicle) ||
-            (now - nitro.submitted >= 100 && vehicle_part(nitro.vehicle, nitro_category, actual) && actual == nitro.original)) {
-            nitro = {};
-        } else if (now - nitro.submitted > 5000) {
-            gta6master_log::write("Nitro part restoration could not be confirmed; no retry submitted.");
-            game_features::report_status(Text::NitroFailed);
-            wanted.store(false);
-            nitro = {};
-        }
+    const bool wanted = desired[static_cast<std::size_t>(Toggle::Nitro)].load();
+    const bool present = vehicle.IsValid() && invoke<bool>(exists, vehicle);
+    if (nitro.vehicle.IsValid() && (!wanted || !present || !(nitro.vehicle == vehicle))) restore_nitro();
+    if (!wanted || !present) return;
+    if (!nitro.vehicle.IsValid()) {
+        // Entering a vehicle: the spec's steps 2a-2d.
+        if (!invoke<bool>(has_nitro_capacity, vehicle)) invoke<void>(mod_add, vehicle, nitro_part);
+        invoke<void>(nitro_fill, vehicle, 1.0f);
+        invoke<void>(nitro_state, vehicle, false);
+        invoke<void>(vehicle_fuel_value, vehicle, 1.0f);
+        nitro.vehicle = vehicle;
+        gta6master_log::write("Unlimited Nitrous applied to the current vehicle.");
+        game_features::report_status(Text::NitroApplied);
         return;
     }
-    if (!wanted.load() || !vehicle.IsValid() || !invoke<bool>(exists, vehicle)) return;
-    if (nitro.phase == Nitro::Phase::Idle) {
-        std::uint32_t original{};
-        if (!vehicle_part(vehicle, nitro_category, original)) return;
-        nitro = {vehicle, original, Nitro::Phase::Installing, now};
-        if (original != nitro_part) {
-            if (original) invoke<void>(mod_remove, vehicle, original);
-            invoke<void>(mod_add, vehicle, nitro_part);
-        }
-        game_features::report_status(Text::NitroPending);
-    }
-    std::uint32_t actual{};
-    if (vehicle_part(vehicle, nitro_category, actual) && actual == nitro_part) {
-        if (nitro.phase == Nitro::Phase::Installing) {
-            nitro.phase = Nitro::Phase::Active;
-            game_features::report_status(Text::NitroApplied);
-        }
-        // Verified handler 0x04A907B0 -> worker 0x04AA0F10: current = capacity * ratio.
-        invoke<void>(nitro_fill, vehicle, 1.0f);
-    } else if (nitro.phase == Nitro::Phase::Active || now - nitro.submitted > 5000) {
-        wanted.store(false);
-        restore_nitro();
-        game_features::report_status(Text::NitroFailed);
-    }
+    // Verified handler 0x04A907B0 -> worker 0x04AA0F10: current = capacity * ratio.
+    invoke<void>(nitro_fill, vehicle, 1.0f);
 }
 void restore_one(Toggle feature) {
     auto& state = applied[static_cast<std::size_t>(feature)];
@@ -567,7 +534,62 @@ void release_ped_spawn_model() noexcept {
     ped_spawn_work = {};
     ped_spawn_pending_state.store(false, std::memory_order_release);
 }
+// Person spawning is switched off: CREATE_PED crashes the game (in-game test, 21:48:30, fault at RVA
+// 0x0192D41A reading 0x148, then the deliberate crash at 0x029E0880 thirty seconds later). The
+// native at 0x0192D3C0 asks the active thread for its current program (vtable +0x20 = 0x03DD2E0,
+// which walks the frames from thread+0x48 and returns [frame+8]) and looks up a type index in that
+// program's type table (+0x144/+0x148). A borrowed thread with no script call on it has no
+// program, and the type index is a later CREATE_PED argument (handler 0x04BC8DC0 reads [args+0x60])
+// that we leave at 0. A real fix needs a real script frame of the right program AND that index;
+// only the story script e8bbb61c255327b4_48391b87 calls this native (3 uses). Until then no path
+// may reach CREATE_PED: spawn_ped, spawn_player_clone, begin_ped_spawn and ped_spawn_tick all stop
+// at this switch (Lua and the menu only call those). Deleting stays in place; with spawning off
+// there is nothing tracked to delete.
+constexpr bool kPedSpawnEnabled = false;
+enum class FrameResult { Ok, Refused, Faulted };
+// CREATE_PED and DELETE_ENTITY allocate script objects (heap at TLS+0x1470, null in our hook) and
+// register with the running script (they read the active thread's context id through RVA
+// 0x04F61F00 and look it up in the Ped's script list), so they run inside a story-domain scope
+// with a thread borrowed from the main story context. The same context creates and deletes, so the
+// Ped's owner id matches on delete. Model loading and waiting never happen inside it. A fault
+// blocks all spawning for the session: the handler left the engine mutex held (see CLAUDE.md).
+template <typename Body>
+FrameResult in_story_frame(const char* what, Body& body) {
+    if (!script_call::available()) {
+        gta6master_log::write(std::string(what) + ": script_call is not available, so no script thread can be borrowed.");
+        return FrameResult::Refused;
+    }
+    const auto selection = native_invoker::find_script_context_for_programs(
+        {builtin_cheats::kCheatsProgramHash, builtin_cheats::kGamemodesProgramHash});
+    if (!selection.context) {
+        gta6master_log::write(std::string(what) + ": the main story script context was not found.");
+        return FrameResult::Refused;
+    }
+    const auto result = script_call::invoke_scope(selection.context, what, body);
+    if (result == script_call::Result::Ok) return FrameResult::Ok;
+    if (result == script_call::Result::BodyFaulted) {
+        ped_spawn_faulted_state.store(true, std::memory_order_release);
+        gta6master_log::write(std::string(what) + " faulted inside the game (native hash CREATE_PED=0xC3A8018F37C83A00 "
+            "DELETE_ENTITY=0x18DF83E9A16B15F6, see the scope line above for stage and code). Person spawning "
+            "is blocked until the game restarts.");
+        return FrameResult::Faulted;
+    }
+    gta6master_log::write(std::string(what) + ": the script scope was refused: " + script_call::describe(result));
+    return FrameResult::Refused;
+}
+// Deletes the Peds inside one scope. Faulted only when the delete Native faulted.
+FrameResult delete_in_frame(const std::vector<Ped>& peds, const char* what) {
+    auto body = [&peds]() noexcept -> bool {
+        for (const auto ped : peds) {
+            invoke<void>(delete_entity, ped);
+            if (native_invoker::last_call_fault() != 0) return false;
+        }
+        return true;
+    };
+    return in_story_frame(what, body);
+}
 Text begin_ped_spawn(std::uint64_t model, Ped ped) {
+    if (!kPedSpawnEnabled) return Text::PedSpawnOff;
     if (ped_spawn_faulted_state.load(std::memory_order_acquire)) return Text::PedSpawnFaulted;
     if (ped_spawn_pending_state.load(std::memory_order_acquire) || ped_spawn_work.active)
         return Text::PedSpawnBusy;
@@ -594,14 +616,14 @@ void remove_tracked_peds() noexcept {
     std::vector<Ped> remaining;
     remaining.reserve(spawned_peds.size());
     std::size_t removed{};
-    // The Peds belong to the script thread that created them; delete them from a script context.
-    native_invoker::ScriptThreadScope script;
+    // The Peds belong to the story script context that created them; delete them from it.
+    std::vector<Ped> present;
     for (const auto ped : spawned_peds) {
-        if (!invoke<bool>(exists, ped)) {
-            ++removed;
-            continue;
-        }
-        invoke<void>(delete_entity, ped);
+        if (invoke<bool>(exists, ped)) present.push_back(ped);
+        else ++removed;
+    }
+    if (!present.empty()) delete_in_frame(present, "Delete spawned Peds");
+    for (const auto ped : present) {
         if (invoke<bool>(exists, ped)) remaining.push_back(ped);
         else ++removed;
     }
@@ -611,6 +633,10 @@ void remove_tracked_peds() noexcept {
         ", still present=" + std::to_string(spawned_peds.size()));
 }
 void ped_spawn_tick() {
+    if (!kPedSpawnEnabled) {
+        if (ped_spawn_work.active) release_ped_spawn_model();
+        return;
+    }
     if (!ped_spawn_work.active) return;
     const auto now = GetTickCount64();
     if (!(invoke<Ped>(player, 0) == ped_spawn_work.player) || !invoke<bool>(exists, ped_spawn_work.player)) {
@@ -637,21 +663,19 @@ void ped_spawn_tick() {
         gta6master_log::write(details);
     }
     Ped ped{};
-    std::uint32_t create_fault{};
-    {
-        // CREATE_PED registers the Ped with the active script thread; outside one it faults.
-        native_invoker::ScriptThreadScope script;
-        if (!script.active()) {
-            release_ped_spawn_model();
-            game_features::report_status(Text::PedSpawnNoScriptThread);
-            return;
-        }
-        gta6master_log::write("CREATE_PED runs as script thread " + std::to_string(script.thread_id()) + ".");
+    // Only the Native runs inside the scope; the Ped is checked and the model released outside it.
+    auto create_body = [&]() noexcept -> bool {
         ped = invoke<Ped>(create_ped, static_cast<std::uint64_t>(model),
             ped_spawn_work.position, ped_spawn_work.heading);
-        create_fault = native_invoker::last_call_fault();
+        return native_invoker::last_call_fault() == 0;
+    };
+    const auto created = in_story_frame("CREATE_PED", create_body);
+    if (created == FrameResult::Refused) {
+        release_ped_spawn_model();
+        game_features::report_status(Text::PedSpawnNoScriptThread);
+        return;
     }
-    if (create_fault) {
+    if (created == FrameResult::Faulted) {
         ped_spawn_faulted_state.store(true, std::memory_order_release);
         ped_spawn_work = {};
         ped_spawn_pending_state.store(false, std::memory_order_release);
@@ -667,10 +691,7 @@ void ped_spawn_tick() {
         return;
     }
     if (!invoke<bool>(is_entity_a_ped, ped)) {
-        {
-            native_invoker::ScriptThreadScope script;
-            invoke<void>(delete_entity, ped);
-        }
+        delete_in_frame({ped}, "Delete mistyped Ped");
         gta6master_log::write("CREATE_PED returned an entity that failed the Ped-type check. model=" +
             std::to_string(model) + ", deleted=" +
             (invoke<bool>(exists, ped) ? "not confirmed" : "yes"));
@@ -937,8 +958,8 @@ bool available(Toggle feature) noexcept {
             tracker_burst_check, tracker_tyre_fix});
     case Toggle::Noclip: return handlers({current_vehicle, freeze, is_frozen, collision, collision_disabled,
         velocity, coordinates, move, heading_get, camera_rotation});
-    case Toggle::Nitro: return handlers({current_vehicle, mod_add, mod_remove, nitro_fill}) &&
-        executable(0x007BA630) && executable(0x04E681D0) && executable(0x01244DC0);
+    case Toggle::Nitro: return handlers({player, exists, current_vehicle, mod_add, nitro_fill, has_nitro_capacity,
+        nitro_state, vehicle_fuel_value}) && executable(0x007BA630) && executable(0x04E681D0);
     default: return false;
     }
 }
@@ -953,8 +974,8 @@ bool set_enabled(Toggle feature, bool value) {
         desired[index].store(value);
         if (!value) restore_one(feature);
         tick();
-        if (feature == Toggle::Nitro) return value ? (!desired[index].load() ? Text::NitroFailed :
-            nitro.phase == Nitro::Phase::Active ? Text::NitroApplied : Text::NitroPending) : Text::VehicleActionSent;
+        if (feature == Toggle::Nitro) return value ? (nitro.vehicle.IsValid() ? Text::NitroApplied : Text::NitroPending) :
+            Text::VehicleActionSent;
         if (feature == Toggle::Noclip && value)
             return applied[index].active ? Text::NoclipEnabled : Text::NoclipWaiting;
         if (feature == Toggle::InfiniteBreath && value)
@@ -1013,7 +1034,9 @@ bool remove_vehicle_tracker() {
         return Text::TrackerPending;
     });
 }
+bool ped_spawn_off() noexcept { return !kPedSpawnEnabled; }
 bool ped_spawn_available() noexcept {
+    if (!kPedSpawnEnabled) return false;
     return handlers({player, exists, coordinates, heading_get, model_is_ped, model_request,
         model_loaded, model_release, create_ped, delete_entity, is_entity_a_ped});
 }
@@ -1027,6 +1050,10 @@ std::size_t spawned_ped_count() noexcept {
     return spawned_ped_count_state.load(std::memory_order_acquire);
 }
 bool spawn_ped(std::string_view model_key_hex) {
+    if (!kPedSpawnEnabled) {
+        game_features::report_status(Text::PedSpawnOff);
+        return false;
+    }
     std::uint64_t model{};
     if (!parse_model_key(model_key_hex, model)) {
         game_features::report_status(Text::PedSpawnInvalidModelKey);
@@ -1046,6 +1073,10 @@ bool spawn_player_clone_available() noexcept {
     return ped_spawn_available() && handlers({model_get});
 }
 bool spawn_player_clone() {
+    if (!kPedSpawnEnabled) {
+        game_features::report_status(Text::PedSpawnOff);
+        return false;
+    }
     if (ped_spawn_blocked()) {
         game_features::report_status(Text::PedSpawnFaulted);
         return false;
@@ -1103,7 +1134,7 @@ void tick() {
 
     bool needed = false;
     for (std::size_t i = 0; i < count; ++i) needed |= desired[i].load() || applied[i].active;
-    needed |= nitro.phase != Nitro::Phase::Idle;
+    needed |= nitro.vehicle.IsValid();
     needed |= tracker_is_pending.load(std::memory_order_acquire);
     if (!needed) return;
     if (!ped.IsValid()) ped = invoke<Ped>(player, 0);

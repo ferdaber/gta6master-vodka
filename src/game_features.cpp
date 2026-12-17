@@ -11,6 +11,9 @@
 #include "vehicle_paint.hpp"
 #include "fitness_features.hpp"
 #include "cheat_features.hpp"
+#include "builtin_cheats.hpp"
+#include "group_members.hpp"
+#include "script_call.hpp"
 
 #include <Windows.h>
 
@@ -83,7 +86,11 @@ constexpr std::uint64_t kClearTimecycleModifier = 0x29CB6E04F1C0B50D;
 constexpr std::uint64_t kSetTimecycleModifierStrength = 0x3AB3C0C80248B363;
 constexpr std::uint64_t kSkipRadioForward = 0x71D163DA92244226;
 constexpr std::uint64_t kSetAllRandomPedsFleeThisFrame = 0xD0E214F52A3E6759;
-constexpr std::uint64_t kShakeGameplayCam = 0xAFADFAD6264CE4B9;
+// Drunk, as the game's built-in Drunk cheat does it (script c3607fd5, f_072f6b / f_069327).
+constexpr std::uint64_t kDrunkPrepare = 0xD7FEAF17C2AFD118;
+constexpr std::uint64_t kGetGroupMembers = 0xABF64623D443A26C;
+constexpr std::uint64_t kClearDrunk = 0x11F9F41C1A1C8E20;
+constexpr int kMaxGroupMembers = 64;  // upper bound on companions copied out
 constexpr std::uint64_t kSetPedDrunkness = 0xA4FB052CBF9330AA;
 constexpr std::uint64_t kFirstPersonCameraMode = 0xF800DCFF50A3EC2B;
 constexpr std::uint64_t kIsFirstPersonCameraMode = 0x6BA55EF6A2A154F5;
@@ -104,6 +111,13 @@ constexpr std::uint64_t kRefillAmmoInCurrentPedWeapon = 0x543FAA0BF5D54848;
 constexpr std::uint64_t kGetBestPedWeapon = 0x7477751D7B7C1671;
 constexpr std::uint64_t kGetMaxAmmoInClip = 0x15769D055C723003;
 constexpr std::uint64_t kSetAmmoInClip = 0x29A34B68232D56CB;
+// The clip top-up the built-in Infinite Ammo / No Reload cheats run first (script c3607fd5).
+constexpr std::uint64_t kGetWeaponAmmoItem = 0xCD94608B80152C74;
+constexpr std::uint64_t kGetPedAmmoByType = 0xAA86B93EC62DDFCE;
+constexpr std::uint32_t kCheatAmmoTag = 0x4EB1D11A;
+// Unlimited Focus, as the game's built-in cheat does it (script c3607fd5, f_040f99): the Native
+// (ped, slot, bool) for slots 0 and 1. Not yet tried in the running game.
+constexpr std::uint64_t kSetFocusSlot = 0x4FA3C27CD75EC409;
 constexpr std::uint64_t kMakePedDropWeapon = 0x1AFD2C98310B39A2;
 constexpr std::uint64_t kRemoveAllPedAmmo = 0x14344DEBE47C3F21;
 constexpr std::uint64_t kHidePedWeapons = 0x21C39C1303337791;
@@ -276,6 +290,9 @@ ULONGLONG g_vehicle_burnout_last_apply{};
 std::atomic<bool> g_infinite_ammo_enabled{};
 native_invoker::Ped g_infinite_ammo_ped{};
 ULONGLONG g_infinite_ammo_last_apply{};
+std::atomic<bool> g_infinite_focus_enabled{};
+native_invoker::Ped g_infinite_focus_ped{};
+ULONGLONG g_infinite_focus_last_apply{};
 std::atomic<bool> g_reference_infinite_ammo_enabled{};
 native_invoker::Ped g_reference_infinite_ammo_ped{};
 ULONGLONG g_reference_infinite_ammo_last_apply{};
@@ -381,15 +398,127 @@ void apply_player_policies() noexcept {
     }
 }
 
-void apply_drunk_effect(native_invoker::Ped ped, bool enabled) noexcept {
-    native_invoker::invoke<void>(kStopGameplayCamShaking, enabled);
-    if (enabled)
-        native_invoker::invoke<void>(kShakeGameplayCam, std::uint32_t{0x38208C89}, 1.0f);
-    native_invoker::invoke<void>(kSetPedDrunkness, ped, enabled, 1.0f);
+// 0xABF64623D443A26C(ped, &array) does not fill a buffer: `array` is one reference to a game-managed
+// script array. The Native (worker 0x02145B10) allocates the array into it when it is null and
+// returns the count; the members are 16-byte handles (layout and copying: group_members.hpp).
+// The allocation goes through the script heap of the current domain (RVA 0x0068F130 with the heap
+// from TLS+0x1470, read at 0x051A4311..0x051A434D), which is null in our UpdateAll hook where no
+// domain is selected: the first version faulted there, unwound out of the Native's own recursive
+// mutex (acquired at the start of the Native, released after the worker returns) and froze the
+// game. So it runs only inside script_call::invoke_scope (story domain + VM lock, no script
+// thread), the handles are copied out before the lock is released, a fault disables it for the
+// session, and the companion list is cached and refreshed at most every 500 ms.
+static_assert(sizeof(native_invoker::Entity) == 16);
+using GroupRoster = group_members::Roster<native_invoker::Entity, native_invoker::Ped, kMaxGroupMembers>;
+GroupRoster g_group_roster;
+bool g_group_unavailable_logged = false;
+
+bool read_game_memory(std::uintptr_t address, void* out, std::size_t size) noexcept {
+    return process_memory::read(address, {static_cast<char*>(out), size}) == nullptr;
+}
+
+// One scope: the Native and the copy of the handles, nothing else. Runs under the VM lock.
+group_members::Fetch fetch_group_members(native_invoker::Ped ped, native_invoker::Entity (&members)[kMaxGroupMembers],
+                                         std::int32_t& count) noexcept {
+    struct Probe {
+        native_invoker::Ped ped;
+        native_invoker::Entity* members;
+        std::int32_t count;
+        bool ran;
+        bool faulted;
+    } probe{ped, members, 0, false, false};
+    auto body = [&probe]() noexcept -> bool {
+        if (!native_invoker::find_handler(kGetGroupMembers)) return true;
+        probe.ran = true;
+        std::uintptr_t array = 0;
+        const auto reported = native_invoker::invoke<std::int32_t>(kGetGroupMembers, probe.ped, &array);
+        // The invoker guards the call itself and reports a fault only through this.
+        if (native_invoker::last_call_fault() != 0) { probe.faulted = true; return false; }
+        probe.count = group_members::copy_members<native_invoker::Entity>(read_game_memory, array, reported,
+                                                                          probe.members, kMaxGroupMembers);
+        return true;
+    };
+    const auto result = script_call::invoke_scope("Drunk", body);
+    if (result == script_call::Result::BodyFaulted || (result == script_call::Result::Ok && probe.faulted))
+        return group_members::Fetch::Faulted;
+    if (result != script_call::Result::Ok || !probe.ran) return group_members::Fetch::Failed;
+    count = probe.count;
+    return group_members::Fetch::Ok;
+}
+
+// The companions of `ped`, from the cache (refreshed at most every 500 ms, at once for another ped or
+// when `force`). 0 when the list is unavailable: the effect then applies to the player only.
+std::int32_t read_group_members(native_invoker::Ped ped, native_invoker::Entity (&members)[kMaxGroupMembers],
+                                bool force) noexcept {
+    group_members::Event event{};
+    const auto count = g_group_roster.get(ped, GetTickCount64(), force,
+        [ped](auto& list, std::int32_t& n) noexcept { return fetch_group_members(ped, list, n); }, members, event);
+    if (event == group_members::Event::BecameDead) {
+        gta6master_log::write("Drunk: the companion list Native faulted inside the script scope. It will not be called "
+                              "again this session; Drunk now applies to the player only.");
+    } else if (event == group_members::Event::Failed && !g_group_unavailable_logged) {
+        g_group_unavailable_logged = true;
+        gta6master_log::write("Drunk: the companion list is unavailable (the script scope was refused, see the "
+                              "script_call line before this). Drunk applies to the player only; retrying every 10 s.");
+    }
+    return count;
+}
+
+// The ped and its companions. `prepare` is the game's one-time enable call. Returns the number of
+// companions it was applied to.
+std::int32_t drunk_apply(native_invoker::Ped ped, bool prepare, bool force_roster = false) noexcept {
+    native_invoker::Entity members[kMaxGroupMembers]{};
+    const auto count = read_group_members(ped, members, force_roster || prepare);
+    if (prepare) native_invoker::invoke<void>(kDrunkPrepare, ped, 1.0f, 1.0f);
+    native_invoker::invoke<void>(kSetPedDrunkness, ped, true, 1.0f);
+    std::int32_t applied = 0;
+    for (std::int32_t i = 0; i < count; ++i) {
+        if (!members[i].IsValid() || !native_invoker::invoke<bool>(kDoesEntityExist, members[i])) continue;
+        if (prepare) native_invoker::invoke<void>(kDrunkPrepare, members[i], 1.0f, 1.0f);
+        native_invoker::invoke<void>(kSetPedDrunkness, members[i], true, 1.0f);
+        ++applied;
+    }
+    return applied;
+}
+
+// Clears the effect on the ped and on the companions it was applied to (the cached list: no Native
+// that allocates runs here, also not at shutdown).
+void drunk_clear(native_invoker::Ped ped) noexcept {
+    native_invoker::Entity members[kMaxGroupMembers]{};
+    const auto count = g_group_roster.peek(ped, members);
+    native_invoker::invoke<void>(kClearDrunk, ped);
+    for (std::int32_t i = 0; i < count; ++i)
+        if (members[i].IsValid() && native_invoker::invoke<bool>(kDoesEntityExist, members[i]))
+            native_invoker::invoke<void>(kClearDrunk, members[i]);
 }
 
 bool owns_weapon(native_invoker::Ped ped, std::uint32_t weapon) noexcept {
     return native_invoker::invoke<bool>(kHasPedGotWeapon, ped, weapon, std::int32_t{0}, false);
+}
+
+bool read_current_weapon(native_invoker::Ped ped, std::uint32_t& weapon) noexcept;
+
+// Enable: slot 0 then slot 1. Disable: slot 1 then slot 0.
+void focus_apply(native_invoker::Ped ped, bool on) noexcept {
+    if (on) {
+        native_invoker::invoke<void>(kSetFocusSlot, ped, std::int32_t{0}, true);
+        native_invoker::invoke<void>(kSetFocusSlot, ped, std::int32_t{1}, true);
+    } else {
+        native_invoker::invoke<void>(kSetFocusSlot, ped, std::int32_t{1}, false);
+        native_invoker::invoke<void>(kSetFocusSlot, ped, std::int32_t{0}, false);
+    }
+}
+
+// If the held weapon's ammo is below its clip size, raises it to the clip size (the game's own
+// step before it sets the infinite-ammo flag).
+void ammo_clip_top_up(native_invoker::Ped ped) noexcept {
+    std::uint32_t weapon = 0;
+    if (!read_current_weapon(ped, weapon) || weapon == 0) return;
+    const auto ammo_item = native_invoker::invoke<std::uint32_t>(kGetWeaponAmmoItem, ped, weapon);
+    if (ammo_item == 0) return;
+    const auto clip = native_invoker::invoke<std::int32_t>(kGetMaxAmmoInClip, ped, weapon);
+    const auto have = native_invoker::invoke<std::int32_t>(kGetPedAmmoByType, ped, ammo_item);
+    if (have < clip) native_invoker::invoke<void>(kSetPedAmmoByType, ped, ammo_item, clip, kCheatAmmoTag);
 }
 
 bool read_current_weapon(native_invoker::Ped ped, std::uint32_t& weapon) noexcept {
@@ -794,6 +923,7 @@ void tick() {
     player_progress::tick();
     fitness_features::tick();
     cheat_features::tick();
+    builtin_cheats::tick();
     trainer_features::tick();
     tick_shooting_modifiers();
     if (g_auto_waypoint_reset_requested.exchange(false, std::memory_order_acq_rel)) {
@@ -897,12 +1027,16 @@ void tick() {
             g_auto_walk_next_apply.store(now + 750, std::memory_order_release);
         }
     }
-    if (g_drunk_effect_enabled.load(std::memory_order_acquire)) {
+    // Drunk is re-asserted every tick on the current ped and its companions, as the game does.
+    if (!g_stopping && g_drunk_effect_enabled.load(std::memory_order_acquire)) {
         const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
-        if (ped.IsValid() && native_invoker::invoke<bool>(kDoesEntityExist, ped) && !(ped == g_drunk_effect_ped)) {
-            if (g_drunk_effect_ped.IsValid() && native_invoker::invoke<bool>(kDoesEntityExist, g_drunk_effect_ped))
-                apply_drunk_effect(g_drunk_effect_ped, false);
-            apply_drunk_effect(ped, true);
+        const bool ped_ok = ped.IsValid() && native_invoker::invoke<bool>(kDoesEntityExist, ped);
+        if (g_drunk_effect_ped.IsValid() && !(ped_ok && ped == g_drunk_effect_ped)) {
+            if (native_invoker::invoke<bool>(kDoesEntityExist, g_drunk_effect_ped)) drunk_clear(g_drunk_effect_ped);
+            g_drunk_effect_ped = {};
+        }
+        if (ped_ok) {
+            drunk_apply(ped, !(ped == g_drunk_effect_ped));
             g_drunk_effect_ped = ped;
         }
     }
@@ -1015,9 +1149,27 @@ void tick() {
             if (g_infinite_ammo_ped.IsValid() && !(current_ped == g_infinite_ammo_ped) &&
                 native_invoker::invoke<bool>(kDoesEntityExist, g_infinite_ammo_ped))
                 native_invoker::invoke<void>(kSetInfiniteAmmo, g_infinite_ammo_ped, false);
+            if (!(current_ped == g_infinite_ammo_ped)) ammo_clip_top_up(current_ped);
             native_invoker::invoke<void>(kSetInfiniteAmmo, current_ped, true);
             g_infinite_ammo_ped = current_ped;
             g_infinite_ammo_last_apply = now;
+        }
+    }
+    if (!g_stopping && g_infinite_focus_enabled.load(std::memory_order_acquire)) {
+        const auto current_ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
+        const auto now = GetTickCount64();
+        if (!current_ped.IsValid() || !native_invoker::invoke<bool>(kDoesEntityExist, current_ped)) {
+            if (g_infinite_focus_ped.IsValid() &&
+                native_invoker::invoke<bool>(kDoesEntityExist, g_infinite_focus_ped))
+                focus_apply(g_infinite_focus_ped, false);
+            g_infinite_focus_ped = {};
+        } else if (!(current_ped == g_infinite_focus_ped) || now - g_infinite_focus_last_apply >= 750) {
+            if (g_infinite_focus_ped.IsValid() && !(current_ped == g_infinite_focus_ped) &&
+                native_invoker::invoke<bool>(kDoesEntityExist, g_infinite_focus_ped))
+                focus_apply(g_infinite_focus_ped, false);
+            focus_apply(current_ped, true);
+            g_infinite_focus_ped = current_ped;
+            g_infinite_focus_last_apply = now;
         }
     }
     if (!g_stopping && g_reference_infinite_ammo_enabled.load(std::memory_order_acquire)) {
@@ -1033,6 +1185,7 @@ void tick() {
             if (g_reference_infinite_ammo_ped.IsValid() && !(current_ped == g_reference_infinite_ammo_ped) &&
                 native_invoker::invoke<bool>(kDoesEntityExist, g_reference_infinite_ammo_ped))
                 native_invoker::invoke<void>(kReferenceInfiniteAmmo, g_reference_infinite_ammo_ped, false);
+            if (!(current_ped == g_reference_infinite_ammo_ped)) ammo_clip_top_up(current_ped);
             native_invoker::invoke<void>(kReferenceInfiniteAmmo, current_ped, true);
             g_reference_infinite_ammo_ped = current_ped;
             g_reference_infinite_ammo_last_apply = now;
@@ -1180,6 +1333,17 @@ bool shutdown() {
                 native_invoker::invoke<void>(kSetInfiniteAmmo, g_infinite_ammo_ped, false);
         }
         g_infinite_ammo_ped = {};
+        if (g_infinite_focus_enabled.exchange(false, std::memory_order_acq_rel)) {
+            const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
+            if (native_invoker::find_handler(kSetFocusSlot) && native_invoker::find_handler(kDoesEntityExist)) {
+                if (ped.IsValid() && native_invoker::invoke<bool>(kDoesEntityExist, ped)) focus_apply(ped, false);
+                if (g_infinite_focus_ped.IsValid() && !(ped == g_infinite_focus_ped) &&
+                    native_invoker::invoke<bool>(kDoesEntityExist, g_infinite_focus_ped))
+                    focus_apply(g_infinite_focus_ped, false);
+            }
+        }
+        g_infinite_focus_ped = {};
+        g_infinite_focus_last_apply = 0;
         g_reference_infinite_ammo_enabled.store(false, std::memory_order_release);
         if (g_reference_infinite_ammo_ped.IsValid() && native_invoker::find_handler(kDoesEntityExist) &&
             native_invoker::find_handler(kReferenceInfiniteAmmo) &&
@@ -1204,11 +1368,9 @@ bool shutdown() {
         g_keep_vitals_last_apply = 0;
         g_random_peds_flee_enabled.store(false, std::memory_order_release);
         g_drunk_effect_enabled.store(false, std::memory_order_release);
-        if (g_drunk_effect_ped.IsValid() && native_invoker::find_handler(kDoesEntityExist) &&
-            native_invoker::find_handler(kStopGameplayCamShaking) && native_invoker::find_handler(kShakeGameplayCam) &&
-            native_invoker::find_handler(kSetPedDrunkness) &&
+        if (g_drunk_effect_ped.IsValid() && drunk_effect_available() &&
             native_invoker::invoke<bool>(kDoesEntityExist, g_drunk_effect_ped))
-            apply_drunk_effect(g_drunk_effect_ped, false);
+            drunk_clear(g_drunk_effect_ped);
         g_drunk_effect_ped = {};
         if (g_first_person_enabled.exchange(false, std::memory_order_acq_rel) &&
             native_invoker::find_handler(kFirstPersonCameraMode))
@@ -1227,6 +1389,7 @@ bool shutdown() {
         player_progress::shutdown();
         fitness_features::shutdown();
         cheat_features::shutdown();
+        builtin_cheats::shutdown();
         g_weapon_acquisition.reset();
         g_weapon_acquisition_pending.store(false, std::memory_order_release);
         g_weapon_collection_scan = {};
@@ -1622,7 +1785,8 @@ bool reset_stamina_modifiers() {
 }
 
 bool infinite_ammo_available() noexcept {
-    return handlers_available({kGetPlayerPed, kDoesEntityExist, kSetInfiniteAmmo});
+    return handlers_available({kGetPlayerPed, kDoesEntityExist, kSetInfiniteAmmo, kGetCurrentPedWeapon,
+        kGetWeaponAmmoItem, kGetMaxAmmoInClip, kGetPedAmmoByType, kSetPedAmmoByType});
 }
 
 bool infinite_ammo_enabled() noexcept { return g_infinite_ammo_enabled.load(); }
@@ -1640,6 +1804,7 @@ bool set_infinite_ammo(bool enabled) {
             if (g_infinite_ammo_ped.IsValid() && !(current_ped == g_infinite_ammo_ped) &&
                 native_invoker::invoke<bool>(kDoesEntityExist, g_infinite_ammo_ped))
                 native_invoker::invoke<void>(kSetInfiniteAmmo, g_infinite_ammo_ped, false);
+            ammo_clip_top_up(current_ped);
             native_invoker::invoke<void>(kSetInfiniteAmmo, current_ped, true);
             g_infinite_ammo_ped = current_ped;
             g_infinite_ammo_last_apply = GetTickCount64();
@@ -1655,8 +1820,43 @@ bool set_infinite_ammo(bool enabled) {
     });
 }
 
+bool infinite_focus_available() noexcept {
+    return handlers_available({kGetPlayerPed, kDoesEntityExist, kSetFocusSlot});
+}
+
+bool infinite_focus_enabled() noexcept { return g_infinite_focus_enabled.load(std::memory_order_acquire); }
+
+bool set_infinite_focus_enabled(bool enabled) {
+    if (!infinite_focus_available()) return false;
+    return queue_action(Text::ActionQueued, [enabled] {
+        const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
+        const bool ped_ok = ped.IsValid() && native_invoker::invoke<bool>(kDoesEntityExist, ped);
+        if (enabled) {
+            if (!ped_ok) return Text::LocalPlayerNotReady;
+            if (g_infinite_focus_ped.IsValid() && !(ped == g_infinite_focus_ped) &&
+                native_invoker::invoke<bool>(kDoesEntityExist, g_infinite_focus_ped))
+                focus_apply(g_infinite_focus_ped, false);
+            focus_apply(ped, true);
+            g_infinite_focus_ped = ped;
+            g_infinite_focus_last_apply = GetTickCount64();
+            g_infinite_focus_enabled.store(true, std::memory_order_release);
+            gta6master_log::write("Unlimited Focus switched on (Native 0x4FA3C27CD75EC409, slots 0 and 1).");
+            return Text::ModifiersApplied;
+        }
+        g_infinite_focus_enabled.store(false, std::memory_order_release);
+        if (g_infinite_focus_ped.IsValid() && native_invoker::invoke<bool>(kDoesEntityExist, g_infinite_focus_ped))
+            focus_apply(g_infinite_focus_ped, false);
+        if (ped_ok && !(ped == g_infinite_focus_ped)) focus_apply(ped, false);
+        g_infinite_focus_ped = {};
+        g_infinite_focus_last_apply = 0;
+        gta6master_log::write("Unlimited Focus switched off.");
+        return Text::ModifiersRestored;
+    });
+}
+
 bool reference_infinite_ammo_available() noexcept {
-    return handlers_available({kGetPlayerPed, kDoesEntityExist, kReferenceInfiniteAmmo});
+    return handlers_available({kGetPlayerPed, kDoesEntityExist, kReferenceInfiniteAmmo, kGetCurrentPedWeapon,
+        kGetWeaponAmmoItem, kGetMaxAmmoInClip, kGetPedAmmoByType, kSetPedAmmoByType});
 }
 
 bool reference_infinite_ammo_enabled() noexcept {
@@ -1673,6 +1873,7 @@ bool set_reference_infinite_ammo_enabled(bool enabled) {
             if (g_reference_infinite_ammo_ped.IsValid() && !(ped == g_reference_infinite_ammo_ped) &&
                 native_invoker::invoke<bool>(kDoesEntityExist, g_reference_infinite_ammo_ped))
                 native_invoker::invoke<void>(kReferenceInfiniteAmmo, g_reference_infinite_ammo_ped, false);
+            ammo_clip_top_up(ped);
             native_invoker::invoke<void>(kReferenceInfiniteAmmo, ped, true);
             g_reference_infinite_ammo_ped = ped;
             g_reference_infinite_ammo_last_apply = GetTickCount64();
@@ -2174,8 +2375,8 @@ bool set_random_peds_flee_enabled(bool enabled) {
 }
 
 bool drunk_effect_available() noexcept {
-    return handlers_available({kGetPlayerPed, kDoesEntityExist, kStopGameplayCamShaking,
-        kShakeGameplayCam, kSetPedDrunkness});
+    return handlers_available({kGetPlayerPed, kDoesEntityExist, kDrunkPrepare, kGetGroupMembers,
+        kSetPedDrunkness, kClearDrunk});
 }
 
 bool drunk_effect_enabled() noexcept {
@@ -2190,18 +2391,28 @@ bool set_drunk_effect_enabled(bool enabled) {
             return Text::LocalPlayerNotReady;
         if (!enabled) {
             g_drunk_effect_enabled.store(false, std::memory_order_release);
-            if (g_drunk_effect_ped.IsValid() && native_invoker::invoke<bool>(kDoesEntityExist, g_drunk_effect_ped))
-                apply_drunk_effect(g_drunk_effect_ped, false);
-            else apply_drunk_effect(ped, false);
+            if (g_drunk_effect_ped.IsValid() && !(ped == g_drunk_effect_ped) &&
+                native_invoker::invoke<bool>(kDoesEntityExist, g_drunk_effect_ped))
+                drunk_clear(g_drunk_effect_ped);
+            drunk_clear(ped);
             g_drunk_effect_ped = {};
+            g_group_roster.forget();
+            gta6master_log::write("Drunk cleared on the player and the companions it was applied to.");
             return Text::ModifiersRestored;
         }
         if (g_drunk_effect_ped.IsValid() && !(ped == g_drunk_effect_ped) &&
             native_invoker::invoke<bool>(kDoesEntityExist, g_drunk_effect_ped))
-            apply_drunk_effect(g_drunk_effect_ped, false);
-        apply_drunk_effect(ped, true);
+            drunk_clear(g_drunk_effect_ped);
+        const auto companions = drunk_apply(ped, !(ped == g_drunk_effect_ped), true);
         g_drunk_effect_ped = ped;
         g_drunk_effect_enabled.store(true, std::memory_order_release);
+        char line[160];
+        if (g_group_roster.unavailable())
+            std::snprintf(line, sizeof(line), "Drunk applied to the player only (the companion list is %s).",
+                          g_group_roster.dead() ? "disabled after a fault" : "unavailable");
+        else
+            std::snprintf(line, sizeof(line), "Drunk applied to the player and %d companion(s).", companions);
+        gta6master_log::write(line);
         return Text::ModifiersApplied;
     });
 }

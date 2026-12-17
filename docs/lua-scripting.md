@@ -63,7 +63,7 @@ Most options and actions apply on the game script thread, so `set` and `run` onl
 | Weapons | `keep_weapons_on_death`, `auto_refill_ammo`, `infinite_ammo_clip`, `infinite_ammo` |
 | World | `follow_system_clock`, `pause_clock`, `pause_game`, `blackout`, `random_peds_flee`, `game_speed`, `traffic_density`, `pedestrian_density`, `ambient_density`, `random_police`, `random_trains`, `random_boats`, `hold_clock`, `hold_weather` |
 
-`set("hold_clock", true, hour, minute)` holds a time; without the time it holds the current game time. `set("hold_weather", true, weather)` takes a name from `catalog("weather")` or a weather hash. Passing new values while a hold is on changes it. `infinite_focus` is applied by the menu thread, which owns its hook, within about 30 ms.
+`set("hold_clock", true, hour, minute)` holds a time; without the time it holds the current game time. `set("hold_weather", true, weather)` takes a name from `catalog("weather")` or a weather hash. Passing new values while a hold is on changes it.
 
 | Section | Actions |
 | --- | --- |
