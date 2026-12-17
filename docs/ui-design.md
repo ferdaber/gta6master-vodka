@@ -42,7 +42,7 @@ Ask what the player is thinking about, not which source file implements it.
 | In-Game Cheats | The game's own cheats in one place: its cheat buttons, stackable switches, screen filters and vehicle spawns. An option that also has a home on another page is drawn on both with the same option id. |
 | Teleport | Moving to a place |
 | World | Everything around the player: time, weather, speed, traffic, nearby area, screen and audio |
-| Progress | What the story or the save remembers: ranks, profile, fitness, relationship, cash, built-in cheats |
+| Progress | What the story or the save remembers: ranks, profile, fitness, relationship, cash |
 | Scripts | Lua scripts and the tabs they add |
 | Settings | The trainer itself: hotkeys, display, about, log |
 

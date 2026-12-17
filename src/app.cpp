@@ -2370,14 +2370,6 @@ private:
             player_progress::add_cash(cash_amount_);
     }
 
-    void draw_progress_cheats() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
-        section(text(Text::CheatsSection));
-        option_grid({cell(Option::CheatsKeepSavingAndProgress), cell(Option::CheatsUnlockBeforeStoryEnd),
-            cell(Option::CheatsUnlockAll)});
-        help(text(Text::CheatsHint));
-    }
-
     void draw_progress_tab() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         help(text(Text::ProgressHelp));
@@ -2390,7 +2382,6 @@ private:
         draw_progress_fitness();
         draw_progress_relationship();
         draw_progress_cash();
-        draw_progress_cheats();
     }
 
     // Vehicle browser: Favorites, Recent, All and the catalog's classes on the left, the matching
@@ -3159,13 +3150,14 @@ private:
         help(text(Text::CheatUnavailableHint));
     }
 
-    // The three button-combo options are also on the Progress page.
+    // The three button-combo options are drawn only here (they used to be on the Progress page too).
     void draw_cheats_combo() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::CheatSecCombo));
         option_grid({cell(Option::CheatsKeepSavingAndProgress), cell(Option::CheatsUnlockBeforeStoryEnd),
             cell(Option::CheatsUnlockAll)});
         help(text(Text::CheatComboHint));
+        help(text(Text::CheatsHint));
     }
 
     void draw_in_game_cheats_tab() {
