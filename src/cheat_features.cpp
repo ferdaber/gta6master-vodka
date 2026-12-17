@@ -560,6 +560,10 @@ bool available() noexcept {
     return native_invoker::ready() && g_heap_available.load(std::memory_order_acquire);
 }
 
+ScriptHeap script_heap() noexcept {
+    return {g_old_space_global.load(std::memory_order_acquire), g_young_space_global.load(std::memory_order_acquire)};
+}
+
 bool toggle_enabled(Toggle toggle) noexcept {
     const auto index = static_cast<std::size_t>(toggle);
     return index < std::size(g_toggles) && g_toggles[index].load(std::memory_order_acquire);
