@@ -16,6 +16,7 @@
 #include "menu_search.hpp"
 #include "hotkeys.hpp"
 #include "ui_style.hpp"
+#include "process_windows.hpp"
 
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -1118,6 +1119,7 @@ private:
     //   readout(fmt, ...)                 a status line (Health 100/100); consecutive lines sit 4 px apart
     //   group_gap()                       12 px between groups inside a section
     //   flow_begin(); flow_button(...)    a run of action buttons that wraps by measured width
+    //   button_grid({...}, columns)       action buttons of one width in columns, fewer when they do not fit
     //   option_grid({cell(...), ...})     on/off options in two columns when they fit, else one
     //   value_slot(); Slider...; value_button(full_label, ...)   a value with its Set button
     //   onoff_pairs({...})                On/Off button pairs, two pairs per row when they fit
@@ -1243,6 +1245,29 @@ private:
         return clicked;
     }
 
+    struct GridButton {
+        Text label;
+        bool enabled;
+        std::function<void()> action;
+    };
+
+    // Action buttons as wide as the widest one, so they line up in columns (row by row). At most
+    // `max_columns`, fewer when they do not fit the page.
+    void button_grid(const std::vector<GridButton>& buttons, int max_columns) {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        const float spacing = ImGui::GetStyle().ItemSpacing.x;
+        float width = 0.0f;
+        for (const auto& button : buttons) width = std::max(width, button_width(text(button.label)));
+        const int fitting = static_cast<int>((ImGui::GetContentRegionAvail().x + spacing) / (width + spacing));
+        const int columns = std::clamp(fitting, 1, max_columns);
+        for (std::size_t i = 0; i < buttons.size(); ++i) {
+            if (i % columns != 0) ImGui::SameLine();
+            ImGui::BeginDisabled(!buttons[i].enabled);
+            if (ImGui::Button(text(buttons[i].label), ImVec2(width, 0.0f))) buttons[i].action();
+            ImGui::EndDisabled();
+        }
+    }
+
     // Dimmed text inside a flow (a status next to the button it belongs to).
     void flow_text(const char* text) {
         flow_place(ImGui::CalcTextSize(text).x);
@@ -1329,7 +1354,7 @@ private:
 
     // On/off options in two columns (row by row, so the order reads left to right, top to bottom) when the
     // widest cell fits half the page, else in one column. A plain checkbox joins the grid and lines up
-    // with the boxes of the options.
+    // with the boxes of the options. An empty cell (`{}`) after a first-column one ends that row.
     void option_grid(const std::vector<GridCell>& cells) {
         if (cells.empty()) return;
         const auto& style = ImGui::GetStyle();
@@ -1341,6 +1366,7 @@ private:
         const bool two = widest + style.ItemSpacing.x <= column;
         const float x0 = ImGui::GetCursorPosX();
         for (std::size_t i = 0; i < cells.size(); ++i) {
+            if (!cells[i].draw) continue;
             const bool second = two && i % 2 == 1;
             if (second) {
                 ImGui::SameLine(0.0f, 0.0f);
@@ -1443,6 +1469,16 @@ private:
             autostart_ready_since_ = 0;
             return;
         }
+        // From the mods folder the trainer is ready long before Story Mode is loaded. Without a player
+        // the options fail or stay queued, so the delay and the time limit start once there is one.
+        if (!autostart_player_seen_ && game_features::health_available()) {
+            if (now >= next_autostart_) {
+                next_autostart_ = now + 1000;
+                game_features::refresh_player_health();
+            }
+            if (!game_features::player_health()) return;
+        }
+        autostart_player_seen_ = true;
         if (!autostart_ready_since_) autostart_ready_since_ = now;
         // Give the runtime a moment to settle after it reports ready.
         if (now - autostart_ready_since_ < 3000 || now < next_autostart_) return;
@@ -1629,7 +1665,8 @@ private:
         if (flow_button(text(Text::ClearWaypoint), game_features::clear_waypoint_available()))
             game_features::clear_waypoint();
         group_gap();
-        option_grid({cell(Option::AutoWaypoint),
+        // The two search switches belong together, so they get a row of their own.
+        option_grid({cell(Option::AutoWaypoint), {},
             check_cell(text(Text::TeleportDisableWaterAvoidance), &water_avoidance_disabled_, [this](bool on) {
                 trainer_features::set_water_avoidance_disabled(on);
                 save_preference(L"TeleportDisableWaterAvoidance", on ? 1u : 0u);
@@ -2814,28 +2851,29 @@ private:
                 100.0f * condition->current / condition->maximum);
         readouts_end();
         const bool controls = game_features::vehicle_controls_available();
-        flow_begin();
-        if (flow_button(text(Text::RepairVehicle), game_features::vehicle_repair_available()))
-            game_features::repair_current_vehicle();
-        if (flow_button(text(Text::CleanVehicle), controls)) game_features::clean_current_vehicle();
-        if (flow_button(text(Text::UprightVehicle), controls)) game_features::upright_current_vehicle();
-        if (flow_button(text(Text::FillVehicleFuel), controls && game_features::vehicle_fuel_value_available()))
-            game_features::set_current_vehicle_fuel_value(1.0f);
-        if (flow_button(text(Text::VehicleExtinguish), game_features::extinguish_vehicle_available()))
-            game_features::extinguish_current_vehicle();
-        if (flow_button(text(Text::MarkVehicleOwned), game_features::mark_vehicle_owned_available()))
-            game_features::mark_current_vehicle_owned();
-        if (flow_button(text(Text::UnlockCurrentVehicle), vehicle_spawn::unlocked_spawn_available() &&
-                !vehicle_spawn::unlock_pending() && !vehicle_spawn::busy()))
-            vehicle_spawn::unlock_current_vehicle();
-        if (flow_button(text(Text::RemoveTracker), trainer_features::tracker_available() &&
-                !trainer_features::tracker_pending()))
-            trainer_features::remove_vehicle_tracker();
-        if (trainer_features::tracker_pending()) flow_text(text(Text::TrackerPending));
-        if (flow_button(text(Text::WarpNearestVehicle), vehicle_spawn::warp_nearest_available() &&
-                !vehicle_spawn::warp_nearest_pending() && !vehicle_spawn::busy()))
-            vehicle_spawn::warp_into_nearest_vehicle();
-        help(text(Text::WarpNearestVehicleHelp));
+        button_grid({
+            {Text::RepairVehicle, game_features::vehicle_repair_available(),
+                [] { game_features::repair_current_vehicle(); }},
+            {Text::CleanVehicle, controls, [] { game_features::clean_current_vehicle(); }},
+            {Text::UprightVehicle, controls, [] { game_features::upright_current_vehicle(); }},
+            {Text::FillVehicleFuel, controls && game_features::vehicle_fuel_value_available(),
+                [] { game_features::set_current_vehicle_fuel_value(1.0f); }},
+            {Text::VehicleExtinguish, game_features::extinguish_vehicle_available(),
+                [] { game_features::extinguish_current_vehicle(); }},
+            {Text::MarkVehicleOwned, game_features::mark_vehicle_owned_available(),
+                [] { game_features::mark_current_vehicle_owned(); }},
+            {Text::UnlockCurrentVehicle, vehicle_spawn::unlocked_spawn_available() &&
+                    !vehicle_spawn::unlock_pending() && !vehicle_spawn::busy(),
+                [] { vehicle_spawn::unlock_current_vehicle(); }},
+            {Text::RemoveTracker, trainer_features::tracker_available() && !trainer_features::tracker_pending(),
+                [] { trainer_features::remove_vehicle_tracker(); }},
+            {Text::WarpNearestVehicle, vehicle_spawn::warp_nearest_available() &&
+                    !vehicle_spawn::warp_nearest_pending() && !vehicle_spawn::busy(),
+                [] { vehicle_spawn::warp_into_nearest_vehicle(); }},
+        }, 3);
+        // The last button shares its row, so a line under the grid would seem to explain all of them.
+        hint(text(Text::WarpNearestVehicleHelp));
+        if (trainer_features::tracker_pending()) help(text(Text::TrackerPending));
         group_gap();
         option_grid({cell(Option::AutoRepair), cell(Option::AutoUpright), cell(Option::InfiniteFuel)});
     }
@@ -3810,6 +3848,7 @@ private:
     bool favorites_autostart_{};
     std::vector<AutostartEntry> autostart_pending_;
     ULONGLONG autostart_ready_since_{};
+    bool autostart_player_seen_{};
     ULONGLONG next_autostart_{};
     bool overlay_enabled_{};
     bool water_avoidance_disabled_{};
@@ -3925,39 +3964,8 @@ private:
     ComPtr<ID3D11RenderTargetView> target_;
 };
 
-DWORD run_session(HINSTANCE instance) {
-    gta6master_log::initialize();
-    gta6master_log::write("gta6master session started in runner PID " +
-        std::to_string(GetCurrentProcessId()) + ".");
-    const auto pid = GetCurrentProcessId();
-    Handle map(OpenFileMappingW(FILE_MAP_WRITE, FALSE, ipc_name(pid, L".state").c_str()));
-    Handle ready(OpenEventW(EVENT_MODIFY_STATE, FALSE, ipc_name(pid, L".ready").c_str()));
-    Handle stop(OpenEventW(SYNCHRONIZE, FALSE, ipc_name(pid, L".stop").c_str()));
-    if (!map || !ready || !stop) {
-        gta6master_log::write("Startup failed: loader IPC objects could not be opened.");
-        gta6master_log::shutdown();
-        return 1;
-    }
-    SessionView session(map.value, FILE_MAP_WRITE);
-    if (!session.data) {
-        gta6master_log::write("Startup failed: loader IPC memory could not be mapped.");
-        gta6master_log::shutdown();
-        return 1;
-    }
-
-    const auto report = [&](Startup status) {
-        InterlockedExchange(&session.data->startup, static_cast<LONG>(status));
-        SetEvent(ready.value);
-    };
-    const auto game = reinterpret_cast<HWND>(session.data->game_window);
-    DWORD owner{};
-    GetWindowThreadProcessId(game, &owner);
-    if (owner != pid) {
-        gta6master_log::write("Startup failed: game window owner does not match the runner PID.");
-        report(Startup::InvalidWindow);
-        gta6master_log::shutdown();
-        return 1;
-    }
+// Runs the menu on the game window until the stop event is set or the window is gone.
+DWORD run_menu(HINSTANCE instance, HWND game, HANDLE stop, const std::function<void(Startup)>& report) {
     Menu menu(instance);
     if (!menu.initialize(game)) {
         gta6master_log::write("Startup failed: menu renderer initialization failed.");
@@ -3985,7 +3993,7 @@ DWORD run_session(HINSTANCE instance) {
             }
         }
     });
-    menu.run(game, stop.value);
+    menu.run(game, stop);
     runtime_stop.store(true);
     const bool host_input_restored = host_input::uninstall();
     lua_scripts::shutdown();
@@ -3998,6 +4006,82 @@ DWORD run_session(HINSTANCE instance) {
     gta6master_log::remove_exception_reporter();
     gta6master_log::shutdown();
     return stopped ? 0 : 2;
+}
+
+// No loader: the runner's own mod loader (vodka's mods folder) loaded the DLL, before the game
+// started. Finds the game window itself and stays loaded until the process exits.
+DWORD run_mod_session(HINSTANCE instance) {
+    constexpr ULONGLONG min_wait_ms = 15000; // As the loader's auto-inject: the game image is mapped by then.
+    constexpr ULONGLONG stable_window_ms = 3000; // Skips a short-lived startup window.
+    const auto pid = GetCurrentProcessId();
+    // The runner owns the reference to this module, so the session must never release it.
+    HMODULE pinned{};
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+        reinterpret_cast<LPCWSTR>(&run_mod_session), &pinned);
+    // Tells the loader how the trainer got here, and stops a second copy (the extra mods folder).
+    // Doubles as the stop event, which nothing sets. Never closed: it must last as long as the DLL.
+    const auto marker_name = ipc_name(pid, mod_marker_suffix);
+    const HANDLE marker = CreateEventW(nullptr, TRUE, FALSE, marker_name.c_str());
+    if (!marker || GetLastError() == ERROR_ALREADY_EXISTS) {
+        gta6master_log::write(marker ? "Another copy of the trainer is already running in this process; this one stays idle." :
+            "Startup failed: the mod session marker could not be created.");
+        gta6master_log::shutdown();
+        return 1;
+    }
+    gta6master_log::write("Loaded by the runner as a mod, without the loader. Waiting for the game window.");
+    const auto started = GetTickCount64();
+    HWND game{};
+    ULONGLONG seen_since{};
+    // No time limit: the runner can prepare shaders for an hour without opening a window.
+    while (true) {
+        const HWND found = process_windows::find_window(pid);
+        const auto now = GetTickCount64();
+        if (found != game) {
+            game = found;
+            seen_since = now;
+        }
+        if (game && now - seen_since >= stable_window_ms && now - started >= min_wait_ms) break;
+        Sleep(500);
+    }
+    gta6master_log::write("Game window found.");
+    return run_menu(instance, game, marker, [](Startup) {});
+}
+
+DWORD run_session(HINSTANCE instance) {
+    gta6master_log::initialize();
+    gta6master_log::write("gta6master session started in runner PID " +
+        std::to_string(GetCurrentProcessId()) + ".");
+    const auto pid = GetCurrentProcessId();
+    Handle map(OpenFileMappingW(FILE_MAP_WRITE, FALSE, ipc_name(pid, L".state").c_str()));
+    Handle ready(OpenEventW(EVENT_MODIFY_STATE, FALSE, ipc_name(pid, L".ready").c_str()));
+    Handle stop(OpenEventW(SYNCHRONIZE, FALSE, ipc_name(pid, L".stop").c_str()));
+    if (!map && !ready && !stop) return run_mod_session(instance);
+    if (!map || !ready || !stop) {
+        gta6master_log::write("Startup failed: loader IPC objects could not be opened.");
+        gta6master_log::shutdown();
+        return 1;
+    }
+    SessionView session(map.value, FILE_MAP_WRITE);
+    if (!session.data) {
+        gta6master_log::write("Startup failed: loader IPC memory could not be mapped.");
+        gta6master_log::shutdown();
+        return 1;
+    }
+
+    const auto report = [&](Startup status) {
+        InterlockedExchange(&session.data->startup, static_cast<LONG>(status));
+        SetEvent(ready.value);
+    };
+    const auto game = reinterpret_cast<HWND>(session.data->game_window);
+    DWORD owner{};
+    GetWindowThreadProcessId(game, &owner);
+    if (owner != pid) {
+        gta6master_log::write("Startup failed: game window owner does not match the runner PID.");
+        report(Startup::InvalidWindow);
+        gta6master_log::shutdown();
+        return 1;
+    }
+    return run_menu(instance, game, stop.value, report);
 }
 
 DWORD WINAPI session_thread(void* instance) {

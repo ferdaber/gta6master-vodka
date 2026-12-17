@@ -203,4 +203,10 @@ if(BUILD_TESTING)
             "$<TARGET_FILE:gta6master_app>" "$<TARGET_FILE:gta6master_cli>"
             "$<TARGET_FILE:victory-gta6master-test-host>")
     set_tests_properties(gui_loader_attach_and_detach PROPERTIES TIMEOUT 100)
+    add_test(NAME mods_folder_starts_without_loader
+        COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/mod_smoke.ps1"
+            "$<TARGET_FILE:gta6master_module>" "$<TARGET_FILE:gta6master_cli>"
+            "$<TARGET_FILE:victory-gta6master-test-host>")
+    set_tests_properties(mods_folder_starts_without_loader PROPERTIES TIMEOUT 100)
 endif()

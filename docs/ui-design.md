@@ -58,6 +58,7 @@ Ask what the player is thinking about, not which source file implements it.
 | A game option that stays on | `option_checkbox` through `option_grid({cell(...)})`, so it can be a favorite |
 | A menu preference | A plain checkbox (`check_cell` in a grid) |
 | An action | `flow_button`; red (`danger`) when it kills, destroys, removes or deletes |
+| Many equal actions in one section | `button_grid`: one width, lined up in columns |
 | A state the game does not report | `onoff_pairs`. A checkbox would claim to know the state. |
 | A value with its own Set button | `value_slot()`, the control, `value_button()` |
 | Several values applied together | The controls, then one `flow_button` with its full label under them |

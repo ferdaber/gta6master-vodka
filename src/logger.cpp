@@ -22,7 +22,9 @@ std::condition_variable g_has_pending;
 std::deque<std::string> g_pending;
 std::deque<std::string> g_history;
 std::wstring g_path;
-std::thread g_writer;
+// Never destroyed: the process can exit while the writer runs (a mod in a runner without a window),
+// and destroying a running std::thread terminates the process with a crash code.
+std::thread& g_writer = *new std::thread;
 bool g_stopping{};
 bool g_initialized{};
 

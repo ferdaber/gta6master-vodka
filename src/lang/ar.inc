@@ -835,3 +835,5 @@ TRANSLATION(GameCheatFailed, "تعذر تشغيل غشّ اللعبة. راجع 
 TRANSLATION(GameCheatNoManager, "لم يتم العثور على نظام الغشّ في اللعبة. يحتاج الغشّ إلى وضع القصة.")
 TRANSLATION(GameCheatSpawnRunning, "جارٍ بالفعل إنشاء مركبة غشّ.")
 TRANSLATION(GameCheatNeedsCall, "يحتاج إلى استدعاء الغشّ في اللعبة وهو غير متاح. راجع السجل.")
+TRANSLATION(AutoMinimizeLoader, "تصغير المُحمِّل بعد الحقن")
+TRANSLATION(SelectedLoadedAsMod, "PID {}: حُمّل المدرب من مجلد التعديلات. أغلق اللعبة لإزالته.")

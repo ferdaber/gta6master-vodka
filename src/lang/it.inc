@@ -835,3 +835,5 @@ TRANSLATION(GameCheatFailed, "Impossibile eseguire il trucco del gioco. Vedi il 
 TRANSLATION(GameCheatNoManager, "Sistema trucchi del gioco non trovato. I trucchi richiedono la Modalità Storia.")
 TRANSLATION(GameCheatSpawnRunning, "Un veicolo dei trucchi è già in generazione.")
 TRANSLATION(GameCheatNeedsCall, "Richiede la chiamata dei trucchi del gioco, non disponibile. Vedi il log.")
+TRANSLATION(AutoMinimizeLoader, "Riduci a icona il loader dopo l'iniezione")
+TRANSLATION(SelectedLoadedAsMod, "PID {}: trainer caricato dalla cartella delle mod. Chiudi il gioco per rimuoverlo.")

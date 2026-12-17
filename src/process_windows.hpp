@@ -44,12 +44,19 @@ inline std::wstring process_path(HANDLE process) {
     return path;
 }
 
+struct Search {
+    std::vector<Target> targets;
+    DWORD only_pid{}; // 0: every process.
+};
+
 inline BOOL CALLBACK collect_window(HWND window, LPARAM param) {
+    auto& search = *reinterpret_cast<Search*>(param);
+    DWORD pid{};
+    GetWindowThreadProcessId(window, &pid);
+    if (search.only_pid && pid != search.only_pid) return TRUE;
     if (!IsWindowVisible(window) || !GetWindowTextLengthW(window) ||
         GetWindow(window, GW_OWNER)) return TRUE;
 
-    DWORD pid{};
-    GetWindowThreadProcessId(window, &pid);
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!process) return TRUE;
     const auto path = process_path(process);
@@ -65,7 +72,7 @@ inline BOOL CALLBACK collect_window(HWND window, LPARAM param) {
     if (!GetClientRect(window, &bounds) || bounds.right <= 0 || bounds.bottom <= 0) return TRUE;
     const auto area = static_cast<LONG64>(bounds.right) * bounds.bottom;
     const auto process_name = std::filesystem::path(path).filename().wstring();
-    auto& targets = *reinterpret_cast<std::vector<Target>*>(param);
+    auto& targets = search.targets;
     for (auto& existing : targets) {
         if (existing.pid != pid) continue;
         const bool preferred = has_americas_title(title);
@@ -80,8 +87,9 @@ inline BOOL CALLBACK collect_window(HWND window, LPARAM param) {
 }
 
 inline std::vector<Target> find_targets() {
-    std::vector<Target> targets;
-    EnumWindows(collect_window, reinterpret_cast<LPARAM>(&targets));
+    Search search;
+    EnumWindows(collect_window, reinterpret_cast<LPARAM>(&search));
+    auto targets = std::move(search.targets);
     std::stable_sort(targets.begin(), targets.end(), [](const Target& left, const Target& right) {
         const bool left_runner = is_known_runner(left.process_name);
         const bool right_runner = is_known_runner(right.process_name);
@@ -93,6 +101,14 @@ inline std::vector<Target> find_targets() {
         return left.pid < right.pid;
     });
     return targets;
+}
+
+// The main window of one process, chosen as in find_targets(), or null while it has none.
+inline HWND find_window(DWORD pid) {
+    Search search;
+    search.only_pid = pid;
+    EnumWindows(collect_window, reinterpret_cast<LPARAM>(&search));
+    return search.targets.empty() ? nullptr : search.targets.front().window;
 }
 
 } // namespace process_windows

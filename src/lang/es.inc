@@ -835,3 +835,5 @@ TRANSLATION(GameCheatFailed, "No se pudo ejecutar el truco del juego. Consulta e
 TRANSLATION(GameCheatNoManager, "No se encontró el sistema de trucos del juego. Los trucos requieren el modo Historia.")
 TRANSLATION(GameCheatSpawnRunning, "Ya se está generando un vehículo de truco.")
 TRANSLATION(GameCheatNeedsCall, "Requiere la llamada de trucos del juego, que no está disponible. Consulta el registro.")
+TRANSLATION(AutoMinimizeLoader, "Minimizar el loader después de inyectar")
+TRANSLATION(SelectedLoadedAsMod, "PID {}: trainer cargado desde la carpeta de mods. Cierra el juego para quitarlo.")

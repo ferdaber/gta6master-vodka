@@ -837,3 +837,5 @@ TRANSLATION(GameCheatFailed, "Não foi possível executar o cheat do jogo. Veja 
 TRANSLATION(GameCheatNoManager, "O sistema de cheats do jogo não foi encontrado. Cheats exigem o Modo História.")
 TRANSLATION(GameCheatSpawnRunning, "Um veículo de cheat já está sendo gerado.")
 TRANSLATION(GameCheatNeedsCall, "Exige a chamada de cheats do jogo, que não está disponível. Veja o log.")
+TRANSLATION(AutoMinimizeLoader, "Minimizar o loader após injetar")
+TRANSLATION(SelectedLoadedAsMod, "PID {}: trainer carregado da pasta de mods. Feche o jogo para removê-lo.")

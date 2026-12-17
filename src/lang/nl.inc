@@ -835,3 +835,5 @@ TRANSLATION(GameCheatFailed, "De cheat van het spel kon niet worden uitgevoerd. 
 TRANSLATION(GameCheatNoManager, "Het cheatsysteem van het spel is niet gevonden. Cheats vereisen de verhaalmodus.")
 TRANSLATION(GameCheatSpawnRunning, "Er wordt al een cheatvoertuig gemaakt.")
 TRANSLATION(GameCheatNeedsCall, "Vereist de cheataanroep van het spel, die niet beschikbaar is. Zie het log.")
+TRANSLATION(AutoMinimizeLoader, "Loader minimaliseren na het injecteren")
+TRANSLATION(SelectedLoadedAsMod, "PID {}: trainer geladen uit de modsmap. Sluit het spel om hem te verwijderen.")

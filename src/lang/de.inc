@@ -837,3 +837,5 @@ TRANSLATION(GameCheatFailed, "Der Cheat des Spiels konnte nicht ausgeführt werd
 TRANSLATION(GameCheatNoManager, "Das Cheat-System des Spiels wurde nicht gefunden. Cheats brauchen den Story-Modus.")
 TRANSLATION(GameCheatSpawnRunning, "Ein Cheat-Fahrzeug wird bereits erzeugt.")
 TRANSLATION(GameCheatNeedsCall, "Benötigt den Cheat-Aufruf des Spiels, der nicht verfügbar ist. Siehe Log.")
+TRANSLATION(AutoMinimizeLoader, "Loader nach dem Injizieren minimieren")
+TRANSLATION(SelectedLoadedAsMod, "PID {}: Trainer aus dem Mods-Ordner geladen. Schließe das Spiel, um ihn zu entfernen.")

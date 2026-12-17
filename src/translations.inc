@@ -871,3 +871,5 @@ MESSAGE(GameCheatFailed, "The game's cheat could not be run. See the log.", "未
 MESSAGE(GameCheatNoManager, "The game's cheat system was not found. Cheats need Story Mode.", "未找到游戏的秘籍系统。秘籍需要在故事模式中使用。")
 MESSAGE(GameCheatSpawnRunning, "A cheat vehicle spawn is already running.", "已有秘籍载具正在生成。")
 MESSAGE(GameCheatNeedsCall, "Needs the game's cheat call, which is unavailable. See the log.", "需要游戏的秘籍调用，目前不可用，请查看日志。")
+MESSAGE(AutoMinimizeLoader, "Minimize the loader after injecting", "注入后最小化加载器")
+MESSAGE(SelectedLoadedAsMod, "PID {}: Trainer loaded from the mods folder. Close the game to remove it.", "PID {}：修改器已从 mods 文件夹加载。关闭游戏即可移除。")

@@ -835,3 +835,5 @@ TRANSLATION(GameCheatFailed, "ゲームのチートを実行できませんで�
 TRANSLATION(GameCheatNoManager, "ゲームのチートシステムが見つかりません。チートにはストーリーモードが必要です。")
 TRANSLATION(GameCheatSpawnRunning, "チートの乗り物をすでに生成中です。")
 TRANSLATION(GameCheatNeedsCall, "ゲームのチート呼び出しが必要ですが、使用できません。ログを参照してください。")
+TRANSLATION(AutoMinimizeLoader, "注入後にローダーを最小化する")
+TRANSLATION(SelectedLoadedAsMod, "PID {}: トレーナーはmodsフォルダーから読み込まれています。外すにはゲームを終了してください。")

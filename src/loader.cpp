@@ -104,7 +104,9 @@ int attach(const Target& target) {
     }
     DWORD failure{};
     if (find_module(target.pid, L"gta6master.dll", ModuleMatch::Name, failure)) {
-        return error(L"gta6master.dll is already loaded. Detach it before loading again.");
+        return error(loaded_as_mod(target.pid) ?
+            L"The game already loaded gta6master.dll from its mods folder." :
+            L"gta6master.dll is already loaded. Detach it before loading again.");
     }
     if (failure) return error(L"Cannot enumerate the selected process's modules", failure);
 
@@ -163,6 +165,9 @@ int attach(const Target& target) {
 }
 
 int detach(DWORD pid) {
+    if (loaded_as_mod(pid)) {
+        return error(L"The game loaded gta6master.dll from its mods folder. Close the game to remove it.");
+    }
     Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid));
     if (!process) return error(L"Cannot open the selected process", GetLastError());
     const auto path = module_path();
