@@ -1,5 +1,6 @@
 #include "i18n.hpp"
 #include "hotkeys.hpp"
+#include "ipc.hpp"
 #include "process_windows.hpp"
 #include "updater.hpp"
 
@@ -38,6 +39,7 @@ constexpr int ID_AUTO_ATTACH = 110;
 constexpr int ID_AUTO_PAUSE = 111;
 constexpr int ID_CHECK_UPDATES = 112;
 constexpr int ID_AUTO_UPDATE = 113;
+constexpr int ID_AUTO_MINIMIZE = 114;
 // One menu item per i18n::Language, in enum order.
 constexpr int ID_LANGUAGE_FIRST = 200;
 constexpr int ID_LANGUAGE_LAST = ID_LANGUAGE_FIRST + static_cast<int>(i18n::language_count) - 1;
@@ -71,6 +73,8 @@ bool busy{};
 bool auto_attach_enabled = true;
 // Read by the DLL each time the trainer opens: press Esc in the game first so it pauses.
 bool auto_pause_enabled{};
+// Minimize the loader to the taskbar after each successful injection.
+bool auto_minimize_enabled = true;
 // vodka.exe must have been running this long before auto-injection, so the game image is mapped.
 constexpr ULONGLONG auto_attach_min_age_ms = 15000;
 // Windows already auto-injected (or found loaded). A manual unload is never undone, but a new
@@ -301,19 +305,23 @@ void update_selection() {
     const DWORD pid = selected_pid();
     const bool loaded = pid && gta6master_loaded(pid);
     EnableWindow(attach_button, pid && !loaded && !locked());
-    EnableWindow(detach_button, pid && loaded && !locked());
+    // A copy from the game's mods folder stays until the game closes.
+    const bool as_mod = loaded && loaded_as_mod(pid);
+    EnableWindow(detach_button, pid && loaded && !as_mod && !locked());
     if (locked()) return;
     if (!pid) {
         SetWindowTextW(status_text, text(Text::SelectTarget));
     } else {
         SetWindowTextW(status_text,
-            pid_message(loaded ? Text::SelectedLoaded : Text::SelectedNotLoaded, pid).c_str());
+            pid_message(as_mod ? Text::SelectedLoadedAsMod :
+                loaded ? Text::SelectedLoaded : Text::SelectedNotLoaded, pid).c_str());
     }
 }
 
 constexpr wchar_t settings_key[] = L"Software\\gta6master";
 constexpr wchar_t auto_attach_value[] = L"AutoAttachVodka";
 constexpr wchar_t auto_pause_value[] = L"AutoPauseGame";
+constexpr wchar_t auto_minimize_value[] = L"AutoMinimizeLoader";
 constexpr wchar_t auto_update_value[] = L"AutoUpdateCheck";
 // A release tag that automatic update checks no longer offer (declined, or already installed).
 constexpr wchar_t skipped_update_value[] = L"SkippedUpdate";
@@ -486,6 +494,15 @@ void unload_injected() {
     injected_pids.clear();
 }
 
+// Gets the loader out of the way once the trainer is in the game.
+void minimize_after_injection() {
+    // A disabled window has an open message box, and minimizing would hide that box with it.
+    // An update in progress is about to report its result or restart the loader.
+    if (!auto_minimize_enabled || locked() || IsIconic(main_window) || !IsWindowEnabled(main_window)) return;
+    // SW_MINIMIZE hands the focus to the next window. In the background the game usually has it already.
+    ShowWindow(main_window, GetForegroundWindow() == main_window ? SW_MINIMIZE : SW_SHOWMINNOACTIVE);
+}
+
 void finish_operation() {
     if (!busy || !operation_thread.joinable()) return;
     if (operation_thread.joinable()) operation_thread.join();
@@ -503,10 +520,11 @@ void finish_operation() {
     hide_injected_hint();
     hint_pending = last_operation.attach && last_operation.succeeded;
     if (!hint_pending) return;
+    minimize_after_injection();
     if (GetForegroundWindow() == main_window && !IsIconic(main_window)) {
         show_injected_hint();
     } else {
-        // Auto-inject usually happens while the game is in front: flash the taskbar button
+        // The loader was minimized, or the game is in front: flash the taskbar button
         // until the loader is activated, then show the hint.
         FLASHWINFO flash{sizeof(flash), main_window, FLASHW_TRAY | FLASHW_TIMERNOFG, 0, 0};
         FlashWindowEx(&flash);
@@ -658,6 +676,8 @@ void update_options_menu() {
     set_menu_label(GetMenu(main_window), options_menu_position, true, Text::OptionsMenu);
     set_menu_label(options_menu, ID_AUTO_ATTACH, false, Text::AutoAttachVodka);
     set_menu_label(options_menu, ID_AUTO_PAUSE, false, Text::AutoPauseGame);
+    CheckMenuItem(options_menu, ID_AUTO_MINIMIZE, MF_BYCOMMAND | (auto_minimize_enabled ? MF_CHECKED : MF_UNCHECKED));
+    set_menu_label(options_menu, ID_AUTO_MINIMIZE, false, Text::AutoMinimizeLoader);
     CheckMenuItem(options_menu, ID_AUTO_UPDATE, MF_BYCOMMAND | (auto_update_enabled ? MF_CHECKED : MF_UNCHECKED));
     set_menu_label(options_menu, ID_AUTO_UPDATE, false, Text::AutoUpdateCheck);
     set_menu_label(options_menu, ID_CHECK_UPDATES, false, Text::CheckUpdatesNow);
@@ -874,6 +894,11 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
                         save_flag(auto_pause_value, auto_pause_enabled);
                         update_options_menu();
                         return 0;
+                    case ID_AUTO_MINIMIZE:
+                        auto_minimize_enabled = !auto_minimize_enabled;
+                        save_flag(auto_minimize_value, auto_minimize_enabled);
+                        update_options_menu();
+                        return 0;
                     case ID_AUTO_UPDATE:
                         auto_update_enabled = !auto_update_enabled;
                         save_flag(auto_update_value, auto_update_enabled);
@@ -938,6 +963,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     language = i18n::resolve(preference);
     auto_attach_enabled = load_flag(auto_attach_value, true);
     auto_pause_enabled = load_flag(auto_pause_value, false);
+    auto_minimize_enabled = load_flag(auto_minimize_value, true);
     auto_update_enabled = load_flag(auto_update_value, true);
     // Started by a finished update: gta6master.exe --updated <tag>
     std::wstring updated_to;
@@ -953,6 +979,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     if (!menu_bar || !options_menu || !language_menu ||
         !AppendMenuW(options_menu, MF_STRING, ID_AUTO_ATTACH, text(Text::AutoAttachVodka)) ||
         !AppendMenuW(options_menu, MF_STRING, ID_AUTO_PAUSE, text(Text::AutoPauseGame)) ||
+        !AppendMenuW(options_menu, MF_STRING, ID_AUTO_MINIMIZE, text(Text::AutoMinimizeLoader)) ||
         !AppendMenuW(options_menu, MF_SEPARATOR, 0, nullptr) ||
         !AppendMenuW(options_menu, MF_STRING, ID_AUTO_UPDATE, text(Text::AutoUpdateCheck)) ||
         !AppendMenuW(options_menu, MF_STRING, ID_CHECK_UPDATES, text(Text::CheckUpdatesNow)) ||

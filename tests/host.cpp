@@ -1,4 +1,7 @@
 #include <windows.h>
+#include <shellapi.h>
+
+#include <string_view>
 
 extern "C" __declspec(dllexport) unsigned char gta6master_memory_fixture[] = {
     0xE2, 0x10, 0x58, 0xD5, 0x49, 0x60, 0xCA, 0x1B,
@@ -18,7 +21,24 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
 
 } // namespace
 
+// --mod <dll>   load the DLL before the window exists, like vodka's mods folder (repeatable)
+// --no-window   exit cleanly without ever opening a window, like vodka's shader preparation
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
+    int argument_count{};
+    LPWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &argument_count);
+    bool mods = false;
+    bool no_window = false;
+    for (int i = 1; arguments && i < argument_count; ++i) {
+        const std::wstring_view argument = arguments[i];
+        if (argument == L"--no-window") no_window = true;
+        if (argument == L"--mod" && i + 1 < argument_count) {
+            if (!LoadLibraryW(arguments[++i])) return 2;
+            mods = true;
+        }
+    }
+    LocalFree(arguments);
+    if (mods) Sleep(1500);
+    if (no_window) return 0;
     WNDCLASSW cls{};
     cls.lpfnWndProc = window_proc;
     cls.hInstance = instance;

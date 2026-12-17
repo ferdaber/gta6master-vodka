@@ -16,6 +16,7 @@
 #include "menu_search.hpp"
 #include "hotkeys.hpp"
 #include "ui_style.hpp"
+#include "process_windows.hpp"
 
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -1423,6 +1424,16 @@ private:
             autostart_ready_since_ = 0;
             return;
         }
+        // From the mods folder the trainer is ready long before Story Mode is loaded. Without a player
+        // the options fail or stay queued, so the delay and the time limit start once there is one.
+        if (!autostart_player_seen_ && game_features::health_available()) {
+            if (now >= next_autostart_) {
+                next_autostart_ = now + 1000;
+                game_features::refresh_player_health();
+            }
+            if (!game_features::player_health()) return;
+        }
+        autostart_player_seen_ = true;
         if (!autostart_ready_since_) autostart_ready_since_ = now;
         // Give the runtime a moment to settle after it reports ready.
         if (now - autostart_ready_since_ < 3000 || now < next_autostart_) return;
@@ -3673,6 +3684,7 @@ private:
     bool favorites_autostart_{};
     std::vector<AutostartEntry> autostart_pending_;
     ULONGLONG autostart_ready_since_{};
+    bool autostart_player_seen_{};
     ULONGLONG next_autostart_{};
     bool overlay_enabled_{};
     bool water_avoidance_disabled_{};
@@ -3788,39 +3800,8 @@ private:
     ComPtr<ID3D11RenderTargetView> target_;
 };
 
-DWORD run_session(HINSTANCE instance) {
-    gta6master_log::initialize();
-    gta6master_log::write("gta6master session started in runner PID " +
-        std::to_string(GetCurrentProcessId()) + ".");
-    const auto pid = GetCurrentProcessId();
-    Handle map(OpenFileMappingW(FILE_MAP_WRITE, FALSE, ipc_name(pid, L".state").c_str()));
-    Handle ready(OpenEventW(EVENT_MODIFY_STATE, FALSE, ipc_name(pid, L".ready").c_str()));
-    Handle stop(OpenEventW(SYNCHRONIZE, FALSE, ipc_name(pid, L".stop").c_str()));
-    if (!map || !ready || !stop) {
-        gta6master_log::write("Startup failed: loader IPC objects could not be opened.");
-        gta6master_log::shutdown();
-        return 1;
-    }
-    SessionView session(map.value, FILE_MAP_WRITE);
-    if (!session.data) {
-        gta6master_log::write("Startup failed: loader IPC memory could not be mapped.");
-        gta6master_log::shutdown();
-        return 1;
-    }
-
-    const auto report = [&](Startup status) {
-        InterlockedExchange(&session.data->startup, static_cast<LONG>(status));
-        SetEvent(ready.value);
-    };
-    const auto game = reinterpret_cast<HWND>(session.data->game_window);
-    DWORD owner{};
-    GetWindowThreadProcessId(game, &owner);
-    if (owner != pid) {
-        gta6master_log::write("Startup failed: game window owner does not match the runner PID.");
-        report(Startup::InvalidWindow);
-        gta6master_log::shutdown();
-        return 1;
-    }
+// Runs the menu on the game window until the stop event is set or the window is gone.
+DWORD run_menu(HINSTANCE instance, HWND game, HANDLE stop, const std::function<void(Startup)>& report) {
     Menu menu(instance);
     if (!menu.initialize(game)) {
         gta6master_log::write("Startup failed: menu renderer initialization failed.");
@@ -3848,7 +3829,7 @@ DWORD run_session(HINSTANCE instance) {
             }
         }
     });
-    menu.run(game, stop.value);
+    menu.run(game, stop);
     runtime_stop.store(true);
     const bool host_input_restored = host_input::uninstall();
     lua_scripts::shutdown();
@@ -3861,6 +3842,82 @@ DWORD run_session(HINSTANCE instance) {
     gta6master_log::remove_exception_reporter();
     gta6master_log::shutdown();
     return stopped ? 0 : 2;
+}
+
+// No loader: the runner's own mod loader (vodka's mods folder) loaded the DLL, before the game
+// started. Finds the game window itself and stays loaded until the process exits.
+DWORD run_mod_session(HINSTANCE instance) {
+    constexpr ULONGLONG min_wait_ms = 15000; // As the loader's auto-inject: the game image is mapped by then.
+    constexpr ULONGLONG stable_window_ms = 3000; // Skips a short-lived startup window.
+    const auto pid = GetCurrentProcessId();
+    // The runner owns the reference to this module, so the session must never release it.
+    HMODULE pinned{};
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+        reinterpret_cast<LPCWSTR>(&run_mod_session), &pinned);
+    // Tells the loader how the trainer got here, and stops a second copy (the extra mods folder).
+    // Doubles as the stop event, which nothing sets. Never closed: it must last as long as the DLL.
+    const auto marker_name = ipc_name(pid, mod_marker_suffix);
+    const HANDLE marker = CreateEventW(nullptr, TRUE, FALSE, marker_name.c_str());
+    if (!marker || GetLastError() == ERROR_ALREADY_EXISTS) {
+        gta6master_log::write(marker ? "Another copy of the trainer is already running in this process; this one stays idle." :
+            "Startup failed: the mod session marker could not be created.");
+        gta6master_log::shutdown();
+        return 1;
+    }
+    gta6master_log::write("Loaded by the runner as a mod, without the loader. Waiting for the game window.");
+    const auto started = GetTickCount64();
+    HWND game{};
+    ULONGLONG seen_since{};
+    // No time limit: the runner can prepare shaders for an hour without opening a window.
+    while (true) {
+        const HWND found = process_windows::find_window(pid);
+        const auto now = GetTickCount64();
+        if (found != game) {
+            game = found;
+            seen_since = now;
+        }
+        if (game && now - seen_since >= stable_window_ms && now - started >= min_wait_ms) break;
+        Sleep(500);
+    }
+    gta6master_log::write("Game window found.");
+    return run_menu(instance, game, marker, [](Startup) {});
+}
+
+DWORD run_session(HINSTANCE instance) {
+    gta6master_log::initialize();
+    gta6master_log::write("gta6master session started in runner PID " +
+        std::to_string(GetCurrentProcessId()) + ".");
+    const auto pid = GetCurrentProcessId();
+    Handle map(OpenFileMappingW(FILE_MAP_WRITE, FALSE, ipc_name(pid, L".state").c_str()));
+    Handle ready(OpenEventW(EVENT_MODIFY_STATE, FALSE, ipc_name(pid, L".ready").c_str()));
+    Handle stop(OpenEventW(SYNCHRONIZE, FALSE, ipc_name(pid, L".stop").c_str()));
+    if (!map && !ready && !stop) return run_mod_session(instance);
+    if (!map || !ready || !stop) {
+        gta6master_log::write("Startup failed: loader IPC objects could not be opened.");
+        gta6master_log::shutdown();
+        return 1;
+    }
+    SessionView session(map.value, FILE_MAP_WRITE);
+    if (!session.data) {
+        gta6master_log::write("Startup failed: loader IPC memory could not be mapped.");
+        gta6master_log::shutdown();
+        return 1;
+    }
+
+    const auto report = [&](Startup status) {
+        InterlockedExchange(&session.data->startup, static_cast<LONG>(status));
+        SetEvent(ready.value);
+    };
+    const auto game = reinterpret_cast<HWND>(session.data->game_window);
+    DWORD owner{};
+    GetWindowThreadProcessId(game, &owner);
+    if (owner != pid) {
+        gta6master_log::write("Startup failed: game window owner does not match the runner PID.");
+        report(Startup::InvalidWindow);
+        gta6master_log::shutdown();
+        return 1;
+    }
+    return run_menu(instance, game, stop.value, report);
 }
 
 DWORD WINAPI session_thread(void* instance) {

@@ -191,11 +191,13 @@ MemoryQueue g_scan_queue{kMaximumPendingScans};
 MemoryQueue g_transfer_queue{kMaximumPendingMemoryRequests};
 std::list<MemoryRequest> g_memory_completions;
 std::atomic<bool> g_memory_stopping{true};
-std::thread g_scan_worker;
-std::thread g_transfer_worker;
+// The threads are never destroyed: the process can exit while they run, and destroying a running
+// std::thread terminates the process with a crash code.
+std::thread& g_scan_worker = *new std::thread;
+std::thread& g_transfer_worker = *new std::thread;
 std::uint64_t g_next_script_id{};
 std::atomic<bool> g_scheduler_stop{};
-std::thread g_scheduler;
+std::thread& g_scheduler = *new std::thread;
 thread_local std::chrono::steady_clock::time_point g_callback_deadline;
 
 std::string path_utf8(const std::filesystem::path& path) {
