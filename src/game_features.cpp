@@ -3,6 +3,7 @@
 #include "fault_guard.hpp"
 #include "logger.hpp"
 #include "native_invoker.hpp"
+#include "game_memory.hpp"
 #include "process_memory.hpp"
 #include "world_features.hpp"
 #include "trainer_features.hpp"
@@ -468,7 +469,7 @@ GroupRoster g_group_roster;
 bool g_group_unavailable_logged = false;
 
 bool read_game_memory(std::uintptr_t address, void* out, std::size_t size) noexcept {
-    return process_memory::read(address, {static_cast<char*>(out), size}) == nullptr;
+    return game_memory::read(address, out, size);
 }
 
 // One scope: the Native and the copy of the handles, nothing else. Runs under the VM lock.

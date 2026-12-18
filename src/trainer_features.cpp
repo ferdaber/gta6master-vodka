@@ -4,6 +4,7 @@
 #include "builtin_cheats.hpp"
 #include "game_features.hpp"
 #include "logger.hpp"
+#include "game_memory.hpp"
 #include "process_memory.hpp"
 #include "script_call.hpp"
 #include "vehicle_spawn.hpp"
@@ -159,7 +160,7 @@ struct Nitro {
 } nitro;
 
 template<class T> bool read(std::uintptr_t address, T& value) noexcept {
-    return address && !process_memory::read(address, {reinterpret_cast<char*>(&value), sizeof(value)});
+    return game_memory::read(address, value);
 }
 bool handlers(std::initializer_list<std::uint64_t> hashes) noexcept {
     return ready() && std::all_of(hashes.begin(), hashes.end(), [](auto hash) { return find_handler(hash) != nullptr; });
