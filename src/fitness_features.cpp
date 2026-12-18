@@ -5,6 +5,7 @@
 #include "game_features.hpp"
 #include "logger.hpp"
 #include "native_invoker.hpp"
+#include "game_memory.hpp"
 #include "process_memory.hpp"
 
 #include <Windows.h>
@@ -129,14 +130,12 @@ CharacterSnapshot g_snapshots[2]{};
 
 template <typename T>
 bool safe_read(std::uintptr_t address, T& out) noexcept {
-    return address >= 0x10000 &&
-        !process_memory::read(address, {reinterpret_cast<char*>(&out), sizeof(T)});
+    return game_memory::read(address, out);
 }
 
 template <typename T>
 bool safe_write(std::uintptr_t address, const T& value) noexcept {
-    return address >= 0x10000 &&
-        !process_memory::write(address, {reinterpret_cast<const char*>(&value), sizeof(T)});
+    return game_memory::write(address, value);
 }
 
 bool resolve_rip_relative(std::uintptr_t instruction, std::size_t disp_offset,
@@ -245,9 +244,7 @@ void scan_heap_space(std::uintptr_t space_global, std::size_t& budget) {
             buffer.resize(kChunk);
             for (std::size_t off = 0; off < to_read && !(g_chars[0].ctrl && g_chars[1].ctrl); off += kChunk) {
                 const std::size_t len = (std::min)(kChunk, to_read - off);
-                if (process_memory::read(region_base + off,
-                        {reinterpret_cast<char*>(buffer.data()), len}))
-                    continue;
+                if (!game_memory::read(region_base + off, buffer.data(), len)) continue;
                 // ctrl is 8-byte aligned; ctrl + 0x14 (stat_scope) sits at 8k + 4.
                 for (std::size_t pos = 4; pos + 4 <= len; pos += 8) {
                     std::uint32_t word{};
@@ -314,16 +311,12 @@ bool maintain_character_timers(std::uintptr_t save, const TimerMaintenance& main
 
     std::array<TimerEntry, 32> entries{};
     const std::size_t byte_len = static_cast<std::size_t>(count) * sizeof(TimerEntry);
-    if (process_memory::read(items_ptr + kArrayDataOffset,
-            {reinterpret_cast<char*>(entries.data()), byte_len}))
-        return false;
+    if (!game_memory::read(items_ptr + kArrayDataOffset, entries.data(), byte_len)) return false;
 
     const auto result = apply_timer_maintenance(entries.data(), static_cast<std::size_t>(count), maintenance);
     if (!result.changed) return true;
 
-    if (process_memory::write(items_ptr + kArrayDataOffset,
-            {reinterpret_cast<const char*>(entries.data()), byte_len}))
-        return false;
+    if (!game_memory::write(items_ptr + kArrayDataOffset, entries.data(), byte_len)) return false;
     if (result.new_count != static_cast<std::size_t>(count)) {
         const auto new_count = static_cast<std::int32_t>(result.new_count);
         if (!safe_write(list_ptr + kListCountOffset, new_count)) return false;

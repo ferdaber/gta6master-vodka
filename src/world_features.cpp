@@ -6,6 +6,7 @@
 #include "game_features.hpp"
 #include "logger.hpp"
 #include "native_invoker.hpp"
+#include "game_memory.hpp"
 #include "process_memory.hpp"
 #include "script_call.hpp"
 
@@ -168,7 +169,7 @@ void tick_random_world_features() noexcept {
 
 template<typename T>
 bool read_value(std::uintptr_t address, T& value) {
-    return !process_memory::read(address, {reinterpret_cast<char*>(&value), sizeof(value)});
+    return game_memory::read(address, value);
 }
 
 bool time_scale_matches(float actual, float expected) noexcept {

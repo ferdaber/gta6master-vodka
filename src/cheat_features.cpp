@@ -3,6 +3,7 @@
 #include "fault_guard.hpp"
 #include "logger.hpp"
 #include "native_invoker.hpp"
+#include "game_memory.hpp"
 #include "process_memory.hpp"
 
 #include <Windows.h>
@@ -91,14 +92,12 @@ ULONGLONG g_last_scan_ms{};
 
 template <typename T>
 bool safe_read(std::uintptr_t address, T& out) noexcept {
-    return address >= 0x10000 &&
-        !process_memory::read(address, {reinterpret_cast<char*>(&out), sizeof(T)});
+    return game_memory::read(address, out);
 }
 
 template <typename T>
 bool safe_write(std::uintptr_t address, const T& value) noexcept {
-    return address >= 0x10000 &&
-        !process_memory::write(address, {reinterpret_cast<const char*>(&value), sizeof(T)});
+    return game_memory::write(address, value);
 }
 
 struct ReadableRangeCache {
@@ -312,9 +311,7 @@ void scan_heap_space(std::uintptr_t space_global, std::size_t& budget,
         budget -= to_read;
         for (std::size_t off = 0; off < to_read && !g_manager_obj; off += kChunk) {
             const std::size_t len = (std::min)(kChunk, to_read - off);
-            if (process_memory::read(region_base + off,
-                    {reinterpret_cast<char*>(buffer.data()), len}))
-                continue;
+            if (!game_memory::read(region_base + off, buffer.data(), len)) continue;
             for (std::size_t pos = 0; pos + 8 <= len; pos += 8) {
                 std::uint64_t qword{};
                 std::memcpy(&qword, buffer.data() + pos, sizeof(qword));

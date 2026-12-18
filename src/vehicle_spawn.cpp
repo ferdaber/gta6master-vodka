@@ -3,6 +3,7 @@
 #include "fault_guard.hpp"
 #include "game_features.hpp"
 #include "native_invoker.hpp"
+#include "game_memory.hpp"
 #include "process_memory.hpp"
 #include "trainer_features.hpp"
 #include "vehicle_paint.hpp"
@@ -160,7 +161,7 @@ struct UnlockWork {
 } unlock_work;
 
 template<class T> bool read(std::uintptr_t address, T& value) noexcept {
-    return address && !process_memory::read(address, {reinterpret_cast<char*>(&value), sizeof(value)});
+    return game_memory::read(address, value);
 }
 bool executable(std::uintptr_t rva) noexcept;
 constexpr std::uintptr_t kEntityResolverRva = 0x00D35050;
@@ -313,7 +314,7 @@ std::uintptr_t lookup_model_label_text(std::uint32_t label) noexcept {
 bool copy_model_label(std::uintptr_t address, std::string& label) {
     if (!address) return false;
     std::array<char, 128> bytes{};
-    if (process_memory::read(address, {bytes.data(), bytes.size()})) return false;
+    if (!game_memory::read(address, bytes.data(), bytes.size())) return false;
     const auto end = std::find(bytes.begin(), bytes.end(), '\0');
     if (end == bytes.begin() || end == bytes.end()) return false;
     label.assign(bytes.begin(), end);
@@ -552,8 +553,7 @@ bool nearest_vehicle(Entity& result, Vector3 player_position) {
 }
 bool slots(const Pool& pool, std::vector<std::uint32_t>& result) {
     result.resize(pool.capacity);
-    return !process_memory::read(pool.slots,
-        {reinterpret_cast<char*>(result.data()), result.size() * sizeof(result[0])});
+    return game_memory::read(pool.slots, result.data(), result.size() * sizeof(result[0]));
 }
 std::uint32_t submit(Request* request, int* status) noexcept {
     // All three callbacks are optional; no DLL code/data is retained by the game.
@@ -776,7 +776,7 @@ bool engine_condition(Entity vehicle, float& current, float& maximum) noexcept {
 
     std::array<float, 80> values{};
     const auto bytes = static_cast<std::size_t>(count) * 20;
-    if (process_memory::read(records, {reinterpret_cast<char*>(values.data()), bytes})) return false;
+    if (!game_memory::read(records, values.data(), bytes)) return false;
 
     // Scarlett's pair order is current at +0, maximum at +4. The PC DLL uses the reverse order.
     for (std::uint32_t i = 0; i < count; ++i) {
