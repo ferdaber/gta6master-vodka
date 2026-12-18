@@ -207,7 +207,7 @@ enum class Option {
     CheatFilter00, CheatFilter01, CheatFilter02, CheatFilter03, CheatFilter04, CheatFilter05, CheatFilter06,
     CheatFilter07, CheatFilter08, CheatFilter09, CheatFilter10, CheatFilter11, CheatFilter12, CheatFilter13,
     CheatFilter14, CheatFilter15,
-    CheatAttackForce, CheatVehicleForce, CheatExplodingBalls, CheatExplodingBottles, AutoSkipJourney, ScooterBrosPremium,
+    CheatAttackForce, CheatVehicleForce, CheatExplodingBalls, CheatExplodingBottles, AutoSkipJourney, ScooterBrosCredits,
     Count
 };
 
@@ -411,7 +411,7 @@ constexpr OptionSpec option_specs[]{
     {Option::AutoSkipJourney, "auto_skip_journey", Text::AutoSkipJourney,
         [] { return ride_skip::available(); }, [] { return ride_skip::enabled(); },
         [](bool value) { return ride_skip::set_enabled(value); }},
-    {Option::ScooterBrosPremium, "scooter_bros_premium", Text::ScooterBrosPremium,
+    {Option::ScooterBrosCredits, "scooter_bros_credits", Text::ScooterBrosCredits,
         [] { return scooter_bros::available(); }, [] { return scooter_bros::enabled(); },
         [](bool value) { return scooter_bros::set_enabled(value); }},
 };
@@ -2603,8 +2603,8 @@ private:
     void draw_progress_cash() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::PlayerEconomySection));
-        option_grid({cell(Option::ScooterBrosPremium)});
-        help(text(Text::ScooterBrosPremiumHelp));
+        option_grid({cell(Option::ScooterBrosCredits)});
+        help(text(Text::ScooterBrosCreditsHelp));
         group_gap();
         ImGui::InputScalar(text(Text::CashAmount), ImGuiDataType_S64, &cash_amount_);
         if (value_button(text(Text::AddCash), player_progress::cash_transactions_available() &&
