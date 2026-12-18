@@ -3,10 +3,513 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
+#include <map>
 #include <set>
 #include <string>
+#include <vector>
 
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #expr); return 1; } } while (false)
+
+namespace {
+
+// Fake process memory for the statics resolver: separate blocks, anything else is unreadable.
+class FakeMemory final : public script_context::MemoryReader {
+public:
+    // Writes into the block that holds the range, or makes a new block.
+    void put(std::uintptr_t address, const void* data, std::size_t size) {
+        for (auto& [base, bytes] : blocks_) {
+            if (address >= base && address + size <= base + bytes.size()) {
+                std::memcpy(bytes.data() + (address - base), data, size);
+                return;
+            }
+        }
+        blocks_[address].assign(static_cast<const char*>(data), static_cast<const char*>(data) + size);
+    }
+    template <typename T>
+    void set(std::uintptr_t address, T value) { put(address, &value, sizeof(T)); }
+    void zeros(std::uintptr_t address, std::size_t size) { blocks_[address].assign(size, 0); }
+    void erase(std::uintptr_t address) { blocks_.erase(address); }
+    bool read(std::uintptr_t address, void* out, std::size_t size) const noexcept override {
+        for (const auto& [base, bytes] : blocks_) {
+            if (address >= base && address + size <= base + bytes.size()) {
+                std::memcpy(out, bytes.data() + (address - base), size);
+                return true;
+            }
+        }
+        return false;
+    }
+private:
+    std::map<std::uintptr_t, std::vector<char>> blocks_;
+};
+
+// A context whose root program imports `count` programs; record `cheats_index` is c3607fd5.
+struct FakeGame {
+    static constexpr std::uintptr_t kContext = 0x100000;
+    static constexpr std::uintptr_t kRoot = 0x200000;
+    static constexpr std::uintptr_t kTable = 0x300000;
+    static constexpr std::uintptr_t kStatics = 0x400000;
+    static constexpr std::uintptr_t kPrograms = 0x500000;  // program i at kPrograms + i * 0x1000
+    FakeMemory memory;
+    void build(std::uint32_t root_hash, std::uint32_t count, const std::vector<std::uint32_t>& hashes,
+               const std::vector<std::uint32_t>& bases) {
+        memory.zeros(kContext, 0x400);
+        memory.set<std::uint64_t>(kContext + 0x270, kRoot);
+        memory.set<std::uint64_t>(kContext + 0x2C0, kStatics);
+        memory.zeros(kRoot, 0x200);
+        memory.set<std::uint32_t>(kRoot + 0x10, root_hash);
+        memory.set<std::uint32_t>(kRoot + 0x140, count);
+        memory.set<std::uint32_t>(kRoot + 0x144, count);
+        memory.set<std::uint64_t>(kRoot + 0x148, kTable);
+        memory.zeros(kTable, count * 24);
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const auto program = kPrograms + i * 0x1000;
+            if (i > 0) {  // record 0 is the root itself and has no program
+                memory.zeros(program, 0x20);
+                memory.set<std::uint32_t>(program + 0x10, hashes[i]);
+                memory.set<std::uint64_t>(kTable + i * 24, program);
+            }
+            memory.set<std::uint32_t>(kTable + i * 24 + 8, hashes[i]);
+            memory.set<std::uint32_t>(kTable + i * 24 + 0x0C, bases[i]);
+        }
+        memory.zeros(kStatics, 0x10000);
+    }
+    static std::uintptr_t program(std::uint32_t index) { return kPrograms + index * 0x1000; }
+};
+
+} // namespace
+
+#define CHECK_RUN(expr) do { if (int failed_line = (expr)) { std::fprintf(stderr, "in %s\n", #expr); return failed_line; } } while (false)
+
+// The four slot cheats (re-kit/reports/slot-cheats-re-report.md, section 7.7). Expected values are
+// copied from the report, not derived from the code under test.
+int slot_cheat_tests() {
+    using namespace builtin_cheats;
+
+    // ---- Table: ID, on handler, off function (AF differs and takes the ID as a third argument).
+    CHECK(kSlotCheats.size() == 4);
+    CHECK(slot_cheat_id(SlotCheat::AttackForce) == 0x32A32690u);
+    CHECK(slot_cheat_id(SlotCheat::VehicleForce) == 0xE6B6334Bu);
+    CHECK(slot_cheat_id(SlotCheat::ExplodingBalls) == 0xE1BCA3CAu);
+    CHECK(slot_cheat_id(SlotCheat::ExplodingBottles) == 0xD53A84B1u);
+    CHECK(slot_cheat_id(SlotCheat::None) == 0);
+    CHECK(slot_cheat_info(SlotCheat::AttackForce)->on_handler == 0x077271u);
+    CHECK(slot_cheat_info(SlotCheat::VehicleForce)->on_handler == 0x0772EDu);
+    CHECK(slot_cheat_info(SlotCheat::ExplodingBalls)->on_handler == 0x0418A5u);
+    CHECK(slot_cheat_info(SlotCheat::ExplodingBottles)->on_handler == 0x041C70u);
+    {
+        const std::uintptr_t manager = 0x1234567890;
+        const auto af_on = slot_on_call(SlotCheat::AttackForce, manager);
+        CHECK(af_on.offset == 0x077271u && af_on.argc == 2 && af_on.args[0] == manager && af_on.args[1] == 1);
+        const auto af_off = slot_off_call(SlotCheat::AttackForce, manager);
+        CHECK(af_off.offset == 0x07306Du && af_off.argc == 3);
+        CHECK(af_off.args[0] == manager && af_off.args[1] == 0 && af_off.args[2] == 0x32A32690u);
+        const auto vf_off = slot_off_call(SlotCheat::VehicleForce, manager);
+        CHECK(vf_off.offset == 0x0772EDu && vf_off.argc == 2 && vf_off.args[0] == manager && vf_off.args[1] == 0);
+        const auto balls_off = slot_off_call(SlotCheat::ExplodingBalls, manager);
+        CHECK(balls_off.offset == 0x0418A5u && balls_off.argc == 2 && balls_off.args[1] == 0);
+        const auto bottles_off = slot_off_call(SlotCheat::ExplodingBottles, manager);
+        CHECK(bottles_off.offset == 0x041C70u && bottles_off.argc == 2 && bottles_off.args[1] == 0);
+        for (const auto cheat : {SlotCheat::VehicleForce, SlotCheat::ExplodingBalls, SlotCheat::ExplodingBottles}) {
+            const auto on = slot_on_call(cheat, manager);
+            CHECK(on.argc == 2 && on.args[0] == manager && on.args[1] == 1);
+        }
+        CHECK(slot_on_call(SlotCheat::None, manager).offset == 0 && slot_off_call(SlotCheat::None, manager).offset == 0);
+        // Never the functions that apply the save penalty.
+        for (const auto& info : kSlotCheats)
+            for (const auto offset : {info.on_handler, info.off_function})
+                CHECK(offset != 0x09C10Eu && offset != 0x09C959u && offset != 0x0975A2u);
+    }
+    CHECK(slot_cheat_from_id(0x32A32690u) == SlotCheat::AttackForce);
+    CHECK(slot_cheat_from_id(0xD53A84B1u) == SlotCheat::ExplodingBottles);
+    CHECK(slot_cheat_from_id(0) == SlotCheat::None);
+    CHECK(slot_cheat_from_id(0x231DCEC9u) == SlotCheat::None);
+    CHECK(kManagerSlotOffset == 0x50);
+    CHECK(kManagerSuspendedBit == 0x20 && kManagerPenaltyBit == cheat_features::kFlagPenaltiesApplied);
+    CHECK(kStaticSavedId == 0x224 && kStaticSuspended == 0x220);
+    CHECK(kStaticBallsSpawned == 0x438 && kStaticBallsArmed == 0x440 && kSetCountOffset == 8);
+    CHECK(kContextStaticsOffset == 0x2C0);
+
+    // ---- Switching on is refused for: slot in use, suspended, inactive, statics not resolvable.
+    {
+        const OnCheck ok{true, 0x2, 0, true, 0, 0, false};
+        CHECK(may_switch_on(ok) == SlotRefusal::None);
+        auto c = ok;
+        c.slot = kVehicleForceId;
+        CHECK(may_switch_on(c) == SlotRefusal::SlotInUse);
+        c.slot = 0x231DCEC9u;  // a filter cheat from the game
+        CHECK(may_switch_on(c) == SlotRefusal::SlotInUse);
+        c = ok;
+        c.flags = 0x2 | 0x20;
+        CHECK(may_switch_on(c) == SlotRefusal::Suspended);
+        c = ok;
+        c.static_suspended = 1;
+        CHECK(may_switch_on(c) == SlotRefusal::Suspended);
+        c = ok;
+        c.flags = 0;
+        CHECK(may_switch_on(c) == SlotRefusal::Inactive);
+        c.allow_inactive = true;  // before the activation round
+        CHECK(may_switch_on(c) == SlotRefusal::None);
+        c = ok;
+        c.statics_ok = false;
+        CHECK(may_switch_on(c) == SlotRefusal::NoSaveGuard);
+        c.slot = kVehicleForceId;  // the missing guard is reported first
+        CHECK(may_switch_on(c) == SlotRefusal::NoSaveGuard);
+        c = ok;
+        c.static_saved_id = kAttackForceId;  // 0x224 set outside a suspension
+        CHECK(may_switch_on(c) == SlotRefusal::GuardMismatch);
+        c = ok;
+        c.manager_valid = false;
+        CHECK(may_switch_on(c) == SlotRefusal::NoManager);
+    }
+
+    // ---- Zeroing the saved ID only during a proven suspension and only for our ID.
+    CHECK(should_zero_saved_id(kAttackForceId, true, 1, kAttackForceId));
+    CHECK(!should_zero_saved_id(0, true, 1, 0));
+    CHECK(!should_zero_saved_id(kAttackForceId, false, 1, kAttackForceId));
+    CHECK(!should_zero_saved_id(kAttackForceId, true, 0, kAttackForceId));
+    CHECK(!should_zero_saved_id(kAttackForceId, true, 1, kVehicleForceId));
+    CHECK(!should_zero_saved_id(kAttackForceId, true, 1, 0));
+
+    // ---- Every row of the tick table (7.3).
+    {
+        TickInput base;
+        base.owned = SlotCheat::AttackForce;
+        base.manager_valid = true;
+        base.flags = 0x2;
+        base.slot = kAttackForceId;
+        base.prev_flags_known = true;
+        base.prev_flags = 0x2;
+        CHECK(decide_tick(base).state == TickState::Owned);
+        CHECK(!decide_tick(base).forget && !decide_tick(base).af_cleanup && !decide_tick(base).warn_penalty);
+
+        auto in = base;
+        in.owned = SlotCheat::None;
+        CHECK(decide_tick(in).state == TickState::Idle);
+
+        // Manager not valid: the guard stays, nothing is called.
+        in = base;
+        in.manager_valid = false;
+        auto d = decide_tick(in);
+        CHECK(d.state == TickState::ManagerLost && !d.forget && !d.af_cleanup);
+        // Active flag clear: forget, desired = None, no calls.
+        in = base;
+        in.flags = 0;
+        d = decide_tick(in);
+        CHECK(d.state == TickState::Inactive && d.forget && d.clear_desired && !d.af_cleanup);
+
+        // Suspended: the game cleared the slot. AF runs its cleanup once, with slot == 0 as the condition.
+        in = base;
+        in.flags = 0x2 | 0x20;
+        in.slot = 0;
+        d = decide_tick(in);
+        CHECK(d.state == TickState::Suspended && !d.forget && d.af_cleanup && d.af_cleanup_needs_zero_slot);
+        in.af_cleanup_done = true;
+        CHECK(!decide_tick(in).af_cleanup);
+        in.af_cleanup_done = false;
+        in.owned = SlotCheat::VehicleForce;
+        CHECK(decide_tick(in).state == TickState::Suspended && !decide_tick(in).af_cleanup);
+        in.owned = SlotCheat::AttackForce;
+        in.manager_moved = true;  // replaced manager: not our fields
+        CHECK(!decide_tick(in).af_cleanup);
+        // Suspended, slot holds another cheat: taken.
+        in = base;
+        in.flags = 0x2 | 0x20;
+        in.slot = kExplodingBottlesId;
+        d = decide_tick(in);
+        CHECK(d.state == TickState::Taken && d.forget && d.clear_desired && d.af_cleanup);
+
+        // Suspension over, slot free: switch on again once the player exists.
+        in = base;
+        in.suspended = true;
+        in.slot = 0;
+        in.player_ready = true;
+        CHECK(decide_tick(in).state == TickState::Resume);
+        in.player_ready = false;
+        CHECK(decide_tick(in).state == TickState::WaitPlayer);
+        // Suspension over, the game put our ID back itself.
+        in = base;
+        in.suspended = true;
+        CHECK(decide_tick(in).state == TickState::ResumedByGame);
+
+        // Flag 0x08 newly set while Keep saving is off: suspend and resume between two ticks.
+        in = base;
+        in.flags = 0x2 | 0x08;
+        d = decide_tick(in);
+        CHECK(d.state == TickState::Owned && d.warn_penalty && !d.forget);
+        in.keep_saving = true;
+        CHECK(!decide_tick(in).warn_penalty);
+        in.keep_saving = false;
+        in.prev_flags = 0x2 | 0x08;  // already set before
+        CHECK(!decide_tick(in).warn_penalty);
+        in.prev_flags_known = false;
+        CHECK(!decide_tick(in).warn_penalty);
+        in = base;
+        in.suspended = true;
+        in.flags = 0x2 | 0x08;
+        d = decide_tick(in);
+        CHECK(d.state == TickState::ResumedByGame && d.warn_penalty);
+
+        // Slot taken. AF residue: slot 0 -> cleanup; VF -> nothing (same fields); another ID -> cleanup.
+        in = base;
+        in.slot = 0;
+        d = decide_tick(in);
+        CHECK(d.state == TickState::Taken && d.forget && d.clear_desired && d.af_cleanup && !d.af_cleanup_needs_zero_slot);
+        in.slot = kVehicleForceId;
+        d = decide_tick(in);
+        CHECK(d.state == TickState::Taken && !d.af_cleanup);
+        in.slot = kExplodingBallsId;
+        CHECK(decide_tick(in).state == TickState::Taken && decide_tick(in).af_cleanup);
+        in.slot = 0x6A530C27u;  // a cheat that is not one of ours
+        CHECK(decide_tick(in).state == TickState::Taken && decide_tick(in).af_cleanup);
+        in.af_cleanup_done = true;
+        CHECK(!decide_tick(in).af_cleanup);
+        // Other cheats taken: never an AF cleanup.
+        in = base;
+        in.owned = SlotCheat::VehicleForce;
+        in.slot = kAttackForceId;
+        d = decide_tick(in);
+        CHECK(d.state == TickState::Taken && !d.af_cleanup);
+        in.owned = SlotCheat::ExplodingBalls;
+        in.slot = 0;
+        CHECK(decide_tick(in).state == TickState::Taken && !decide_tick(in).af_cleanup);
+
+        // GC move of the manager: the slot still holds our ID, so it stays ours.
+        in = base;
+        in.manager_moved = true;
+        CHECK(decide_tick(in).state == TickState::Owned);
+        // Manager replaced (new session or save): slot 0, no AF call on the new manager.
+        in.slot = 0;
+        d = decide_tick(in);
+        CHECK(d.state == TickState::Taken && !d.af_cleanup);
+    }
+
+    // ---- When Exploding Balls may go off (7.4).
+    {
+        BallsInput b{true, 4, true, 0, 2000, 1500, 0};
+        CHECK(balls_off_decision(b) == BallsOff::Now);
+        auto c = b;
+        c.spawned_present = false;
+        CHECK(balls_off_decision(c) == BallsOff::WaitNoSet);
+        c = b;
+        c.spawned_count = 3;  // 3 of 4 before 10 s
+        c.ms_since_on = 9999;
+        CHECK(balls_off_decision(c) == BallsOff::WaitSpawning);
+        c.ms_since_on = 10000;  // ... and after 10 s
+        CHECK(balls_off_decision(c) == BallsOff::Now);
+        c = b;
+        c.armed_count = 1;  // a thrown ball is armed
+        CHECK(balls_off_decision(c) == BallsOff::WaitArmed);
+        c = b;
+        c.ms_armed_empty = 999;  // empty for less than 1 s
+        CHECK(balls_off_decision(c) == BallsOff::WaitArmed);
+        c.ms_armed_empty = 1000;
+        CHECK(balls_off_decision(c) == BallsOff::Now);
+        c = b;
+        c.armed_present = false;  // no armed set: nothing uses it
+        c.ms_armed_empty = 0;
+        CHECK(balls_off_decision(c) == BallsOff::Now);
+        c = b;
+        c.armed_count = 2;
+        c.ms_waiting = 14999;
+        CHECK(balls_off_decision(c) == BallsOff::WaitArmed);
+        c.ms_waiting = 15000;  // 15 s timeout: slot = 0 without the handler
+        CHECK(balls_off_decision(c) == BallsOff::Timeout);
+        c = b;
+        c.spawned_present = false;
+        c.ms_waiting = 15000;
+        CHECK(balls_off_decision(c) == BallsOff::Timeout);
+        c = b;
+        c.ms_waiting = 20000;  // safe again: the handler runs, not the timeout
+        CHECK(balls_off_decision(c) == BallsOff::Now);
+    }
+
+    // ---- Armed-set tracking on every tick, and what it means for an off and for the trainer close.
+    {
+        // Switched on at t=1000; the armed set is present and empty from the first tick.
+        std::uint64_t since = 0;
+        since = track_armed_empty_since(since, true, true, 0, 1000);
+        CHECK(since == 1000);
+        since = track_armed_empty_since(since, true, true, 0, 1500);  // later ticks keep the start
+        CHECK(since == 1000);
+        // A ball is thrown: reset; empty again: a new start.
+        CHECK(track_armed_empty_since(since, true, true, 1, 1600) == 0);
+        since = track_armed_empty_since(0, true, true, 0, 1700);
+        CHECK(since == 1700);
+        // Missing set or unreadable sets: reset.
+        CHECK(track_armed_empty_since(since, true, false, 0, 1800) == 0);
+        CHECK(track_armed_empty_since(since, false, true, 0, 1800) == 0);
+        CHECK(track_armed_empty_since(0, true, true, 0, 0) != 0);  // 0 stays "not empty"
+        // Cancelling an off does not reset the tracking: the same start is kept.
+        CHECK(track_armed_empty_since(1700, true, true, 0, 9000) == 1700);
+
+        // A normal off 5 s after on with no ball thrown: safe at once (no extra 1 s wait).
+        {
+            const std::uint64_t on = 1000, now = 6000;
+            std::uint64_t t = 0;
+            for (std::uint64_t tick = on; tick <= now; tick += 33) t = track_armed_empty_since(t, true, true, 0, tick);
+            const BallsInput in{true, 4, true, 0, now - on, now - t, 0};
+            CHECK(balls_off_decision(in) == BallsOff::Now);
+        }
+        // Trainer close with idle balls for more than 1 s: the real off handler (Now).
+        {
+            const std::uint64_t on = 1000, close = 3100;
+            std::uint64_t t = 0;
+            for (std::uint64_t tick = on; tick <= close; tick += 100) t = track_armed_empty_since(t, true, true, 0, tick);
+            t = track_armed_empty_since(t, true, true, 0, close);  // the fresh read at close
+            const BallsInput in{true, 4, true, 0, close - on, close - t, 0};  // ms_waiting 0 at close
+            CHECK(close - t > 1000);
+            CHECK(balls_off_decision(in) == BallsOff::Now);
+        }
+        // Trainer close with an armed ball: the fresh read resets it, so not Now (path without the handler).
+        {
+            const std::uint64_t close = 20000;
+            const auto t = track_armed_empty_since(1000, true, true, 1, close);
+            const BallsInput in{true, 4, true, 1, close - 1000, t ? close - t : 0, 0};
+            CHECK(t == 0);
+            CHECK(balls_off_decision(in) != BallsOff::Now);
+        }
+        // Trainer close right after the last ball went off (less than 1 s empty): not Now.
+        {
+            const std::uint64_t close = 20000;
+            const auto t = track_armed_empty_since(0, true, true, 0, close - 500);
+            const BallsInput in{true, 4, true, 0, close - 1000, close - track_armed_empty_since(t, true, true, 0, close), 0};
+            CHECK(balls_off_decision(in) == BallsOff::WaitArmed);
+        }
+    }
+
+    // ---- Refusal statuses shown while none of ours is on go away when their reason does.
+    {
+        CHECK(idle_status_polled(SlotStatus::GameCheatActive) && idle_status_polled(SlotStatus::SuspendedRefused) &&
+              idle_status_polled(SlotStatus::NoSaveGuard));
+        CHECK(!idle_status_polled(SlotStatus::Idle) && !idle_status_polled(SlotStatus::Paused) &&
+              !idle_status_polled(SlotStatus::WaitingForBalls) && !idle_status_polled(SlotStatus::PenaltyApplied) &&
+              !idle_status_polled(SlotStatus::CallsOff));
+        const IdleStatusInput suspended{true, 0x2 | 0x20, 0, true, 1, 0};
+        CHECK(!idle_status_stale(SlotStatus::SuspendedRefused, suspended));
+        auto in = suspended;
+        in.flags = 0x2;  // flag cleared but static 0x220 still 1: not yet
+        CHECK(!idle_status_stale(SlotStatus::SuspendedRefused, in));
+        in.static_suspended = 0;
+        CHECK(idle_status_stale(SlotStatus::SuspendedRefused, in));
+        in.statics_ok = false;  // statics unknown: the flag alone decides
+        in.static_suspended = 1;
+        CHECK(idle_status_stale(SlotStatus::SuspendedRefused, in));
+        CHECK(idle_status_stale(SlotStatus::SuspendedRefused, IdleStatusInput{false, 0, 0, false, 0, 0}));
+        // Game cheat in the slot: stays until the slot is free.
+        CHECK(!idle_status_stale(SlotStatus::GameCheatActive, IdleStatusInput{true, 0x2, 0x231DCEC9u, true, 0, 0}));
+        CHECK(idle_status_stale(SlotStatus::GameCheatActive, IdleStatusInput{true, 0x2, 0, true, 0, 0}));
+        // No save guard: stays while the statics fail or 0x224 / 0x220 are set.
+        CHECK(!idle_status_stale(SlotStatus::NoSaveGuard, IdleStatusInput{true, 0x2, 0, false, 0, 0}));
+        CHECK(!idle_status_stale(SlotStatus::NoSaveGuard, IdleStatusInput{true, 0x2, 0, true, 0, kAttackForceId}));
+        CHECK(!idle_status_stale(SlotStatus::NoSaveGuard, IdleStatusInput{true, 0x2, 0, true, 1, 0}));
+        CHECK(idle_status_stale(SlotStatus::NoSaveGuard, IdleStatusInput{true, 0x2, 0, true, 0, 0}));
+        // Statuses of an owned cheat are never cleared by this poll.
+        CHECK(!idle_status_stale(SlotStatus::Paused, IdleStatusInput{false, 0, 0, false, 0, 0}));
+        CHECK(!idle_status_stale(SlotStatus::CallsOff, IdleStatusInput{false, 0, 0, false, 0, 0}));
+    }
+
+    // ---- The static resolver on fake memory.
+    {
+        // Root 0E8E47D1 imports c3607fd5 as record 5, statics at 0xA590, next record at 0xAA28.
+        const std::vector<std::uint32_t> hashes{0, 0x08D17348u, 0x17CA1D94u, 0x48391B87u, 0xB6CB0CEBu, 0xC3607FD5u, 0xE435BF6Cu};
+        const std::vector<std::uint32_t> bases{0, 0x1460, 0x7370, 0x8360, 0x8540, 0xA590, 0xAA28};
+        FakeGame game;
+        game.build(0x0E8E47D1u, 7, hashes, bases);
+        game.memory.set<std::uint32_t>(FakeGame::kStatics + 0xA590 + 0x224, kAttackForceId);
+        auto s = resolve_cheat_statics(game.memory, FakeGame::kContext, FakeGame::program(5));
+        CHECK(s.ok);
+        CHECK(s.record_index == 5 && s.base == 0xA590 && s.size_checked);
+        CHECK(s.address(kStaticSavedId) == FakeGame::kStatics + 0xA590 + 0x224);
+        CHECK(s.root == FakeGame::kRoot && s.root_hash == 0x0E8E47D1u && s.program == FakeGame::program(5));
+        CHECK(resolve_cheat_statics(game.memory, FakeGame::kContext, 0).ok);
+        // The record's program must be the manager's program.
+        CHECK(!resolve_cheat_statics(game.memory, FakeGame::kContext, FakeGame::program(4)).ok);
+        // The other root (5B5EEFFE) has c3607fd5 as record 6 at 0xB720: read at run time, not hard-coded.
+        {
+            FakeGame other;
+            other.build(0x5B5EEFFEu, 8, {0, 0x08D17348u, 0x0E8E47D1u, 0x17CA1D94u, 0x48391B87u, 0xB6CB0CEBu, 0xC3607FD5u, 0xE435BF6Cu},
+                        {0, 0x1190, 0x70A0, 0x8500, 0x94F0, 0x96D0, 0xB720, 0xBBB8});
+            const auto o = resolve_cheat_statics(other.memory, FakeGame::kContext, FakeGame::program(6));
+            CHECK(o.ok && o.record_index == 6 && o.address(kStaticSavedId) == FakeGame::kStatics + 0xB720 + 0x224);
+        }
+        // Root is c3607fd5: record 0.
+        {
+            FakeGame self;
+            self.build(0xC3607FD5u, 3, {0, 0x08D17348u, 0x48391B87u}, {0, 0x498, 0x7000});
+            const auto r = resolve_cheat_statics(self.memory, FakeGame::kContext, FakeGame::kRoot);
+            CHECK(r.ok && r.record_index == 0 && r.base == 0 && r.size_checked);
+            CHECK(r.address(kStaticSavedId) == FakeGame::kStatics + 0x224);
+        }
+        // Record missing.
+        {
+            FakeGame none;
+            none.build(0x0E8E47D1u, 5, {0, 0x08D17348u, 0x17CA1D94u, 0x48391B87u, 0xB6CB0CEBu}, {0, 0x1460, 0x7370, 0x8360, 0x8540});
+            const auto r = resolve_cheat_statics(none.memory, FakeGame::kContext, 0);
+            CHECK(!r.ok && r.failure);
+        }
+        // Two records name c3607fd5.
+        {
+            FakeGame twice;
+            twice.build(0x0E8E47D1u, 4, {0, 0xC3607FD5u, 0x17CA1D94u, 0xC3607FD5u}, {0, 0x1000, 0x1498, 0x2000});
+            CHECK(!resolve_cheat_statics(twice.memory, FakeGame::kContext, 0).ok);
+        }
+        // The static size from the records is not 0x498.
+        {
+            FakeGame wrong;
+            wrong.build(0x0E8E47D1u, 3, {0, 0xC3607FD5u, 0x17CA1D94u}, {0, 0x1000, 0x1400});
+            CHECK(!resolve_cheat_statics(wrong.memory, FakeGame::kContext, 0).ok);
+        }
+        // c3607fd5 is the last record: accepted, size unproven.
+        {
+            FakeGame last;
+            last.build(0x0E8E47D1u, 3, {0, 0x17CA1D94u, 0xC3607FD5u}, {0, 0x1000, 0x8000});
+            const auto r = resolve_cheat_statics(last.memory, FakeGame::kContext, 0);
+            CHECK(r.ok && r.record_index == 2 && !r.size_checked && r.base == 0x8000);
+        }
+        // Unreadable memory: statics block, context, import table, program.
+        {
+            FakeGame broken;
+            broken.build(0x0E8E47D1u, 7, hashes, bases);
+            broken.memory.erase(FakeGame::kStatics);
+            CHECK(!resolve_cheat_statics(broken.memory, FakeGame::kContext, 0).ok);
+            broken.build(0x0E8E47D1u, 7, hashes, bases);
+            broken.memory.erase(FakeGame::kTable);
+            CHECK(!resolve_cheat_statics(broken.memory, FakeGame::kContext, 0).ok);
+            broken.build(0x0E8E47D1u, 7, hashes, bases);
+            broken.memory.erase(FakeGame::program(5));
+            CHECK(!resolve_cheat_statics(broken.memory, FakeGame::kContext, 0).ok);
+            broken.build(0x0E8E47D1u, 7, hashes, bases);
+            broken.memory.erase(FakeGame::kContext);
+            CHECK(!resolve_cheat_statics(broken.memory, FakeGame::kContext, 0).ok);
+            CHECK(!resolve_cheat_statics(broken.memory, 0, 0).ok);
+            // A null statics pointer or an implausible import count.
+            broken.build(0x0E8E47D1u, 7, hashes, bases);
+            broken.memory.set<std::uint64_t>(FakeGame::kContext + 0x2C0, 0);
+            CHECK(!resolve_cheat_statics(broken.memory, FakeGame::kContext, 0).ok);
+            broken.build(0x0E8E47D1u, 7, hashes, bases);
+            broken.memory.set<std::uint32_t>(FakeGame::kRoot + 0x144, 100000);
+            CHECK(!resolve_cheat_statics(broken.memory, FakeGame::kContext, 0).ok);
+        }
+    }
+
+    // ---- Favorites autostart: only the first slot-cheat favorite is started.
+    {
+        const bool is_slot[5]{false, true, false, true, true};
+        bool keep[5]{};
+        autostart_slot_filter(is_slot, keep, 5);
+        CHECK(keep[0] && keep[1] && keep[2] && !keep[3] && !keep[4]);
+        const bool none[3]{false, false, false};
+        bool keep_none[3]{};
+        autostart_slot_filter(none, keep_none, 3);
+        CHECK(keep_none[0] && keep_none[1] && keep_none[2]);
+        const bool first[2]{true, true};
+        bool keep_first[2]{};
+        autostart_slot_filter(first, keep_first, 2);
+        CHECK(keep_first[0] && !keep_first[1]);
+    }
+    return 0;
+}
 
 // Expected values are copied from the native-call spec, not derived from the code under test.
 int main() {
@@ -188,5 +691,6 @@ int main() {
     for (const auto other : {kActivateCheatSystem, kHandlerCash, kHandlerMaxAmmo, kHandlerBodyArmor, kHandlerRocketLauncher,
              kHandlerAllExplosives, kHandlerCycleWeather, kHandlerExplosiveShotgun})
         CHECK(handlers.count(other) == 0);
+    CHECK_RUN(slot_cheat_tests());
     return 0;
 }

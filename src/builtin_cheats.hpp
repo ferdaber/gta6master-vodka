@@ -7,6 +7,8 @@
 // handler through script_call. This header holds only pure logic and constants so that
 // tests/builtin_cheats.cpp can compile it without the game.
 
+#include "script_context.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -268,6 +270,411 @@ struct FilterOps {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The four slot cheats (re-kit/reports/slot-cheats-re-report.md, sections 4 and 7). The game has
+// one active-cheat slot (manager VM +72); a check in the game's event code passes only when the
+// slot holds the cheat's ID. The trainer runs the cheat's own handler through script_call and then
+// writes the ID to the slot itself, which applies no save penalty. Never call f_09c10e or
+// f_09c959: they apply the penalty. At most one of the four can be on.
+// ---------------------------------------------------------------------------------------------
+enum class SlotCheat : std::uint8_t { None, AttackForce, VehicleForce, ExplodingBalls, ExplodingBottles };
+inline constexpr std::size_t kSlotCheatCount = 4;
+
+struct SlotCheatInfo {
+    SlotCheat cheat;
+    const char* name;            // log name (the menu uses i18n texts)
+    std::uint32_t id;            // the value the game's checks compare the slot with
+    std::uint32_t on_handler;    // f(manager, true)
+    std::uint32_t off_function;  // AF: the shared worker f_07306d(manager, 0, AF); others: the handler
+    std::uint32_t off_argc;
+};
+inline constexpr std::uint32_t kAttackForceId = 0x32A32690u;
+inline constexpr std::uint32_t kVehicleForceId = 0xE6B6334Bu;
+inline constexpr std::uint32_t kExplodingBallsId = 0xE1BCA3CAu;
+inline constexpr std::uint32_t kExplodingBottlesId = 0xD53A84B1u;
+// Attack Force's own handler returns without cleaning up unless the slot holds VF (a game bug), so
+// its off path calls the shared AF/VF worker directly with enable 0 and the AF ID.
+inline constexpr std::uint32_t kForceWorker = 0x07306Du;
+inline constexpr std::array<SlotCheatInfo, kSlotCheatCount> kSlotCheats{{
+    {SlotCheat::AttackForce, "Attack Force", kAttackForceId, 0x077271u, kForceWorker, 3},
+    {SlotCheat::VehicleForce, "Vehicle Force", kVehicleForceId, 0x0772EDu, 0x0772EDu, 2},
+    {SlotCheat::ExplodingBalls, "Exploding Balls", kExplodingBallsId, 0x0418A5u, 0x0418A5u, 2},
+    {SlotCheat::ExplodingBottles, "Exploding Bottles", kExplodingBottlesId, 0x041C70u, 0x041C70u, 2},
+}};
+
+[[nodiscard]] constexpr const SlotCheatInfo* slot_cheat_info(SlotCheat cheat) noexcept {
+    for (const auto& info : kSlotCheats)
+        if (info.cheat == cheat) return &info;
+    return nullptr;
+}
+[[nodiscard]] constexpr std::uint32_t slot_cheat_id(SlotCheat cheat) noexcept {
+    const auto* info = slot_cheat_info(cheat);
+    return info ? info->id : 0u;
+}
+[[nodiscard]] constexpr const char* slot_cheat_name(SlotCheat cheat) noexcept {
+    const auto* info = slot_cheat_info(cheat);
+    return info ? info->name : "none";
+}
+[[nodiscard]] constexpr SlotCheat slot_cheat_from_id(std::uint32_t id) noexcept {
+    for (const auto& info : kSlotCheats)
+        if (id != 0 && info.id == id) return info.cheat;
+    return SlotCheat::None;
+}
+
+// One script function call: code offset in c3607fd5, argument count and arguments.
+struct SlotCall {
+    std::uint32_t offset{};
+    std::uint32_t argc{};
+    std::uint64_t args[3]{};
+};
+[[nodiscard]] constexpr SlotCall slot_on_call(SlotCheat cheat, std::uintptr_t manager) noexcept {
+    const auto* info = slot_cheat_info(cheat);
+    if (!info) return {};
+    return {info->on_handler, 2, {manager, 1, 0}};
+}
+[[nodiscard]] constexpr SlotCall slot_off_call(SlotCheat cheat, std::uintptr_t manager) noexcept {
+    const auto* info = slot_cheat_info(cheat);
+    if (!info) return {};
+    if (info->off_argc == 3) return {info->off_function, 3, {manager, 0, info->id}};
+    return {info->off_function, 2, {manager, 0, 0}};
+}
+
+// Manager fields (object offsets; VM +N is at object + 8 + N) and flag bits.
+inline constexpr std::size_t kManagerSlotOffset = 8 + 72;      // u32: the active slot cheat ID (0 = none)
+inline constexpr std::uint32_t kManagerPenaltyBit = 0x08;      // save penalty applied (also set by Keep saving)
+inline constexpr std::uint32_t kManagerSuspendedBit = 0x20;    // cheats suspended by the game (mission)
+
+// Statics of c3607fd5 in the main story context (report section 3.4).
+inline constexpr std::uintptr_t kContextStaticsOffset = 0x2C0;  // context: pointer to the statics block
+inline constexpr std::uintptr_t kImportStaticsBaseOffset = 0x0C;  // import record: u32 offset of its statics
+inline constexpr std::uint32_t kCheatsStaticsSize = 0x498;      // c3607fd5's own static size (file data)
+inline constexpr std::uint32_t kStaticSuspended = 0x220;        // u8: 1 between suspend and resume
+inline constexpr std::uint32_t kStaticSavedId = 0x224;          // i32: slot ID saved at suspend
+inline constexpr std::uint32_t kStaticBallsSpawned = 0x438;     // object pointer: set of spawned balls
+inline constexpr std::uint32_t kStaticBallsArmed = 0x440;       // object pointer: set of armed balls
+inline constexpr std::size_t kSetCountOffset = 8;               // i32 element count (VM +0)
+inline constexpr std::int32_t kBallsSpawnCount = 4;
+
+struct CheatStatics {
+    bool ok{};
+    const char* failure{};          // literal; set when !ok
+    std::uintptr_t root{};          // root program of the context
+    std::uint32_t root_hash{};
+    std::uintptr_t statics{};       // the context's statics block
+    std::uintptr_t program{};       // the c3607fd5 program the record names
+    std::uint32_t record_index{};
+    std::uintptr_t record{};
+    std::uint32_t base{};           // u32 at record + 0x0C
+    bool size_checked{};            // the next record proved the static size (0x498)
+    [[nodiscard]] constexpr std::uintptr_t address(std::uint32_t offset) const noexcept {
+        return statics + base + offset;
+    }
+};
+
+// Finds c3607fd5's statics in `context` with guarded reads only (no allocation):
+//   root = [context+0x270], statics = [context+0x2C0], record = the import record of root whose
+//   program has hash 0xC3607FD5 (record 0 when root itself is c3607fd5), address = statics +
+//   u32[record+0x0C] + offset.
+// Refuses unless every pointer reads, exactly one record matches, the record's program equals
+// `expected_program` (the manager's own program; 0 skips that check), the next record (if any)
+// proves the static size 0x498, and the saved-ID and suspended statics are readable.
+[[nodiscard]] inline CheatStatics resolve_cheat_statics(const script_context::MemoryReader& reader,
+                                                        std::uintptr_t context,
+                                                        std::uintptr_t expected_program) noexcept {
+    using script_context::read_value;
+    CheatStatics out;
+    auto fail = [&](const char* why) {
+        out.ok = false;
+        out.failure = why;
+        return out;
+    };
+    if (context < 0x10000) return fail("no script context");
+    if (!read_value(reader, context + script_context::kRootProgramOffset, out.root) || out.root < 0x10000 ||
+        (out.root & 7u) != 0)
+        return fail("the context's root program could not be read");
+    if (!read_value(reader, out.root + script_context::kProgramHashOffset, out.root_hash))
+        return fail("the root program's hash could not be read");
+    if (!read_value(reader, context + kContextStaticsOffset, out.statics) || out.statics < 0x10000 ||
+        (out.statics & 7u) != 0)
+        return fail("the context's statics pointer could not be read");
+    std::uint32_t count = 0;
+    std::uintptr_t table = 0;
+    if (!read_value(reader, out.root + script_context::kImportCountOffset, count) || count == 0 ||
+        count > 64)
+        return fail("the root program's import count could not be read or is implausible");
+    if (!read_value(reader, out.root + script_context::kImportTableOffset, table) || table < 0x10000)
+        return fail("the root program's import table could not be read");
+    bool found = false;
+    if (out.root_hash == kCheatsProgramHash) {
+        out.record_index = 0;
+        out.program = out.root;
+        found = true;
+    } else {
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const std::uintptr_t entry = table + i * script_context::kImportEntrySize;
+            std::uintptr_t program = 0;
+            std::uint32_t hash = 0;
+            if (!read_value(reader, entry + script_context::kImportProgramOffset, program) || program < 0x10000)
+                continue;  // record 0 (the root itself) has no program
+            if (!read_value(reader, program + script_context::kProgramHashOffset, hash) || hash != kCheatsProgramHash)
+                continue;
+            if (found) return fail("more than one import record names c3607fd5");
+            found = true;
+            out.record_index = i;
+            out.program = program;
+        }
+    }
+    if (!found) return fail("no import record of the root program names c3607fd5");
+    out.record = table + out.record_index * script_context::kImportEntrySize;
+    if (expected_program && out.program != expected_program)
+        return fail("the import record's program is not the cheat manager's program");
+    if (!read_value(reader, out.record + kImportStaticsBaseOffset, out.base))
+        return fail("the import record's statics offset could not be read");
+    if (out.record_index + 1 < count) {
+        std::uint32_t next = 0;
+        if (!read_value(reader, out.record + script_context::kImportEntrySize + kImportStaticsBaseOffset, next))
+            return fail("the next import record's statics offset could not be read");
+        if (next < out.base || next - out.base != kCheatsStaticsSize)
+            return fail("the statics size from the import records is not c3607fd5's (0x498)");
+        out.size_checked = true;
+    }
+    std::uint8_t suspended = 0;
+    std::uint32_t saved = 0;
+    if (!read_value(reader, out.address(kStaticSuspended), suspended) ||
+        !read_value(reader, out.address(kStaticSavedId), saved))
+        return fail("the suspend statics (0x220, 0x224) could not be read");
+    out.ok = true;
+    return out;
+}
+
+// May a slot cheat be switched on? Checked before the rounds (with `allow_inactive`, because the
+// activation round may still switch the cheat system on) and again inside the VM lock.
+enum class SlotRefusal : std::uint8_t {
+    None,
+    NoManager,      // the cheat manager is not found or not valid
+    NoSaveGuard,    // static 0x224 could not be resolved: the suspend protection would be missing
+    GuardMismatch,  // the suspend statics are not consistent with the manager's flags
+    Inactive,       // the cheat system is not active
+    Suspended,      // the game has suspended cheats (a mission)
+    SlotInUse,      // the slot holds a cheat that the user or the game switched on
+};
+struct OnCheck {
+    bool manager_valid{};
+    std::uint32_t flags{};
+    std::uint32_t slot{};
+    bool statics_ok{};
+    std::uint8_t static_suspended{};
+    std::uint32_t static_saved_id{};
+    bool allow_inactive{};
+};
+[[nodiscard]] constexpr SlotRefusal may_switch_on(const OnCheck& c) noexcept {
+    if (!c.manager_valid) return SlotRefusal::NoManager;
+    if (!c.statics_ok) return SlotRefusal::NoSaveGuard;
+    if (!cheat_system_active(c.flags) && !c.allow_inactive) return SlotRefusal::Inactive;
+    if ((c.flags & kManagerSuspendedBit) != 0 || c.static_suspended != 0) return SlotRefusal::Suspended;
+    // Outside a suspension both statics are 0 (suspend sets 0x220 first, resume clears it last).
+    if (c.static_saved_id != 0) return SlotRefusal::GuardMismatch;
+    if (c.slot != 0) return SlotRefusal::SlotInUse;
+    return SlotRefusal::None;
+}
+[[nodiscard]] constexpr const char* describe(SlotRefusal refusal) noexcept {
+    switch (refusal) {
+    case SlotRefusal::None: return "none";
+    case SlotRefusal::NoManager: return "the cheat manager is not available";
+    case SlotRefusal::NoSaveGuard: return "static 0x224 of c3607fd5 could not be resolved, so the protection against the save penalty would be missing";
+    case SlotRefusal::GuardMismatch: return "the suspend statics are not consistent (0x224 is set outside a suspension)";
+    case SlotRefusal::Inactive: return "the cheat system is not active";
+    case SlotRefusal::Suspended: return "the game has paused cheats (mission)";
+    case SlotRefusal::SlotInUse: return "a cheat from the game is active";
+    }
+    return "?";
+}
+
+// Should the copy of our ID that the game saved at suspend (static 0x224) be zeroed? Only while
+// the suspended static is 1, which also proves the statics address: suspend writes 0x220 = 1 before
+// 0x224 and resume clears 0x224 before 0x220.
+[[nodiscard]] constexpr bool should_zero_saved_id(std::uint32_t guard_id, bool statics_ok, std::uint8_t static_suspended,
+                                                  std::uint32_t static_saved_id) noexcept {
+    return guard_id != 0 && statics_ok && static_suspended == 1 && static_saved_id == guard_id;
+}
+
+// What one script tick finds while the trainer owns a slot cheat (spec 7.3).
+enum class TickState : std::uint8_t {
+    Idle,           // nothing is owned
+    ManagerLost,    // the manager could not be validated: keep the guard, look for it again
+    Inactive,       // the cheat system was switched off: forget the cheat
+    Suspended,      // the game suspended cheats; our ID was cleared from the slot by the game
+    Resume,         // the suspension ended and the slot is free: switch our cheat back on
+    WaitPlayer,     // as Resume, but the player ped does not exist yet
+    ResumedByGame,  // the suspension ended and the game put our ID back itself (flag 0x08 was set)
+    Owned,          // the slot holds our ID: nothing to do
+    Taken,          // the slot was cleared or holds another ID: forget the cheat, never touch the slot
+};
+struct TickInput {
+    SlotCheat owned{SlotCheat::None};
+    bool suspended{};          // our record that the game suspended our cheat
+    bool af_cleanup_done{};    // AF's cleanup already ran after the game switched it off
+    bool manager_valid{};
+    bool manager_moved{};      // the validated manager is at another address than when we switched on
+    std::uint32_t flags{};
+    std::uint32_t slot{};
+    bool prev_flags_known{};
+    std::uint32_t prev_flags{};
+    bool keep_saving{};        // "Keep saving" now or at the previous tick: it sets flag 0x08 itself
+    bool player_ready{};
+};
+struct TickDecision {
+    TickState state{TickState::Idle};
+    bool forget{};             // owned -> None
+    bool clear_desired{};      // desired -> None (only if it is still the owned cheat)
+    bool af_cleanup{};         // run f_07306d(manager, 0, AF), with slot not AF and not VF
+    bool af_cleanup_needs_zero_slot{};  // the cleanup's condition is slot == 0 (during a suspension)
+    bool warn_penalty{};       // flag 0x08 newly set while Keep saving is off: the game applied the penalty
+};
+[[nodiscard]] constexpr TickDecision decide_tick(const TickInput& in) noexcept {
+    TickDecision d;
+    const std::uint32_t id = slot_cheat_id(in.owned);
+    if (in.owned == SlotCheat::None || id == 0) return d;
+    if (!in.manager_valid) {
+        d.state = TickState::ManagerLost;
+        return d;
+    }
+    if (!cheat_system_active(in.flags)) {
+        d.state = TickState::Inactive;
+        d.forget = true;
+        d.clear_desired = true;
+        return d;
+    }
+    const bool af = in.owned == SlotCheat::AttackForce;
+    if ((in.flags & kManagerSuspendedBit) != 0) {
+        if (in.slot == 0 || in.slot == id) {
+            d.state = TickState::Suspended;
+            // The game's off call ran AF's broken handler: clean up once, while the slot is empty.
+            d.af_cleanup = af && in.slot == 0 && !in.af_cleanup_done && !in.manager_moved;
+            d.af_cleanup_needs_zero_slot = d.af_cleanup;
+            return d;
+        }
+        d.state = TickState::Taken;
+        d.forget = true;
+        d.clear_desired = true;
+        d.af_cleanup = af && in.slot != kVehicleForceId && !in.af_cleanup_done && !in.manager_moved;
+        return d;
+    }
+    if (in.slot == id) {
+        d.state = in.suspended ? TickState::ResumedByGame : TickState::Owned;
+        d.warn_penalty = in.prev_flags_known && (in.flags & kManagerPenaltyBit) != 0 &&
+            (in.prev_flags & kManagerPenaltyBit) == 0 && !in.keep_saving;
+        return d;
+    }
+    if (in.suspended && in.slot == 0) {
+        d.state = in.player_ready ? TickState::Resume : TickState::WaitPlayer;
+        return d;
+    }
+    // The slot was cleared (the same cheat by button combination, or the game forbade it) or holds
+    // another cheat (switched on in the game). AF leaves its residue unless VF now uses the fields.
+    d.state = TickState::Taken;
+    d.forget = true;
+    d.clear_desired = true;
+    d.af_cleanup = af && in.slot != kVehicleForceId && in.slot != kAttackForceId &&
+        !in.af_cleanup_done && !in.manager_moved;
+    return d;
+}
+
+// When Exploding Balls may be switched off (spec 7.4). Its handler dereferences the spawned set,
+// the spawn continuations add to it, and the armed-ball tick uses the armed set: switching off at a
+// bad moment leaves script code using a null set.
+enum class BallsOff : std::uint8_t {
+    Now,
+    WaitNoSet,     // the spawned set is null
+    WaitSpawning,  // fewer than 4 balls and less than 10 s since switching on
+    WaitArmed,     // a thrown ball is armed, or the armed set has been empty for less than 1 s
+    Timeout,       // waited 15 s: write slot = 0 without the handler and leave both sets
+};
+struct BallsInput {
+    bool spawned_present{};
+    std::int32_t spawned_count{};
+    bool armed_present{};
+    std::int32_t armed_count{};
+    std::uint64_t ms_since_on{};
+    std::uint64_t ms_armed_empty{};  // how long the armed set has been empty without a break (0 if not)
+    std::uint64_t ms_waiting{};      // how long the off has been waiting
+};
+inline constexpr std::uint64_t kBallsSpawnWaitMs = 10000;
+inline constexpr std::uint64_t kBallsArmedEmptyMs = 1000;
+inline constexpr std::uint64_t kBallsTimeoutMs = 15000;
+
+// Tracks since when the armed-balls set has been present and empty (0 = not empty now). Called on
+// every tick while Exploding Balls is ours and not suspended, and again right before each off
+// decision, so the 1 s rule of balls_off_decision is already met when an off or the trainer close
+// comes. `read` false (the sets could not be read), a missing set or any armed ball resets it.
+constexpr std::uint64_t track_armed_empty_since(std::uint64_t since, bool read, bool armed_present,
+                                                std::int32_t armed_count, std::uint64_t now) noexcept {
+    if (!read || !armed_present || armed_count != 0) return 0;
+    if (since) return since;
+    return now ? now : 1;  // 0 means "not empty"
+}
+[[nodiscard]] constexpr BallsOff balls_off_decision(const BallsInput& in) noexcept {
+    const bool spawned_ok = in.spawned_present &&
+        (in.spawned_count == kBallsSpawnCount || in.ms_since_on >= kBallsSpawnWaitMs);
+    const bool armed_ok = !in.armed_present || (in.armed_count == 0 && in.ms_armed_empty >= kBallsArmedEmptyMs);
+    if (spawned_ok && armed_ok) return BallsOff::Now;
+    if (in.ms_waiting >= kBallsTimeoutMs) return BallsOff::Timeout;
+    if (!in.spawned_present) return BallsOff::WaitNoSet;
+    if (!spawned_ok) return BallsOff::WaitSpawning;
+    return BallsOff::WaitArmed;
+}
+
+// Favorites autostart: of several slot-cheat favorites only the first (in favorites order) is
+// started, so autostart never switches between them. `is_slot[i]` says whether favorite i is a slot
+// cheat; `keep[i]` receives whether it is started. Other favorites are always kept.
+constexpr void autostart_slot_filter(const bool* is_slot, bool* keep, std::size_t count) noexcept {
+    bool seen = false;
+    for (std::size_t i = 0; i < count; ++i) {
+        keep[i] = !is_slot[i] || !seen;
+        seen = seen || is_slot[i];
+    }
+}
+
+// What the menu shows for the four boxes and the status line.
+enum class SlotStatus : std::uint8_t {
+    Idle,
+    GameCheatActive,  // the slot holds a cheat from the game: ours cannot be switched on
+    Paused,           // the game suspended cheats while ours is on
+    WaitingForBalls,  // Exploding Balls is waiting for a safe moment to switch off
+    NoSaveGuard,      // static 0x224 could not be resolved: none can be switched on
+    PenaltyApplied,   // a suspend and resume fell between two ticks and the game applied the penalty
+    CallsOff,         // script_call is latched off while ours holds the slot
+    SuspendedRefused, // switching on was refused because the game has cheats suspended
+};
+
+// Whether a refusal status shown while none of ours is on is out of date (polled once a second).
+// GameCheatActive ends when the slot is free; SuspendedRefused when the game's suspension ended;
+// NoSaveGuard when the statics resolve and 0x224 and 0x220 are clear again. A manager that is not
+// valid ends every one of them (new session, Story Mode left).
+struct IdleStatusInput {
+    bool manager_valid{};
+    std::uint32_t flags{};
+    std::uint32_t slot{};
+    bool statics_ok{};
+    std::uint8_t static_suspended{};
+    std::uint32_t static_saved_id{};
+};
+constexpr bool idle_status_polled(SlotStatus status) noexcept {
+    return status == SlotStatus::GameCheatActive || status == SlotStatus::SuspendedRefused ||
+        status == SlotStatus::NoSaveGuard;
+}
+constexpr bool idle_status_stale(SlotStatus status, const IdleStatusInput& in) noexcept {
+    if (!idle_status_polled(status)) return false;
+    if (!in.manager_valid) return true;
+    switch (status) {
+    case SlotStatus::GameCheatActive: return in.slot == 0;
+    case SlotStatus::SuspendedRefused:
+        return (in.flags & kManagerSuspendedBit) == 0 && (!in.statics_ok || in.static_suspended == 0);
+    case SlotStatus::NoSaveGuard: return in.statics_ok && in.static_suspended == 0 && in.static_saved_id == 0;
+    default: return false;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Runtime (src/builtin_cheats.cpp).
 // ---------------------------------------------------------------------------------------------
 [[nodiscard]] bool toggle_available(Toggle toggle) noexcept;
@@ -283,6 +690,15 @@ bool run_action(Action action);
 // Vehicle spawn cheat by index into kVehicleCheats: the game's handler spawns it.
 [[nodiscard]] bool vehicle_available() noexcept;
 bool spawn_vehicle(std::size_t index);
+
+// Slot cheats. Menu thread: records which one is wanted (None = all off); the script-thread tick
+// switches, at most one at a time. Ticking another one switches.
+[[nodiscard]] bool slot_cheats_available() noexcept;
+// True when the menu should show this cheat ticked: it is the wanted one, or it is Exploding Balls
+// waiting for a safe moment to switch off while nothing else is wanted.
+[[nodiscard]] bool slot_cheat_shown(SlotCheat cheat) noexcept;
+bool set_slot_cheat(SlotCheat cheat, bool value);
+[[nodiscard]] SlotStatus slot_status() noexcept;
 
 // Any model through the cheats' spawn placement. Script thread only, one at a time. start returns
 // false with the reason in `status`. poll reports Finished or Lost once, then None; the vehicle is

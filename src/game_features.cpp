@@ -1497,8 +1497,10 @@ bool shutdown() {
         trainer_features::restore();
         player_progress::shutdown();
         fitness_features::shutdown();
-        cheat_features::shutdown();
+        // builtin_cheats first: switching a slot cheat off needs the cheat manager that
+        // cheat_features::shutdown() forgets.
         builtin_cheats::shutdown();
+        cheat_features::shutdown();
         ride_skip::shutdown();
         g_weapon_acquisition.reset();
         g_weapon_acquisition_pending.store(false, std::memory_order_release);
