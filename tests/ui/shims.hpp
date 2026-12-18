@@ -13,6 +13,7 @@
 #include "../../src/game_features.hpp"
 #include "../../src/logger.hpp"
 #include "../../src/ride_skip.hpp"
+#include "../../src/scooter_bros.hpp"
 #include "../../src/trainer_features.hpp"
 #include "../../src/vehicle_paint.hpp"
 #include "../../src/vehicle_spawn.hpp"
@@ -87,6 +88,11 @@ namespace shim_ride_skip {
 using namespace ::ride_skip;
 inline bool available() noexcept { return ui_preview::game_ready(); }
 } // namespace shim_ride_skip
+
+namespace shim_scooter_bros {
+using namespace ::scooter_bros;
+inline bool available() noexcept { return ui_preview::game_ready(); }
+} // namespace shim_scooter_bros
 
 namespace shim_vehicle_spawn {
 using namespace ::vehicle_spawn;

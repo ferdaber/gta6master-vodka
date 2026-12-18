@@ -57,6 +57,7 @@ trainer.run("acquire_weapon", trainer.catalog("weapons")[1], 100)
 | 玩家 | `invincibility`、`infinite_stamina`、`keep_vitals`、`disable_special_ability`、`one_shot_kill`、`teleport_gun`、`auto_walk`、`drunk_effect`、`first_person`、`fast_run`、`no_gravity`、`entity_no_gravity`、`no_ragdoll`、`invisible`、`infinite_breath`、`noclip`、`auto_heal`、`no_damage`、`freeze_position`、`no_collision`、`only_player_damage`、`infinite_focus`、`disable_strength_decay`、`disable_cardio_decay`、`disable_hunger`、`disable_tiredness`、`disable_strength_cooldown`、`disable_cardio_cooldown` |
 | 通缉 | `never_wanted`、`disable_wanted`、`everyone_ignore`、`police_ignore` |
 | 传送 | `auto_waypoint`、`auto_skip_journey` |
+| 进度 | `scooter_bros_credits` |
 | 载具 | `auto_repair`、`vehicle_invincible`、`vehicle_invisible`、`bulletproof_tyres`、`nitro`、`infinite_fuel`、`auto_upright`、`vehicle_no_gravity` |
 | 武器 | `keep_weapons_on_death`、`auto_refill_ammo`、`infinite_ammo_clip`、`infinite_ammo` |
 | 世界 | `follow_system_clock`、`pause_clock`、`pause_game`、`blackout`、`random_peds_flee`、`game_speed`、`traffic_density`、`pedestrian_density`、`ambient_density`、`random_police`、`random_trains`、`random_boats`、`hold_clock`、`hold_weather` |

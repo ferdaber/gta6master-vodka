@@ -88,7 +88,7 @@ add_executable(gta6master_cli src/loader.cpp src/app_icon.rc)
 set_target_properties(gta6master_cli PROPERTIES OUTPUT_NAME gta6master-cli)
 add_library(gta6master_module SHARED src/app.cpp src/native_invoker.cpp src/game_features.cpp src/logger.cpp src/lua_scripts.cpp
     src/process_memory.cpp src/saved_locations.cpp src/world_features.cpp src/trainer_features.cpp src/player_progress.cpp
-    src/vehicle_spawn.cpp src/vehicle_paint.cpp src/fitness_features.cpp src/cheat_features.cpp src/builtin_cheats.cpp src/ride_skip.cpp src/script_call.cpp src/game_speed_hook.cpp src/fault_guard.cpp src/host_input.cpp
+    src/vehicle_spawn.cpp src/vehicle_paint.cpp src/fitness_features.cpp src/cheat_features.cpp src/builtin_cheats.cpp src/ride_skip.cpp src/scooter_bros.cpp src/script_heap.cpp src/script_call.cpp src/game_speed_hook.cpp src/fault_guard.cpp src/host_input.cpp
     src/menu_search.cpp src/hotkeys.cpp src/playstation_pad.cpp
     "${imgui_SOURCE_DIR}/imgui.cpp"
     "${imgui_SOURCE_DIR}/imgui_draw.cpp"
@@ -174,6 +174,9 @@ if(BUILD_TESTING)
     add_executable(gta6master_ride_skip_test tests/ride_skip.cpp)
     target_include_directories(gta6master_ride_skip_test PRIVATE src)
     add_test(NAME ride_skip_logic COMMAND gta6master_ride_skip_test)
+    add_executable(gta6master_scooter_bros_test tests/scooter_bros.cpp)
+    target_include_directories(gta6master_scooter_bros_test PRIVATE src)
+    add_test(NAME scooter_bros_logic COMMAND gta6master_scooter_bros_test)
     add_executable(gta6master_playstation_pad_test tests/playstation_pad.cpp)
     target_include_directories(gta6master_playstation_pad_test PRIVATE src)
     add_test(NAME playstation_pad_reports COMMAND gta6master_playstation_pad_test)
@@ -188,7 +191,7 @@ if(BUILD_TESTING)
     add_executable(gta6master_ui_preview tests/ui/preview.cpp tests/ui/search_hooks.cpp tests/ui/fake_runtime.cpp
         src/game_features.cpp src/logger.cpp src/lua_scripts.cpp src/process_memory.cpp src/saved_locations.cpp
         src/world_features.cpp src/trainer_features.cpp src/player_progress.cpp src/vehicle_spawn.cpp
-        src/vehicle_paint.cpp src/fitness_features.cpp src/cheat_features.cpp src/builtin_cheats.cpp src/ride_skip.cpp src/script_call.cpp
+        src/vehicle_paint.cpp src/fitness_features.cpp src/cheat_features.cpp src/builtin_cheats.cpp src/ride_skip.cpp src/scooter_bros.cpp src/script_heap.cpp src/script_call.cpp
         src/game_speed_hook.cpp src/fault_guard.cpp src/host_input.cpp src/hotkeys.cpp src/playstation_pad.cpp
         "${imgui_SOURCE_DIR}/imgui.cpp"
         "${imgui_SOURCE_DIR}/imgui_draw.cpp"
