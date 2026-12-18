@@ -5,7 +5,7 @@ How to decide what a menu change should look like, and how to review one. For ag
 - **This file:** the principles and their reasons, where things go, how to review.
 - [ui-validation.md](ui-validation.md): how to render the menu without the game, and what the automatic checks mean.
 - [CLAUDE.md](../CLAUDE.md), "The menu": the layout helpers and how to register an option.
-- [design/trainer-ui.fig](design/trainer-ui.fig): the canonical mocks and designs of every screen ([design/README.md](design/README.md)). Sketch a change there before building it, and keep its pages matching the menu.
+- `design/trainer-ui.fig`, outside this repository in the folder that holds the checkout: the canonical mocks and designs of every screen (its `README.md` beside it). Sketch a change there before building it, and keep its pages matching the menu.
 
 ## Who it is for
 
