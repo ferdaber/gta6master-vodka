@@ -18,6 +18,7 @@
 #include "hotkeys.hpp"
 #include "ui_style.hpp"
 #include "process_windows.hpp"
+#include "playstation_pad.hpp"
 
 #include <d3d11.h>
 #include <xinput.h>
@@ -58,7 +59,9 @@ using i18n::Text;
 // Controller shortcut: hold RB and press D-pad Left to open or close the menu, B closes it.
 // D-pad Left does nothing on foot in the game. XInput is loaded on demand (like the ImGui
 // backend), and a slot that reported no controller is only asked again every 2 s, because
-// XInputGetState on an empty slot is slow.
+// XInputGetState on an empty slot is slow. PlayStation controllers are not XInput devices, so
+// they are read from HID (playstation_pad) and mapped onto the same buttons: R1 + D-pad Left
+// toggles, Circle closes, and draw() feeds them to ImGui's gamepad navigation.
 class Controller {
 public:
     struct Buttons {
@@ -69,10 +72,10 @@ public:
 
     Buttons poll() {
         Buttons result;
-        if (!load()) return result;
         const auto now = GetTickCount64();
         WORD buttons{};
-        for (DWORD user = 0; user < XUSER_MAX_COUNT; ++user) {
+        const bool xinput = load();
+        for (DWORD user = 0; xinput && user < XUSER_MAX_COUNT; ++user) {
             auto& slot = slots_[user];
             if (!slot.connected && now < slot.next_probe) continue;
             XINPUT_STATE state{};
@@ -86,7 +89,10 @@ public:
             slot.connected = true;
             buttons |= state.Gamepad.wButtons;
         }
-        result.connected = std::any_of(std::begin(slots_), std::end(slots_), [](const Slot& slot) { return slot.connected; });
+        playstation_state_ = playstation_.poll();
+        if (playstation_state_) buttons |= playstation_state_->wButtons;
+        result.connected = playstation_state_.has_value() ||
+            std::any_of(std::begin(slots_), std::end(slots_), [](const Slot& slot) { return slot.connected; });
         const bool toggle = (buttons & XINPUT_GAMEPAD_RIGHT_SHOULDER) && (buttons & XINPUT_GAMEPAD_DPAD_LEFT);
         const bool back = (buttons & XINPUT_GAMEPAD_B) != 0;
         result.toggle = toggle && !previous_toggle_;
@@ -95,6 +101,10 @@ public:
         previous_back_ = back;
         return result;
     }
+
+    // The PlayStation pads' state from the last poll(), for ImGui's gamepad navigation (the
+    // ImGui Win32 backend only reads XInput).
+    const std::optional<XINPUT_GAMEPAD>& playstation_state() const { return playstation_state_; }
 
 private:
     using GetStateFn = DWORD(WINAPI*)(DWORD, XINPUT_STATE*);
@@ -114,7 +124,7 @@ private:
             }
         }
         load_failed_ = true;
-        gta6master_log::write("XInput is not available; the controller shortcut is off.");
+        gta6master_log::write("XInput is not available; only PlayStation controllers work with the controller shortcut.");
         return false;
     }
 
@@ -123,6 +133,8 @@ private:
     Slot slots_[XUSER_MAX_COUNT]{};
     bool previous_toggle_{true};  // A combo held while the trainer loads is not a press.
     bool previous_back_{true};
+    playstation_pad::Reader playstation_;
+    std::optional<XINPUT_GAMEPAD> playstation_state_;
 };
 
 struct WeaponPreset {
@@ -1670,6 +1682,50 @@ private:
         auto& io = ImGui::GetIO();
         if (enabled) io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
         else io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
+    }
+
+    // ImGui's Win32 backend reads only XInput controller 0. When it found none, a PlayStation
+    // controller drives the menu instead, with the backend's own mapping. Its keys are released
+    // once when it stops (unplugged, menu closed, shortcut switched off).
+    void feed_playstation_navigation() {
+        auto& io = ImGui::GetIO();
+        const auto& pad = controller_.playstation_state();
+        const bool use = pad && controller_shortcut_ && (io.ConfigFlags & ImGuiConfigFlags_NavEnableGamepad) &&
+            !(io.BackendFlags & ImGuiBackendFlags_HasGamepad);
+        if (!use && !playstation_navigation_) return;
+        playstation_navigation_ = use;
+        const XINPUT_GAMEPAD gamepad = use ? *pad : XINPUT_GAMEPAD{};
+        if (use) io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+        const auto button = [&](ImGuiKey key, WORD bit) { io.AddKeyEvent(key, (gamepad.wButtons & bit) != 0); };
+        const auto analog = [&](ImGuiKey key, int value, int v0, int v1) {
+            const float amount = static_cast<float>(value - v0) / static_cast<float>(v1 - v0);
+            io.AddKeyAnalogEvent(key, amount > 0.10f, std::clamp(amount, 0.0f, 1.0f));
+        };
+        button(ImGuiKey_GamepadStart, XINPUT_GAMEPAD_START);
+        button(ImGuiKey_GamepadBack, XINPUT_GAMEPAD_BACK);
+        button(ImGuiKey_GamepadFaceLeft, XINPUT_GAMEPAD_X);
+        button(ImGuiKey_GamepadFaceRight, XINPUT_GAMEPAD_B);
+        button(ImGuiKey_GamepadFaceUp, XINPUT_GAMEPAD_Y);
+        button(ImGuiKey_GamepadFaceDown, XINPUT_GAMEPAD_A);
+        button(ImGuiKey_GamepadDpadLeft, XINPUT_GAMEPAD_DPAD_LEFT);
+        button(ImGuiKey_GamepadDpadRight, XINPUT_GAMEPAD_DPAD_RIGHT);
+        button(ImGuiKey_GamepadDpadUp, XINPUT_GAMEPAD_DPAD_UP);
+        button(ImGuiKey_GamepadDpadDown, XINPUT_GAMEPAD_DPAD_DOWN);
+        button(ImGuiKey_GamepadL1, XINPUT_GAMEPAD_LEFT_SHOULDER);
+        button(ImGuiKey_GamepadR1, XINPUT_GAMEPAD_RIGHT_SHOULDER);
+        button(ImGuiKey_GamepadL3, XINPUT_GAMEPAD_LEFT_THUMB);
+        button(ImGuiKey_GamepadR3, XINPUT_GAMEPAD_RIGHT_THUMB);
+        analog(ImGuiKey_GamepadL2, gamepad.bLeftTrigger, XINPUT_GAMEPAD_TRIGGER_THRESHOLD, 255);
+        analog(ImGuiKey_GamepadR2, gamepad.bRightTrigger, XINPUT_GAMEPAD_TRIGGER_THRESHOLD, 255);
+        constexpr int dead = XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE;
+        analog(ImGuiKey_GamepadLStickLeft, gamepad.sThumbLX, -dead, -32768);
+        analog(ImGuiKey_GamepadLStickRight, gamepad.sThumbLX, dead, 32767);
+        analog(ImGuiKey_GamepadLStickUp, gamepad.sThumbLY, dead, 32767);
+        analog(ImGuiKey_GamepadLStickDown, gamepad.sThumbLY, -dead, -32768);
+        analog(ImGuiKey_GamepadRStickLeft, gamepad.sThumbRX, -dead, -32768);
+        analog(ImGuiKey_GamepadRStickRight, gamepad.sThumbRX, dead, 32767);
+        analog(ImGuiKey_GamepadRStickUp, gamepad.sThumbRY, dead, 32767);
+        analog(ImGuiKey_GamepadRStickDown, gamepad.sThumbRY, -dead, -32768);
     }
 
     void close(HWND game, bool allow_overlay = true) {
@@ -3854,6 +3910,7 @@ private:
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
+        feed_playstation_navigation();
         ImGui::NewFrame();
         if (overlay_active_) {
             ImGui::SetNextWindowPos(ImVec2(0, 0));
@@ -4101,6 +4158,7 @@ private:
     bool paused_by_menu_{};  // The menu sent Esc to pause the game when it opened.
     bool controller_shortcut_{true};
     Controller controller_;
+    bool playstation_navigation_{};  // feed_playstation_navigation() sent the pad's keys last frame.
     const WeaponPreset* selected_weapon_{};
     int weapon_category_{-1};
     int weapon_ammo_amount_{30};
