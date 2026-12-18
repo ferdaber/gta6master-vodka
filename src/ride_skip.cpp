@@ -3,7 +3,7 @@
 #include "game_features.hpp"
 #include "logger.hpp"
 #include "native_invoker.hpp"
-#include "process_memory.hpp"
+#include "fault_guard.hpp"
 #include "script_call.hpp"
 #include "script_statics.hpp"
 
@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 namespace ride_skip {
@@ -53,10 +54,17 @@ std::string hex(unsigned long long value) {
     return text;
 }
 
+// A plain copy under fault_guard: an unmapped address becomes a failed read. Not
+// process_memory::read: its VirtualQuery and ReadProcessMemory took 100 to 700 microseconds per
+// read in the game, about 8 ms per poll, which showed as a stutter every 250 ms. This takes about
+// 1 microsecond for all 24 reads of a poll (measured in the game, 2026-12-17).
+bool raw_read(std::uintptr_t address, void* out, std::size_t size) noexcept {
+    return fault_guard::guarded([&] { std::memcpy(out, reinterpret_cast<const void*>(address), size); });
+}
+
 template <typename T>
 bool mem_read(std::uintptr_t address, T& out) noexcept {
-    return address >= 0x10000 && (address >> 47) == 0 &&
-        !process_memory::read(address, {reinterpret_cast<char*>(&out), sizeof(T)});
+    return address >= 0x10000 && (address >> 47) == 0 && raw_read(address, &out, sizeof(T));
 }
 
 template <typename T>
@@ -67,7 +75,7 @@ bool field(std::uintptr_t object, std::uintptr_t offset, T& out) noexcept {
 class Reader final : public script_context::MemoryReader {
 public:
     bool read(std::uintptr_t address, void* out, std::size_t size) const noexcept override {
-        return (address >> 47) == 0 && !process_memory::read(address, {static_cast<char*>(out), size});
+        return address >= 0x10000 && (address >> 47) == 0 && raw_read(address, out, size);
     }
 };
 
