@@ -134,6 +134,8 @@ function Send-MenuCommand {
 
 # The loader checks GitHub for updates at startup; an update prompt would block the test.
 $env:GTA6MASTER_NO_UPDATE_CHECK = '1'
+# Auto-inject would load this test build into a game the user is playing (any running vodka.exe).
+$env:GTA6MASTER_NO_AUTO_ATTACH = '1'
 # A mods folder copy that is out of date and disabled in vodka, kept by this loader.
 $settings = 'HKCU:\Software\gta6master'
 $modsValues = 'ModsCopy','ModsCopyFolder','ModsCopyOwner'
