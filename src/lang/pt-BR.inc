@@ -876,5 +876,7 @@ TRANSLATION(ControllerShortcutHelp, "O direcional navega pelo menu, A seleciona 
 TRANSLATION(ScooterBrosCredits, "Créditos ilimitados do Scooter Bros")
 TRANSLATION(ScooterBrosCreditsHelp, "Quando ativado, desbloqueia o Scooter Bros Premium para esse save")
 TRANSLATION(ScooterBrosPremiumUnlocked, "Scooter Bros Premium desbloqueado.")
+TRANSLATION(TrayShowLoader, "Mostrar o loader")
+TRANSLATION(TrayCloseLoader, "Fechar o loader (descarrega o trainer)")
 TRANSLATION(NoDamageHelp, "Apenas impede que o dano seja aplicado. O modo deus também liga a proteção contra dano do jogo e recarrega a vida a cada quadro, então cobre mais tipos de dano.")
 TRANSLATION(WantedStarsHelp, "Clique em uma estrela para definir o nível. A primeira linha mostra suas estrelas atuais.")

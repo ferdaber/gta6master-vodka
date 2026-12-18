@@ -874,5 +874,7 @@ TRANSLATION(ControllerShortcutHelp, "十字キーでメニューを移動し、A
 TRANSLATION(ScooterBrosCredits, "Scooter Bros クレジット無制限")
 TRANSLATION(ScooterBrosCreditsHelp, "有効にすると、そのセーブデータで Scooter Bros プレミアムを解除します")
 TRANSLATION(ScooterBrosPremiumUnlocked, "Scooter Bros プレミアムを解除しました。")
+TRANSLATION(TrayShowLoader, "ローダーを表示")
+TRANSLATION(TrayCloseLoader, "ローダーを閉じる（トレーナーをアンロード）")
 TRANSLATION(NoDamageHelp, "ダメージが適用されないようにするだけです。ゴッドモードはゲームのダメージ保護もオンにし、毎フレーム体力を回復するため、より多くの種類のダメージを防ぎます。")
 TRANSLATION(WantedStarsHelp, "星をクリックすると手配度を設定します。1 行目は現在の星を示します。")

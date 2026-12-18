@@ -910,6 +910,8 @@ MESSAGE(ControllerShortcutHelp, "The D-pad moves through the menu, A selects, B 
 MESSAGE(ScooterBrosCredits, "Unlimited Scooter Bros credits", "无限 Scooter Bros 额度")
 MESSAGE(ScooterBrosCreditsHelp, "Unlocks Scooter Bros Premium for that save file when enabled", "启用后为该存档解锁 Scooter Bros 高级会员")
 MESSAGE(ScooterBrosPremiumUnlocked, "Scooter Bros Premium unlocked.", "已解锁 Scooter Bros 高级会员。")
+MESSAGE(TrayShowLoader, "Show the loader", "显示加载器")
+MESSAGE(TrayCloseLoader, "Close the loader (unloads the trainer)", "关闭加载器（卸载修改器）")
 MESSAGE(NoDamageHelp, "Stops damage from being applied, nothing more. God mode also turns on the game's damage protection and refills health every frame, so it covers more kinds of damage.", "仅阻止伤害生效，不做其他处理。无敌模式还会开启游戏的伤害防护并每帧补满生命值，因此能覆盖更多伤害类型。")
 MESSAGE(WantedStarsHelp, "Click a star to set the level. The first row shows your current stars.", "点击星星即可设置等级。第一行显示你当前的星级。")
 MESSAGE(RelationshipPipsHint, "1 pip: 0-%d\n2 pips: %d-%d\n3 pips: %d-%d\n4 pips: %d-100", "1 格：0-%d\n2 格：%d-%d\n3 格：%d-%d\n4 格：%d-100")

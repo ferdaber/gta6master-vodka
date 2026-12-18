@@ -874,5 +874,7 @@ TRANSLATION(ControllerShortcutHelp, "La croce direzionale si muove nel menu, A s
 TRANSLATION(ScooterBrosCredits, "Crediti Scooter Bros illimitati")
 TRANSLATION(ScooterBrosCreditsHelp, "Se attivo, sblocca Scooter Bros Premium per quel salvataggio")
 TRANSLATION(ScooterBrosPremiumUnlocked, "Scooter Bros Premium sbloccato.")
+TRANSLATION(TrayShowLoader, "Mostra il loader")
+TRANSLATION(TrayCloseLoader, "Chiudi il loader (scarica il trainer)")
 TRANSLATION(NoDamageHelp, "Impedisce solo che il danno venga applicato. La modalità dio attiva anche la protezione dai danni del gioco e ripristina la salute a ogni fotogramma, quindi copre più tipi di danno.")
 TRANSLATION(WantedStarsHelp, "Fai clic su una stella per impostare il livello. La prima riga mostra le tue stelle attuali.")

@@ -874,5 +874,7 @@ TRANSLATION(ControllerShortcutHelp, "تتنقل لوحة الاتجاهات في
 TRANSLATION(ScooterBrosCredits, "رصيد Scooter Bros غير محدود")
 TRANSLATION(ScooterBrosCreditsHelp, "عند التفعيل، يفتح Scooter Bros Premium لملف الحفظ هذا")
 TRANSLATION(ScooterBrosPremiumUnlocked, "تم فتح Scooter Bros Premium.")
+TRANSLATION(TrayShowLoader, "إظهار المُحمِّل")
+TRANSLATION(TrayCloseLoader, "إغلاق المُحمِّل (يُلغي تحميل المدرب)")
 TRANSLATION(NoDamageHelp, "يمنع تطبيق الضرر فقط. يشغّل وضع الإله أيضًا حماية اللعبة من الضرر ويعيد ملء الصحة في كل إطار، لذا يغطي أنواعًا أكثر من الضرر.")
 TRANSLATION(WantedStarsHelp, "انقر على نجمة لتعيين المستوى. يعرض الصف الأول نجومك الحالية.")

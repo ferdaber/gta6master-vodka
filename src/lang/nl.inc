@@ -874,5 +874,7 @@ TRANSLATION(ControllerShortcutHelp, "De D-pad beweegt door het menu, A selecteer
 TRANSLATION(ScooterBrosCredits, "Onbeperkte Scooter Bros-credits")
 TRANSLATION(ScooterBrosCreditsHelp, "Ontgrendelt Scooter Bros Premium voor die opslag wanneer ingeschakeld")
 TRANSLATION(ScooterBrosPremiumUnlocked, "Scooter Bros Premium ontgrendeld.")
+TRANSLATION(TrayShowLoader, "Loader weergeven")
+TRANSLATION(TrayCloseLoader, "Loader sluiten (ontlaadt de trainer)")
 TRANSLATION(NoDamageHelp, "Voorkomt alleen dat schade wordt toegepast. Godmodus zet ook de schadebescherming van het spel aan en vult elke frame de gezondheid aan, dus dekt meer soorten schade.")
 TRANSLATION(WantedStarsHelp, "Klik op een ster om het niveau in te stellen. De eerste rij toont je huidige sterren.")

@@ -876,5 +876,7 @@ TRANSLATION(ControllerShortcutHelp, "Das Steuerkreuz bewegt durch das Menü, A w
 TRANSLATION(ScooterBrosCredits, "Unbegrenzte Scooter-Bros-Credits")
 TRANSLATION(ScooterBrosCreditsHelp, "Schaltet beim Aktivieren Scooter Bros Premium für diesen Spielstand frei")
 TRANSLATION(ScooterBrosPremiumUnlocked, "Scooter Bros Premium freigeschaltet.")
+TRANSLATION(TrayShowLoader, "Loader anzeigen")
+TRANSLATION(TrayCloseLoader, "Loader schließen (entlädt den Trainer)")
 TRANSLATION(NoDamageHelp, "Verhindert nur, dass Schaden angewendet wird. Der Gottmodus schaltet zusätzlich den Schadensschutz des Spiels ein und füllt die Gesundheit in jedem Frame auf, deckt also mehr Schadensarten ab.")
 TRANSLATION(WantedStarsHelp, "Klicke auf einen Stern, um die Stufe festzulegen. Die erste Reihe zeigt deine aktuellen Sterne.")
