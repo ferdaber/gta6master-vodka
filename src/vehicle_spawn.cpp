@@ -423,6 +423,19 @@ bool pool(Pool& result) {
 }
 bool slots(const Pool& pool, std::vector<std::uint32_t>& result);
 Entity guid(std::uintptr_t entity) noexcept;
+// A slot's low 17 state bits are all set while it holds an entity; a free slot keeps the
+// free-list link there (analysis/vehicle-spawn-scarlett.md). Free slots still hold the stale
+// entity they last had, so scanning them feeds the game freed memory.
+constexpr bool slot_in_use(std::uint32_t state, std::uint32_t mask) noexcept {
+    return (state & mask) == mask;
+}
+// Every guarded fault can leave a game lock held; stop a pool scan at the first few.
+bool scan_faulted(int& faults) {
+    if (!native_invoker::last_call_fault()) return false;
+    if (++faults < 3) return false;
+    gta6master_log::write("Vehicle pool scan stopped after " + std::to_string(faults) + " faulted Native calls.");
+    return true;
+}
 bool collect_nearby_vehicles(float x, float y, float z, float radius, bool skip_current,
     std::vector<Entity>& result) {
     result.clear();
@@ -438,11 +451,12 @@ bool collect_nearby_vehicles(float x, float y, float z, float radius, bool skip_
     const auto own_vehicle = ped.IsValid() ? invoke<Entity>(current_vehicle, ped, false) : Entity{};
     const Vector3 center{x, y, z, 0.0f};
     const float radius_squared = radius * radius;
+    int faults{};
     std::vector<std::pair<float, Entity>> ordered;
     ordered.reserve(128);
 
     for (std::size_t i = 0; i < states.size(); ++i) {
-        if ((states[i] & current.mask) == current.mask ||
+        if (!slot_in_use(states[i], current.mask) ||
             i > (std::numeric_limits<std::uintptr_t>::max() - current.storage) / current.stride ||
             i > (std::numeric_limits<std::uintptr_t>::max() - current.slots) / sizeof(std::uint32_t)) continue;
         const auto entity_address = current.storage + i * current.stride;
@@ -450,7 +464,10 @@ bool collect_nearby_vehicles(float x, float y, float z, float radius, bool skip_
         if (!read(entity_address + 0x30, entity_type) || entity_type != 2) continue;
 
         const auto vehicle = guid(entity_address);
-        if (!vehicle.IsValid() || !invoke<bool>(exists, vehicle) ||
+        if (!vehicle.IsValid()) continue;
+        const bool vehicle_exists = invoke<bool>(exists, vehicle);
+        if (scan_faulted(faults)) return false;
+        if (!vehicle_exists ||
             (skip_current && ped.IsValid() && (vehicle == ped || vehicle == own_vehicle))) continue;
         const auto position = invoke<Vector3>(coordinates, vehicle, false);
         if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)) continue;
@@ -492,8 +509,9 @@ bool nearest_vehicle(Entity& result, Vector3 player_position) {
     const auto base = game_image_base();
     float nearest_distance = 75.0f;
     bool found{};
+    int faults{};
     for (std::size_t i = 0; i < states.size(); ++i) {
-        if ((states[i] & current.mask) == current.mask) continue;
+        if (!slot_in_use(states[i], current.mask)) continue;
         if (i > (std::numeric_limits<std::uintptr_t>::max() - current.storage) / current.stride ||
             i > (std::numeric_limits<std::uintptr_t>::max() - current.slots) / sizeof(std::uint32_t)) continue;
         const auto entity_address = current.storage + i * current.stride;
@@ -501,7 +519,10 @@ bool nearest_vehicle(Entity& result, Vector3 player_position) {
         if (!read(entity_address + 0x30, entity_type) || entity_type != 2) continue;
 
         const auto vehicle = guid(entity_address);
-        if (!vehicle.IsValid() || !invoke<bool>(exists, vehicle)) continue;
+        if (!vehicle.IsValid()) continue;
+        const bool vehicle_exists = invoke<bool>(exists, vehicle);
+        if (scan_faulted(faults)) return false;
+        if (!vehicle_exists) continue;
 
         const auto position = invoke<Vector3>(coordinates, vehicle, true);
         if (!finite(position)) continue;
@@ -570,7 +591,7 @@ int find_result(Entity& result) {
     if (!slots(current, after)) return -1;
     int found{};
     for (std::size_t i = 0; i < after.size(); ++i) {
-        if (after[i] == work.before[i] || (after[i] & current.mask) != current.mask) continue;
+        if (after[i] == work.before[i] || !slot_in_use(after[i], current.mask)) continue;
         const auto entity = current.storage + i * current.stride;
         std::uintptr_t archetype{};
         std::uint64_t model{};
