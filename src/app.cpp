@@ -13,6 +13,7 @@
 #include "builtin_cheats.hpp"
 #include "ride_skip.hpp"
 #include "scooter_bros.hpp"
+#include "loadout_anywhere_runtime.hpp"
 #include "cheat_features.hpp"
 #include "host_input.hpp"
 #include "menu_search.hpp"
@@ -208,6 +209,7 @@ enum class Option {
     CheatFilter07, CheatFilter08, CheatFilter09, CheatFilter10, CheatFilter11, CheatFilter12, CheatFilter13,
     CheatFilter14, CheatFilter15,
     CheatAttackForce, CheatVehicleForce, CheatExplodingBalls, CheatExplodingBottles, AutoSkipJourney, ScooterBrosCredits,
+    LoadoutAnywhere,
     Count
 };
 
@@ -414,6 +416,10 @@ constexpr OptionSpec option_specs[]{
     {Option::ScooterBrosCredits, "scooter_bros_credits", Text::ScooterBrosCredits,
         [] { return scooter_bros::available(); }, [] { return scooter_bros::enabled(); },
         [](bool value) { return scooter_bros::set_enabled(value); }},
+    // Experimental: patches gamemodes bytecode in memory (src/loadout_anywhere.hpp).
+    {Option::LoadoutAnywhere, "loadout_anywhere", Text::LoadoutAnywhere,
+        [] { return loadout_anywhere::available(); }, [] { return loadout_anywhere::enabled(); },
+        [](bool value) { return loadout_anywhere::set_enabled(value); }},
 };
 
 #undef TRAINER_TOGGLE
@@ -436,6 +442,7 @@ static_assert(option_specs_ordered(), "option_specs must list every Option in en
 // To exempt another option, add it here.
 constexpr Option autostart_excluded_options[]{
     Option::GameSpeed,
+    Option::LoadoutAnywhere,  // experimental code patch: only ever switched on by hand
 };
 
 constexpr bool autostart_allowed(Option option) {
@@ -3357,7 +3364,7 @@ private:
     void draw_weapons_combat() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::WeaponModifiersSection));
-        option_grid({cell(Option::OneShotKill), cell(Option::TeleportGun)});
+        option_grid({cell(Option::OneShotKill), cell(Option::TeleportGun), cell(Option::LoadoutAnywhere)});
         group_gap();
         ImGui::BeginDisabled(!game_features::player_accuracy_available());
         if (ImGui::SliderInt(text(Text::PlayerAccuracy), &player_accuracy_, 0, 100))
