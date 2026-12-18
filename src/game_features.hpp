@@ -250,6 +250,8 @@ bool restore_stamina();
 [[nodiscard]] bool wanted_level_available() noexcept;
 void refresh_player_wanted_level();
 [[nodiscard]] std::optional<int> player_wanted_level();
+// The game's maximum wanted level, read with the current one (refresh_player_wanted_level).
+[[nodiscard]] std::optional<int> player_max_wanted_level();
 bool clear_wanted_level();
 [[nodiscard]] bool get_unstuck_available() noexcept;
 bool get_unstuck();

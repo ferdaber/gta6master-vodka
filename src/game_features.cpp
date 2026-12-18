@@ -14,6 +14,7 @@
 #include "cheat_features.hpp"
 #include "builtin_cheats.hpp"
 #include "ride_skip.hpp"
+#include "scooter_bros.hpp"
 #include "group_members.hpp"
 #include "script_call.hpp"
 
@@ -384,7 +385,12 @@ float waypoint_approach_distance(float z) {
 std::atomic<bool> g_wanted_refresh_pending{};
 std::mutex g_wanted_level_mutex;
 std::optional<int> g_wanted_level;
+std::optional<int> g_max_wanted_level;
 ULONGLONG g_wanted_level_updated_at{};
+// The game's maximum wanted level before Never wanted set it to 0; put back when Never wanted goes off.
+std::atomic<int> g_never_wanted_saved_max{-1};
+constexpr int kGameMaxWantedLevel = 6; // SET_MAX_WANTED_LEVEL caps at 6 (0x03E960C0).
+
 std::atomic<float> g_move_rate_multiplier{1.5f};
 std::atomic<bool> g_fast_run_enabled{};
 std::atomic<bool> g_fast_run_pending{};
@@ -783,10 +789,17 @@ void update_health(std::optional<PlayerHealth> health) {
     g_health_updated_at = GetTickCount64();
 }
 
-void update_wanted_level(std::optional<int> level) {
+void update_wanted_level(std::optional<int> level, std::optional<int> maximum = std::nullopt) {
     std::lock_guard lock(g_wanted_level_mutex);
     g_wanted_level = level;
+    g_max_wanted_level = maximum;
     g_wanted_level_updated_at = GetTickCount64();
+}
+
+// The maximum to put back when Never wanted goes off: the one saved when it went on, else the game's cap.
+std::int32_t never_wanted_restore_max() noexcept {
+    const int saved = g_never_wanted_saved_max.exchange(-1, std::memory_order_acq_rel);
+    return static_cast<std::int32_t>(saved >= 1 && saved <= kGameMaxWantedLevel ? saved : kGameMaxWantedLevel);
 }
 
 bool invincibility_handlers_available() noexcept {
@@ -1131,6 +1144,7 @@ void tick() {
     cheat_features::tick();
     builtin_cheats::tick();
     ride_skip::tick();
+    scooter_bros::tick();
     trainer_features::tick();
     tick_shooting_modifiers();
     tick_auto_waypoint();
@@ -1546,8 +1560,9 @@ bool shutdown() {
             restore_invincibility(g_invincibility_ped);
         if (g_never_wanted_enabled.exchange(false, std::memory_order_acq_rel) &&
             native_invoker::find_handler(kSetMaxWantedLevel)) {
-            native_invoker::invoke<void>(kSetMaxWantedLevel, std::int32_t{5});
-            gta6master_log::write("Never-wanted cleanup restored max wanted level to 5.");
+            const auto restored = never_wanted_restore_max();
+            native_invoker::invoke<void>(kSetMaxWantedLevel, restored);
+            gta6master_log::write("Never-wanted cleanup restored max wanted level to " + std::to_string(restored) + ".");
         }
         vehicle_spawn::shutdown();
         vehicle_paint::shutdown();
@@ -1559,6 +1574,7 @@ bool shutdown() {
         builtin_cheats::shutdown();
         cheat_features::shutdown();
         ride_skip::shutdown();
+        scooter_bros::shutdown();
         g_weapon_acquisition.reset();
         g_weapon_acquisition_pending.store(false, std::memory_order_release);
         g_weapon_collection_scan = {};
@@ -3415,7 +3431,13 @@ void refresh_player_wanted_level() {
             update_wanted_level(std::nullopt);
         } else {
             const auto level = native_invoker::invoke<std::int32_t>(kGetPlayerWantedLevel, ped);
-            update_wanted_level(level >= 0 && level <= 6 ? std::optional<int>(level) : std::nullopt);
+            std::optional<int> maximum;
+            if (native_invoker::find_handler(kGetMaxWantedLevel)) {
+                const auto value = native_invoker::invoke<std::int32_t>(kGetMaxWantedLevel);
+                if (value >= 0 && value <= kGameMaxWantedLevel) maximum = value;
+            }
+            update_wanted_level(level >= 0 && level <= kGameMaxWantedLevel ? std::optional<int>(level) : std::nullopt,
+                maximum);
         }
         g_wanted_refresh_pending.store(false, std::memory_order_release);
     })) {
@@ -3429,6 +3451,13 @@ std::optional<int> player_wanted_level() {
     if (!native_invoker::ready() || GetTickCount64() - g_wanted_level_updated_at > 2000)
         return std::nullopt;
     return g_wanted_level;
+}
+
+std::optional<int> player_max_wanted_level() {
+    std::lock_guard lock(g_wanted_level_mutex);
+    if (!native_invoker::ready() || GetTickCount64() - g_wanted_level_updated_at > 2000)
+        return std::nullopt;
+    return g_max_wanted_level;
 }
 
 bool clear_wanted_level() {
@@ -3533,6 +3562,10 @@ bool toggle_never_wanted() {
         }
 
         if (enable) {
+            const auto previous = native_invoker::invoke<std::int32_t>(kGetMaxWantedLevel);
+            int expected = -1;
+            if (previous >= 1 && previous <= kGameMaxWantedLevel)
+                g_never_wanted_saved_max.compare_exchange_strong(expected, previous, std::memory_order_acq_rel);
             native_invoker::invoke<void>(kSetMaxWantedLevel, std::int32_t{0});
             if (native_invoker::invoke<std::int32_t>(kGetPlayerWantedLevel, ped) > 0)
                 native_invoker::invoke<void>(kSetPlayerWantedLevel, ped, std::int32_t{0});
@@ -3540,7 +3573,9 @@ bool toggle_never_wanted() {
             g_never_wanted_last_apply = GetTickCount64();
             g_status.store(Text::NeverWantedEnabled, std::memory_order_release);
         } else {
-            native_invoker::invoke<void>(kSetMaxWantedLevel, std::int32_t{5});
+            const auto restored = never_wanted_restore_max();
+            native_invoker::invoke<void>(kSetMaxWantedLevel, restored);
+            gta6master_log::write("Never wanted off: maximum wanted level restored to " + std::to_string(restored) + ".");
             g_never_wanted_enabled.store(false, std::memory_order_release);
             g_never_wanted_last_apply = 0;
             g_status.store(Text::NeverWantedDisabled, std::memory_order_release);

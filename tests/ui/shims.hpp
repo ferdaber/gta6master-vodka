@@ -13,6 +13,7 @@
 #include "../../src/game_features.hpp"
 #include "../../src/logger.hpp"
 #include "../../src/ride_skip.hpp"
+#include "../../src/scooter_bros.hpp"
 #include "../../src/trainer_features.hpp"
 #include "../../src/vehicle_paint.hpp"
 #include "../../src/vehicle_spawn.hpp"
@@ -31,6 +32,9 @@ inline std::optional<PlayerHealth> player_health() {
 }
 inline std::optional<int> player_wanted_level() {
     return ui_preview::game_ready() ? std::optional<int>(2) : std::nullopt;
+}
+inline std::optional<int> player_max_wanted_level() {
+    return ui_preview::game_ready() ? std::optional<int>(6) : std::nullopt;
 }
 inline std::optional<Position> current_target_position() {
     return ui_preview::game_ready() ? std::optional<Position>(Position{-1234.5f, 2345.6f, 31.2f}) : std::nullopt;
@@ -87,6 +91,11 @@ namespace shim_ride_skip {
 using namespace ::ride_skip;
 inline bool available() noexcept { return ui_preview::game_ready(); }
 } // namespace shim_ride_skip
+
+namespace shim_scooter_bros {
+using namespace ::scooter_bros;
+inline bool available() noexcept { return ui_preview::game_ready(); }
+} // namespace shim_scooter_bros
 
 namespace shim_vehicle_spawn {
 using namespace ::vehicle_spawn;

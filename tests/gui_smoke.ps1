@@ -32,6 +32,7 @@ public static class LoaderGuiSmoke {
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd,uint message,IntPtr wparam,IntPtr lparam);
     [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd,int command);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
     [DllImport("kernel32.dll")] private static extern IntPtr OpenProcess(uint access,bool inherit,uint pid);
@@ -206,9 +207,19 @@ try {
     # On by default; the tester may have switched it off in the Options menu.
     $minimize = (Get-ItemProperty 'HKCU:\Software\gta6master' -ErrorAction SilentlyContinue).AutoMinimizeLoader -ne 0
     if($minimize) {
-        Wait-Until { [LoaderGuiSmoke]::IsIconic($guiWindow) } 'The GUI loader did not minimize after injection.'
-        [void][LoaderGuiSmoke]::ShowWindow($guiWindow,9)
-        Wait-Until { -not [LoaderGuiSmoke]::IsIconic($guiWindow) } 'The GUI loader could not be restored.'
+        # Hidden in the notification area, or minimized to the taskbar when there is none (no Explorer).
+        Wait-Until {
+            -not [LoaderGuiSmoke]::IsWindowVisible($guiWindow) -or [LoaderGuiSmoke]::IsIconic($guiWindow)
+        } 'The GUI loader did not minimize after injection.'
+        if([LoaderGuiSmoke]::IsIconic($guiWindow)) {
+            [void][LoaderGuiSmoke]::ShowWindow($guiWindow,9)
+        } else {
+            # A left click on the tray icon: WM_TRAY_ICON (WM_APP + 6) with WM_LBUTTONUP.
+            [void][LoaderGuiSmoke]::PostMessage($guiWindow,0x8006,[IntPtr]1,[IntPtr]0x202)
+        }
+        Wait-Until {
+            [LoaderGuiSmoke]::IsWindowVisible($guiWindow) -and -not [LoaderGuiSmoke]::IsIconic($guiWindow)
+        } 'The GUI loader could not be restored.'
     }
     Send-ButtonClick $guiWindow 103
     Wait-Until {
@@ -218,7 +229,9 @@ try {
     Wait-Until {
         [LoaderGuiSmoke]::IsWindowEnabled([LoaderGuiSmoke]::GetDlgItem($guiWindow,102))
     } 'The GUI loader did not re-enable injection after unload.'
-    if([LoaderGuiSmoke]::IsIconic($guiWindow)) { throw 'Unloading minimized the GUI loader.' }
+    if([LoaderGuiSmoke]::IsIconic($guiWindow) -or -not [LoaderGuiSmoke]::IsWindowVisible($guiWindow)) {
+        throw 'Unloading minimized the GUI loader.'
+    }
 
     # Closing the loader unloads the trainer from every process it injected.
     Send-ButtonClick $guiWindow 102

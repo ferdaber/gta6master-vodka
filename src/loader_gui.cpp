@@ -54,6 +54,10 @@ constexpr UINT WM_OPERATION_COMPLETE = WM_APP + 2;
 constexpr UINT WM_SHOW_HINT = WM_APP + 3;
 constexpr UINT WM_UPDATE_CHECKED = WM_APP + 4;
 constexpr UINT WM_UPDATE_DOWNLOADED = WM_APP + 5;
+constexpr UINT WM_TRAY_ICON = WM_APP + 6;
+constexpr UINT TRAY_ICON_ID = 1;
+constexpr UINT ID_TRAY_SHOW = 300;
+constexpr UINT ID_TRAY_CLOSE = 301;
 
 HWND main_window{};
 HWND target_list{};
@@ -80,8 +84,13 @@ bool auto_attach_enabled = true;
 bool auto_attach_blocked{};
 // Read by the DLL each time the trainer opens: press Esc in the game first so it pauses.
 bool auto_pause_enabled{};
-// Minimize the loader to the taskbar after each successful injection.
+// Hide the loader in the notification area (system tray) after each successful injection.
 bool auto_minimize_enabled = true;
+// The window is hidden and only its notification area icon is shown.
+bool in_tray{};
+// Sent to top-level windows when Explorer restarts; the tray icon must then be added again.
+UINT taskbar_created_message{};
+HICON tray_icon{};
 // Keep a copy of the DLL in vodka's mods folder (src/mods_copy.hpp), updated when the loader starts.
 bool mods_copy_enabled{};
 std::filesystem::path mods_copy_folder;
@@ -524,13 +533,78 @@ void unload_injected() {
     injected_pids.clear();
 }
 
-// Gets the loader out of the way once the trainer is in the game.
+NOTIFYICONDATAW tray_data() {
+    NOTIFYICONDATAW data{};
+    data.cbSize = sizeof(data);
+    data.hWnd = main_window;
+    data.uID = TRAY_ICON_ID;
+    return data;
+}
+
+bool add_tray_icon() {
+    if (!tray_icon) {
+        tray_icon = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON,
+            GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR)); // src/app_icon.rc
+    }
+    auto data = tray_data();
+    data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    data.uCallbackMessage = WM_TRAY_ICON;
+    data.hIcon = tray_icon;
+    GetWindowTextW(main_window, data.szTip, static_cast<int>(std::size(data.szTip)));
+    return Shell_NotifyIconW(NIM_ADD, &data) != FALSE;
+}
+
+void remove_tray_icon() {
+    auto data = tray_data();
+    Shell_NotifyIconW(NIM_DELETE, &data);
+}
+
+// Brings the loader back from the notification area. Showing it activates it, which shows the
+// injected hint if one is pending (WM_ACTIVATE).
+void restore_from_tray() {
+    if (!in_tray) return;
+    in_tray = false;
+    remove_tray_icon();
+    ShowWindow(main_window, IsIconic(main_window) ? SW_RESTORE : SW_SHOW);
+    SetForegroundWindow(main_window);
+}
+
+// Right-click menu of the tray icon.
+void show_tray_menu() {
+    const HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+    AppendMenuW(menu, MF_STRING, ID_TRAY_SHOW, text(Text::TrayShowLoader));
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, ID_TRAY_CLOSE, text(Text::TrayCloseLoader));
+    SetMenuDefaultItem(menu, ID_TRAY_SHOW, FALSE);
+    POINT cursor{};
+    GetCursorPos(&cursor);
+    // Without this the menu does not close when the user clicks elsewhere.
+    SetForegroundWindow(main_window);
+    UINT flags = TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN;
+    flags |= GetSystemMetrics(SM_MENUDROPALIGNMENT) ? TPM_RIGHTALIGN : TPM_LEFTALIGN;
+    const UINT command = static_cast<UINT>(TrackPopupMenu(menu, flags, cursor.x, cursor.y, 0, main_window, nullptr));
+    PostMessageW(main_window, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+    if (command == ID_TRAY_SHOW) restore_from_tray();
+    else if (command == ID_TRAY_CLOSE) PostMessageW(main_window, WM_CLOSE, 0, 0);
+}
+
+// Gets the loader out of the way once the trainer is in the game: hides it in the notification area.
 void minimize_after_injection() {
-    // A disabled window has an open message box, and minimizing would hide that box with it.
+    // A disabled window has an open message box, and hiding would hide that box with it.
     // An update in progress is about to report its result or restart the loader.
-    if (!auto_minimize_enabled || locked() || IsIconic(main_window) || !IsWindowEnabled(main_window)) return;
-    // SW_MINIMIZE hands the focus to the next window. In the background the game usually has it already.
-    ShowWindow(main_window, GetForegroundWindow() == main_window ? SW_MINIMIZE : SW_SHOWMINNOACTIVE);
+    if (!auto_minimize_enabled || locked() || in_tray || !IsWindowEnabled(main_window)) return;
+    if (!add_tray_icon()) {
+        // No notification area (Explorer not running): minimize to the taskbar instead.
+        if (IsIconic(main_window)) return;
+        // SW_MINIMIZE hands the focus to the next window. In the background the game usually has it already.
+        ShowWindow(main_window, GetForegroundWindow() == main_window ? SW_MINIMIZE : SW_SHOWMINNOACTIVE);
+        return;
+    }
+    hide_injected_hint();
+    in_tray = true;
+    ShowWindow(main_window, SW_HIDE);
 }
 
 void finish_operation() {
@@ -551,6 +625,7 @@ void finish_operation() {
     hint_pending = last_operation.attach && last_operation.succeeded;
     if (!hint_pending) return;
     minimize_after_injection();
+    if (in_tray) return; // The hint shows when the loader is brought back from the tray.
     if (GetForegroundWindow() == main_window && !IsIconic(main_window)) {
         show_injected_hint();
     } else {
@@ -562,6 +637,7 @@ void finish_operation() {
 }
 
 int message_box(const std::wstring& body, UINT flags) {
+    restore_from_tray(); // A message box owned by a hidden window would be easy to miss.
     if (language == Language::Arabic) flags |= MB_RTLREADING | MB_RIGHT;
     return MessageBoxW(main_window, body.c_str(), text(Text::AppTitle), flags);
 }
@@ -1092,8 +1168,20 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         case WM_UPDATE_DOWNLOADED:
             finish_update_download();
             return 0;
+        case WM_TRAY_ICON:
+            switch (LOWORD(lparam)) {
+                case WM_LBUTTONUP:
+                case WM_LBUTTONDBLCLK: restore_from_tray(); break;
+                case WM_RBUTTONUP:
+                case WM_CONTEXTMENU: show_tray_menu(); break;
+            }
+            return 0;
         case WM_CLOSE:
             closing.store(true);
+            if (in_tray) {
+                in_tray = false;
+                remove_tray_icon();
+            }
             KillTimer(window, TIMER_REFRESH);
             hide_injected_hint();
             ShowWindow(window, SW_HIDE);
@@ -1107,8 +1195,16 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
             DestroyWindow(window);
             return 0;
         case WM_DESTROY:
+            if (in_tray) remove_tray_icon();
+            in_tray = false;
             PostQuitMessage(0);
             return 0;
+    }
+    if (message == taskbar_created_message && taskbar_created_message && in_tray && !add_tray_icon()) {
+        // Explorer restarted without a notification area: bring the window back.
+        in_tray = false;
+        ShowWindow(window, SW_SHOW);
+        return 0;
     }
     return DefWindowProcW(window, message, wparam, lparam);
 }
@@ -1129,6 +1225,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     window_class.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
     window_class.lpszClassName = L"gta6master.Loader";
     if (!RegisterClassW(&window_class)) return 1;
+    taskbar_created_message = RegisterWindowMessageW(L"TaskbarCreated");
 
     preference = i18n::load_preference();
     language = i18n::resolve(preference);
