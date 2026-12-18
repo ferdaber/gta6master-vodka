@@ -874,6 +874,119 @@ int bottles_stack_tests() {
     return 0;
 }
 
+// Review fixes for the force pair: independent literals, the touched lifecycle, the cheap keep
+// check, unreadable code as a passing state, and the stuck readout.
+int force_pair_review_tests() {
+    using namespace builtin_cheats;
+
+    // ---- Independent literals (report section 9), not the header's own constants.
+    {
+        const std::uint8_t vf[4]{0x12, 0x8B, 0x69, 0x08};
+        const std::uint8_t af[4]{0x55, 0x6A, 0xE8, 0x0C};
+        const std::uint32_t push[3]{0x67A2B, 0x680A1, 0x68384};
+        const std::uint32_t window[3]{0x67A14, 0x6808A, 0x6836D};
+        const std::uint32_t operand[3]{0x67A2D, 0x680A3, 0x68386};
+        for (std::size_t i = 0; i < 4; ++i) CHECK(kForceOperandVf[i] == vf[i] && kForceOperandAf[i] == af[i]);
+        CHECK(decode_i32_operand(vf) == 0xE6B6334Bu);
+        CHECK(decode_i32_operand(af) == 0x32A32690u);
+        CHECK(kForceSiteCount == 3 && kForcePatchSize == 4);
+        for (std::size_t s = 0; s < 3; ++s) {
+            const auto& site = kForceSites[s];
+            CHECK(site.push_offset == push[s]);
+            CHECK(site.window_offset == window[s]);
+            CHECK(site.patch_index() == 25);
+            CHECK(site.patch_offset() == operand[s]);
+            CHECK(site.window_offset + 25 == operand[s]);
+            CHECK(site.window[23] == 0xF6 && site.window[24] == 0xC2);  // push.i32
+            for (std::size_t i = 0; i < 4; ++i) CHECK(site.window[25 + i] == vf[i]);
+            CHECK(classify_force_operand(site.window.data() + 25) == ForceOperand::Vf);
+        }
+        CHECK(classify_force_operand(af) == ForceOperand::Af);
+        const std::uint8_t other[4]{0x12, 0x8B, 0x69, 0x09};
+        CHECK(classify_force_operand(other) == ForceOperand::Other);
+        CHECK(classify_force_operand(nullptr) == ForceOperand::Other);
+    }
+
+    // ---- The touched lifecycle (pair_touched_after).
+    using Ops = std::array<ForceOperand, kForceSiteCount>;
+    constexpr auto V = ForceOperand::Vf;
+    constexpr auto A = ForceOperand::Af;
+    constexpr auto O = ForceOperand::Other;
+    auto residue = [](bool before, bool wrote, bool read, Ops ops, bool changed = false, bool vehicle = false) {
+        PairResidue r;
+        r.previously_touched = before;
+        r.wrote_code = wrote;
+        r.operands_read = read;
+        r.operands = ops;
+        r.program_changed = changed;
+        r.vehicle_pending = vehicle;
+        return r;
+    };
+    // Refused before any write: nothing is left, whatever the code reads (foreign code included),
+    // so Attack Force or Vehicle Force alone (and AF's resume) is not held back.
+    CHECK(!pair_touched_after(residue(false, false, true, Ops{V, V, V})));
+    CHECK(!pair_touched_after(residue(false, false, true, Ops{O, O, O})));
+    CHECK(!pair_touched_after(residue(false, false, true, Ops{V, O, V})));
+    CHECK(!pair_touched_after(residue(false, false, false, Ops{O, O, O})));  // unreadable, never written
+    CHECK(!pair_touched_after(residue(false, false, true, Ops{V, V, V}, false, true)));  // +180 is not ours
+    // An AF operand acts as the patch, whoever wrote it.
+    CHECK(pair_touched_after(residue(false, false, true, Ops{V, A, V})));
+    CHECK(pair_touched_after(residue(false, false, true, Ops{A, A, A}, true)));
+    // A partial write rolled back: all VF again -> nothing left; a rollback that failed -> kept.
+    CHECK(!pair_touched_after(residue(false, true, true, Ops{V, V, V})));
+    CHECK(pair_touched_after(residue(false, true, true, Ops{A, V, V})));
+    CHECK(pair_touched_after(residue(false, true, true, Ops{V, O, V})));  // a half write may be there
+    CHECK(pair_touched_after(residue(false, true, false, Ops{O, O, O})));  // could not read back
+    // Foreign or unreadable code after a successful patch: kept while the patch may still exist.
+    CHECK(pair_touched_after(residue(true, false, true, Ops{O, O, O})));
+    CHECK(pair_touched_after(residue(true, false, false, Ops{O, O, O})));
+    CHECK(pair_touched_after(residue(true, false, true, Ops{A, A, A})));
+    CHECK(!pair_touched_after(residue(true, false, true, Ops{V, V, V})));  // put back
+    CHECK(pair_touched_after(residue(true, false, true, Ops{V, V, V}, false, true)));  // +180 still set
+    // Program reloaded (program or code base changed): the patched code is gone.
+    CHECK(!pair_touched_after(residue(true, false, true, Ops{O, O, O}, true)));
+    CHECK(!pair_touched_after(residue(true, false, false, Ops{O, O, O}, true)));
+    CHECK(!pair_touched_after(residue(true, true, false, Ops{O, O, O}, true)));
+    CHECK(pair_touched_after(residue(true, false, true, Ops{O, O, O}, true, true)));  // +180 still ours
+    // The gate follows it: open when nothing is left, closed while something may be.
+    CHECK(!pair_blocks_slot_on(SlotCheat::AttackForce, pair_touched_after(residue(false, false, true, Ops{O, O, O})), false));
+    CHECK(!pair_blocks_slot_on(SlotCheat::VehicleForce, pair_touched_after(residue(false, false, true, Ops{O, O, O})), false));
+    CHECK(pair_blocks_slot_on(SlotCheat::AttackForce, pair_touched_after(residue(true, false, true, Ops{O, O, O})), false));
+    CHECK(!pair_blocks_slot_on(SlotCheat::AttackForce, pair_touched_after(residue(true, false, true, Ops{O, O, O}, true)), false));
+
+    // ---- The cheap keep check: same program and all three AF, else a locked round.
+    CHECK(pair_keep_ok(true, true, Ops{A, A, A}));
+    CHECK(!pair_keep_ok(false, true, Ops{A, A, A}));  // reloaded or moved
+    CHECK(!pair_keep_ok(true, false, Ops{A, A, A}));
+    CHECK(!pair_keep_ok(true, true, Ops{A, V, A}));
+    CHECK(!pair_keep_ok(true, true, Ops{A, A, O}));
+
+    // ---- Unreadable code passes unless it lasts.
+    CHECK(track_code_unreadable(0, true, 5000) == 0);
+    CHECK(track_code_unreadable(0, false, 5000) == 5000);
+    CHECK(track_code_unreadable(5000, false, 9000) == 5000);
+    CHECK(track_code_unreadable(5000, true, 9000) == 0);
+    CHECK(track_code_unreadable(0, false, 0) == 1);
+    CHECK(!code_unreadable_long(0, 1000000));
+    CHECK(!code_unreadable_long(5000, 5000 + kCodeUnreadablePermanentMs - 1));
+    CHECK(code_unreadable_long(5000, 5000 + kCodeUnreadablePermanentMs));
+    CHECK(!code_unreadable_long(5000, 4000));  // clock before the start: not long
+    CHECK(pair_fallback_action(PairRefusal::CodeUnreadable, true, false) == PairFallback::None);
+    CHECK(pair_fallback_action(PairRefusal::CodeUnreadable, true, true) == PairFallback::Untick);
+    CHECK(pair_fallback_action(PairRefusal::CodeMismatch, true, false) == PairFallback::Untick);  // readable mismatch
+    CHECK(pair_fallback_action(PairRefusal::ProgramMismatch, true, false) == PairFallback::Untick);
+    CHECK(bottles_fallback_action(StackRefusal::CodeUnreadable, true, false, false) == FallbackAction::None);
+    CHECK(bottles_fallback_action(StackRefusal::CodeUnreadable, true, false, true) == FallbackAction::ToSlot);
+    CHECK(bottles_fallback_action(StackRefusal::SiteForeign, true, true, false) == FallbackAction::Untick);
+
+    // ---- The stuck readout.
+    CHECK(pair_shown_stuck(true, true, false));
+    CHECK(!pair_shown_stuck(true, true, true));    // cleanup still possible: it is retried
+    CHECK(!pair_shown_stuck(false, true, false));  // no AF operand: Vehicle Force does not act
+    CHECK(!pair_shown_stuck(true, false, false));  // AF not in the slot: nothing acts
+    return 0;
+}
+
 // Attack Force and Vehicle Force together. Expected byte values are copied from the game files
 // (re-kit report section 9), not derived from the code under test.
 int force_pair_tests() {
@@ -1423,5 +1536,6 @@ int main() {
     CHECK_RUN(slot_cheat_tests());
     CHECK_RUN(bottles_stack_tests());
     CHECK_RUN(force_pair_tests());
+    CHECK_RUN(force_pair_review_tests());
     return 0;
 }

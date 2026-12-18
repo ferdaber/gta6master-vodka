@@ -897,9 +897,20 @@ struct BottlesEvidence {
 // a locked round; a permanent refusal found there switches Bottles to the slot when none of the
 // other three is wanted or on, otherwise it unticks Bottles with a message.
 enum class FallbackAction : std::uint8_t { None, RecheckLocked, ToSlot, Untick };
+// Unreadable code is permanent only when it lasts: a script reload can make it unreadable for a moment.
+inline constexpr std::uint64_t kCodeUnreadablePermanentMs = 30000;
+[[nodiscard]] constexpr bool code_unreadable_long(std::uint64_t since, std::uint64_t now) noexcept {
+    return since != 0 && now >= since && now - since >= kCodeUnreadablePermanentMs;
+}
+// Tracks since when the code has been unreadable (0 = it was read). `now` 0 counts as 1.
+[[nodiscard]] constexpr std::uint64_t track_code_unreadable(std::uint64_t since, bool code_read, std::uint64_t now) noexcept {
+    if (code_read) return 0;
+    return since ? since : (now ? now : 1);
+}
 [[nodiscard]] constexpr FallbackAction bottles_fallback_action(StackRefusal refusal, bool inside_lock,
-                                                               bool other_slot_cheat_on) noexcept {
+                                                               bool other_slot_cheat_on, bool unreadable_long = true) noexcept {
     if (!stack_refusal_permanent(refusal)) return FallbackAction::None;
+    if (refusal == StackRefusal::CodeUnreadable && !unreadable_long) return FallbackAction::None;  // retried
     if (!inside_lock) return FallbackAction::RecheckLocked;
     return other_slot_cheat_on ? FallbackAction::Untick : FallbackAction::ToSlot;
 }
@@ -1135,10 +1146,68 @@ struct PairEvidence {
 // A permanent refusal read outside the lock is checked again inside it; found there, Vehicle
 // Force is unticked (Attack Force stays) and Attack Force and Vehicle Force exclude each other again.
 enum class PairFallback : std::uint8_t { None, RecheckLocked, Untick };
-[[nodiscard]] constexpr PairFallback pair_fallback_action(PairRefusal refusal, bool inside_lock) noexcept {
+[[nodiscard]] constexpr PairFallback pair_fallback_action(PairRefusal refusal, bool inside_lock,
+                                                          bool unreadable_long = true) noexcept {
     if (!pair_refusal_permanent(refusal)) return PairFallback::None;
+    if (refusal == PairRefusal::CodeUnreadable && !unreadable_long) return PairFallback::None;  // retried
     return inside_lock ? PairFallback::Untick : PairFallback::RecheckLocked;
 }
+// The 4 operand bytes at one patch site, read on their own (cheap; the full window is checked
+// inside the lock before any write).
+enum class ForceOperand : std::uint8_t { Vf, Af, Other };
+[[nodiscard]] constexpr ForceOperand classify_force_operand(const std::uint8_t* bytes) noexcept {
+    if (!bytes) return ForceOperand::Other;
+    bool vf = true, af = true;
+    for (std::size_t i = 0; i < kForcePatchSize; ++i) {
+        vf = vf && bytes[i] == kForceOperandVf[i];
+        af = af && bytes[i] == kForceOperandAf[i];
+    }
+    return vf ? ForceOperand::Vf : af ? ForceOperand::Af : ForceOperand::Other;
+}
+// Whether the pair may have left something behind after a round or a look (the "touched" state
+// that keeps the cleanup going and closes the gate for Attack Force or Vehicle Force alone):
+// - an AF operand at any site: always (it acts as the patch, whoever wrote it);
+// - an operand that is neither VF nor AF, or code that cannot be read: only when the pair wrote to
+//   this program before or in this round (a half write may be there), and only until the program
+//   is reloaded (its program or code base changed: the patched code is gone);
+// - +180 holding a vehicle while the slot is not VF's: only when the pair was ours.
+// A round that was refused before any write therefore leaves nothing, and the gate stays open.
+struct PairResidue {
+    bool previously_touched{};
+    bool wrote_code{};        // this round attempted a code write (patch or rollback)
+    bool operands_read{};
+    std::array<ForceOperand, kForceSiteCount> operands{ForceOperand::Other, ForceOperand::Other, ForceOperand::Other};
+    bool program_changed{};   // program or code base known now and at the patch, and different
+    bool vehicle_pending{};   // manager valid, +180 set, slot not VF
+};
+[[nodiscard]] constexpr bool pair_touched_after(const PairResidue& r) noexcept {
+    const bool ours = r.previously_touched || r.wrote_code;
+    if (r.operands_read)
+        for (const auto op : r.operands)
+            if (op == ForceOperand::Af) return true;
+    if (ours && r.vehicle_pending) return true;
+    if (!ours || r.program_changed) return false;
+    if (!r.operands_read) return true;
+    for (const auto op : r.operands)
+        if (op == ForceOperand::Other) return true;
+    return false;
+}
+// While the pair is on: a locked round is needed unless the program is the one we patched and all
+// three operands still read AF (a reloaded program shows a new code base or VF operands).
+[[nodiscard]] constexpr bool pair_keep_ok(bool same_program, bool operands_read,
+                                          const std::array<ForceOperand, kForceSiteCount>& operands) noexcept {
+    if (!same_program || !operands_read) return false;
+    for (const auto op : operands)
+        if (op != ForceOperand::Af) return false;
+    return true;
+}
+// Vehicle Force stays shown ticked, with a status line, while the patch is known to act (an AF
+// operand is in place and Attack Force holds the slot) and it cannot be put back (no script_call,
+// or code writes are off for the session).
+[[nodiscard]] constexpr bool pair_shown_stuck(bool af_operand_seen, bool slot_is_af, bool cleanup_possible) noexcept {
+    return af_operand_seen && slot_is_af && !cleanup_possible;
+}
+
 // While the patch may still be in place (`pair_touched`), neither force cheat is switched on alone:
 // Attack Force alone would get Vehicle Force's effects, and Vehicle Force's own checks would
 // compare with AF. Attack Force may go on when the pair is wanted with it (`pair_desired`).
@@ -1273,6 +1342,9 @@ bool spawn_vehicle(std::size_t index);
 // False once the force-pair patch was refused for this session (Attack Force and Vehicle Force then
 // exclude each other as before).
 [[nodiscard]] bool forces_stack() noexcept;
+// True while Vehicle Force beside Attack Force is known to act and cannot be put back: the box stays
+// ticked and the menu says it stays on with Attack Force until the story scripts are reloaded.
+[[nodiscard]] bool pair_stuck() noexcept;
 // True while Bottles is known to be on and cannot be switched off (script_call unusable): the box
 // stays ticked and the menu says it stays on until the story scripts are reloaded.
 [[nodiscard]] bool bottles_stuck() noexcept;

@@ -3360,14 +3360,23 @@ private:
         case builtin_cheats::SlotStatus::SuspendedRefused: status = Text::SlotCheatSuspendedTryLater; break;
         case builtin_cheats::SlotStatus::Idle: break;
         }
-        if (status != Text::Count || builtin_cheats::bottles_stuck()) {
+        const bool bottles_stuck = builtin_cheats::bottles_stuck();
+        const bool pair_stuck = builtin_cheats::pair_stuck();
+        if (status != Text::Count || bottles_stuck || pair_stuck) {
             if (status != Text::Count) readout("%s", text(status));
-            if (builtin_cheats::bottles_stuck()) readout("%s", text(Text::BottlesStuckOn));
+            if (bottles_stuck) readout("%s", text(Text::BottlesStuckOn));
+            if (pair_stuck) readout("%s", text(Text::ForcePairStuckOn));
             readouts_end();
         }
         option_grid({cell(Option::CheatAttackForce), cell(Option::CheatVehicleForce), cell(Option::CheatExplodingBalls),
             cell(Option::CheatExplodingBottles)});
-        help(text(Text::CheatSlotHint));
+        // The hint follows what can run together this session (either stack may have fallen back).
+        const bool forces = builtin_cheats::forces_stack();
+        const bool bottles = builtin_cheats::bottles_stacks();
+        help(text(forces && bottles ? Text::CheatSlotHint
+                  : forces          ? Text::CheatSlotHintForces
+                  : bottles         ? Text::CheatSlotHintBottles
+                                    : Text::CheatSlotHintOne));
     }
 
     // The three button-combo options are drawn only here (they used to be on the Progress page too).
