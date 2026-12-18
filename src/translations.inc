@@ -885,7 +885,7 @@ MESSAGE(ModsCopyFailed, "Could not change the trainer in {}.", "无法更改 {} 
 MESSAGE(ModsCopyForceOff, "Turn the option off anyway? A copy of the trainer may stay there.", "仍要关闭此选项吗？该处可能会留下一份修改器副本。")
 MESSAGE(ModsCopyForcedOff, "The mods folder option was turned off. A copy of the trainer may still be in {}.", "已关闭 mods 文件夹选项。{} 中可能仍有一份修改器副本。")
 MESSAGE(CheatSecSlot, "Force and exploding cheats", "冲击与爆炸秘籍")
-MESSAGE(CheatSlotHint, "One at a time: the game allows only one of these. Ticking another one switches.", "一次只能开一个：游戏只允许其中一个生效。勾选另一个会切换过去。")
+MESSAGE(CheatSlotHint, "Attack Force, Vehicle Force and Exploding Balls: one at a time. Exploding Bottles can run beside them.", "攻击力、载具冲击力和爆炸球一次只能开一个。爆炸瓶可以与它们同时开启。")
 MESSAGE(SlotCheatOn, "Cheat switched on.", "秘籍已开启。")
 MESSAGE(SlotCheatOff, "Cheat switched off.", "秘籍已关闭。")
 MESSAGE(SlotCheatGameActive, "A cheat from the game is active. Switch it off in the game first.", "游戏中已开启了一个秘籍，请先在游戏里关闭它。")
@@ -906,3 +906,4 @@ MESSAGE(SpawnGamePlacementStarted, "The game is choosing a place for the vehicle
 MESSAGE(SpawnGamePlacementDone, "The game placed the vehicle.", "游戏已放置载具。")
 MESSAGE(SpawnGamePlacementNoPlace, "The game found no suitable place for this vehicle here.", "游戏在附近找不到适合该载具的位置。")
 MESSAGE(BottlesStackRefused, "Exploding Bottles cannot run beside the other cheats here (see the log). Tick it again to use it on its own.", "爆炸瓶无法在这里与其他秘籍同时开启（见日志）。再次勾选可单独使用它。")
+MESSAGE(BottlesStuckOn, "Exploding Bottles cannot be switched off right now. It stays on until the game reloads its story scripts (load a save).", "现在无法关闭爆炸瓶。它会一直生效，直到游戏重新加载剧情脚本（读取存档）。")

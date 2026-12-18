@@ -800,6 +800,77 @@ int bottles_stack_tests() {
         autostart_slot_filter(is_slot, keep, 4);
         CHECK(keep[0] && !keep[1] && !keep[2] && keep[3]);
     }
+
+    // ---- Code writes off for the session (a protection restore failed).
+    {
+        auto in = base;
+        in.code_writes_allowed = false;
+        auto p = plan_stack_round(in);  // on needs the byte: refused, permanent, nothing written
+        CHECK(p.refusal == StackRefusal::CodeWritesOff && stack_refusal_permanent(p.refusal) && !p.writes());
+        in = patched(base);
+        in.code_writes_allowed = false;
+        p = plan_stack_round(in);       // already patched: +76 may still be managed
+        CHECK(p.refusal == StackRefusal::None && p.patch == PatchStep::Keep && p.write_field);
+        in = off;
+        in.code_writes_allowed = false;
+        p = plan_stack_round(in);       // off: the byte is left, +76 still goes to 0
+        CHECK(p.patch == PatchStep::Keep && p.write_field && p.field_value == 0);
+        CHECK(plan_stack_round(base).code_ok);
+        auto bad = base;
+        bad.window[5] ^= 1;
+        CHECK(!plan_stack_round(bad).code_ok);
+    }
+
+    // ---- When an off is done: only a read confirms it.
+    {
+        const std::uint32_t id = 0xD53A84B1u;
+        CHECK(bottles_off_confirmed({true, true, 0xED, true, 0}));
+        CHECK(bottles_off_confirmed({true, true, 0xED, false, 0}));        // byte back, +76 unread
+        CHECK(bottles_off_confirmed({true, true, 0xED, true, id}));        // byte back, +76 still ID: check reads the slot
+        CHECK(bottles_off_confirmed({true, true, 0x79, true, 0}));         // +76 cleared, byte left
+        CHECK(bottles_off_confirmed({false, false, 0, true, 0}));          // code unreadable, +76 cleared
+        CHECK(!bottles_off_confirmed({false, false, 0, false, 0}));        // nothing read: not done
+        CHECK(!bottles_off_confirmed({true, false, 0, false, 0}));
+        CHECK(!bottles_off_confirmed({true, true, 0x79, true, id}));       // still live
+        CHECK(!bottles_off_confirmed({true, true, 0x79, false, 0}));       // byte 79, +76 unread
+        CHECK(!bottles_off_confirmed({false, true, 0xED, false, 0}));      // ED in code that is not ours proves nothing
+        CHECK(bottles_off_done({true, true, 0xED, true, 0}, false, false));
+        CHECK(bottles_off_done({true, true, 0xED, true, 0}, true, true));
+        CHECK(!bottles_off_done({true, true, 0xED, true, 0}, true, false)); // protection not restored: not clean
+        CHECK(!bottles_off_done({false, false, 0, false, 0}, false, false));
+
+        // Live and stuck.
+        CHECK(bottles_effect_live({true, true, 0x79, true, id}));
+        CHECK(!bottles_effect_live({true, true, 0xED, true, id}));
+        CHECK(!bottles_effect_live({true, true, 0x79, true, 0}));
+        CHECK(!bottles_effect_live({true, true, 0x79, false, id}));       // +76 not validated: not known
+        CHECK(!bottles_effect_live({false, true, 0x79, true, id}));       // code not ours: not known
+        CHECK(bottles_cleanup_possible(true, true, true));
+        CHECK(bottles_cleanup_possible(true, false, true));
+        CHECK(bottles_cleanup_possible(true, true, false));
+        CHECK(!bottles_cleanup_possible(true, false, false));
+        CHECK(!bottles_cleanup_possible(false, true, true));
+        CHECK(bottles_shown_stuck({true, true, 0x79, true, id}, false));
+        CHECK(!bottles_shown_stuck({true, true, 0x79, true, id}, true));
+        CHECK(!bottles_shown_stuck({true, true, 0xED, true, 0}, false));
+        CHECK(!bottles_shown_stuck({false, false, 0, false, 0}, false)); // unknown is not shown as on
+    }
+
+    // ---- What a refusal leads to.
+    {
+        CHECK(bottles_fallback_action(StackRefusal::None, true, false) == FallbackAction::None);
+        for (const auto transient : {StackRefusal::NoManager, StackRefusal::Inactive, StackRefusal::Suspended}) {
+            CHECK(bottles_fallback_action(transient, false, false) == FallbackAction::None);
+            CHECK(bottles_fallback_action(transient, true, true) == FallbackAction::None);
+        }
+        for (const auto permanent : {StackRefusal::CodeUnreadable, StackRefusal::ProgramMismatch, StackRefusal::CodeMismatch,
+                                     StackRefusal::SiteForeign, StackRefusal::FieldForeign, StackRefusal::CodeWritesOff}) {
+            CHECK(bottles_fallback_action(permanent, false, false) == FallbackAction::RecheckLocked);  // outside: look again
+            CHECK(bottles_fallback_action(permanent, false, true) == FallbackAction::RecheckLocked);
+            CHECK(bottles_fallback_action(permanent, true, false) == FallbackAction::ToSlot);
+            CHECK(bottles_fallback_action(permanent, true, true) == FallbackAction::Untick);
+        }
+    }
     return 0;
 }
 

@@ -1351,6 +1351,8 @@ void shutdown_slot() {
 enum class BottlesMode : std::uint8_t { Stack, Fallback };
 std::atomic<BottlesMode> g_bottles_mode{BottlesMode::Stack};
 std::atomic<bool> g_bottles_desired{};  // menu: Bottles wanted beside the others (Stack mode only)
+std::atomic<bool> g_bottles_stuck{};    // menu: on and cannot be switched off (bottles_shown_stuck)
+bool g_code_writes_allowed = true;       // false for the session after a failed protection restore
 
 constexpr ULONGLONG kBottlesRetryMs = 2000;
 
@@ -1361,6 +1363,7 @@ struct BottlesState {
     ULONGLONG next_attempt{};
     ULONGLONG lost_since{};
     bool failure_logged{};
+    ULONGLONG next_failure_log{};
 } g_bottles;
 
 // One look at the manager, the statics and the code around the check. Guarded reads only.
@@ -1377,6 +1380,7 @@ BottlesLook look_bottles(std::uintptr_t context, bool wanted, bool first_on) noe
     BottlesLook l;
     l.in.wanted = wanted;
     l.in.first_on = first_on;
+    l.in.code_writes_allowed = g_code_writes_allowed;
     cheat_features::Manager manager;
     const char* why = nullptr;
     l.in.manager_valid = cheat_features::revalidate_manager(manager, why) &&
@@ -1582,17 +1586,38 @@ std::string bottles_round_text(const BottlesRound& r, script_call::Result result
     return text;
 }
 
-// The round reached the state it planned: byte as wanted and +76 equal to the target.
+BottlesEvidence round_evidence(const BottlesRound& r) noexcept {
+    return {r.plan.code_ok, r.byte_after_read, r.byte_after, r.look.in.manager_valid && r.field_after_read, r.field_after};
+}
+BottlesEvidence look_evidence(const BottlesLook& l) noexcept {
+    return {plan_stack_round(l.in).code_ok, l.in.code_read, l.in.window[kBottlesWindowPatchIndex], l.in.manager_valid,
+            l.in.field};
+}
+
+// A protection we changed and could not restore: warn, and no code write for the rest of the session.
+void check_protection_restore(const BottlesRound& r) {
+    if (!r.code_attempted || !r.code.changed || r.code.restored) return;
+    g_code_writes_allowed = false;
+    note(std::string("slot cheats: WARNING: the page protection at ") + hex(r.look.byte_address) + " could not be restored to " +
+         protect_name(r.code.protect_before) + " (now " + protect_name(r.code.protect_after) +
+         "); no more code writes this session.");
+    game_features::report_status(Text::GameCheatFailed);
+}
+
+// The round reached the state it planned. On: byte 79 and +76 equal to the target. Off: a read
+// confirms the effect is off (bottles_off_done).
 bool bottles_round_done(const BottlesRound& r) noexcept {
     if (!r.ran) return false;
+    const bool protection_ok = !r.code_attempted || !r.code.changed || r.code.restored;
     if (r.wanted) {
-        return r.plan.refusal == StackRefusal::None && r.byte_after_read && r.byte_after == kBottlesBytePatched &&
-            r.field_after_read && r.field_after == r.plan.field_value;
+        return protection_ok && r.plan.refusal == StackRefusal::None && r.byte_after_read &&
+            r.byte_after == kBottlesBytePatched && r.field_after_read && r.field_after == r.plan.field_value;
     }
-    const bool byte_ok = !r.byte_after_read || r.byte_after != kBottlesBytePatched || r.plan.patch == PatchStep::Keep;
-    const bool field_ok = !r.look.in.manager_valid || (r.field_after_read && r.field_after != kExplodingBottlesId) ||
-        r.plan.refusal == StackRefusal::FieldForeign;
-    return byte_ok && field_ok;
+    return bottles_off_done(round_evidence(r), r.code_attempted && r.code.changed, r.code_attempted && r.code.restored);
+}
+
+bool other_slot_cheat_on() noexcept {
+    return g_slot.owned != SlotCheat::None || g_slot_desired.load(std::memory_order_acquire) != SlotCheat::None;
 }
 
 // Bottles wanted while the patch is refused: today's single-slot behaviour. When none of the
@@ -1624,37 +1649,73 @@ void bottles_refuse(const std::string& why, Text status) {
     game_features::report_status(status);
 }
 
-// Off (or close): one round that puts the byte back and clears +76. Returns true once nothing of
-// ours is left in place (or nothing can be checked any more).
-bool bottles_clean_up(const char* why) {
+// Off (or close): one round that puts the byte back and clears +76. Returns true once a read
+// confirms the effect is off. `allow_scan` false (the close) uses only the cached manager.
+bool bottles_clean_up(const char* why, bool allow_scan) {
+    const auto now = GetTickCount64();
+    const bool log_failure = now >= g_bottles.next_failure_log;
     if (!script_call::usable()) {
-        if (!g_bottles.failure_logged) {
-            g_bottles.failure_logged = true;
+        if (log_failure) {
+            g_bottles.next_failure_log = now + 30000;
             note(std::string("slot cheats: Exploding Bottles (") + why +
                  "): cannot put the byte back or clear +76, script_call is unavailable or latched off.");
         }
         return false;
     }
-    // Refresh the cached manager outside the lock (it may have moved); the round revalidates it.
-    cheat_features::Manager manager;
-    const char* why_manager = nullptr;
-    cheat_features::locate_manager(manager, why_manager, false);
+    if (allow_scan) {
+        // Refresh the cached manager outside the lock (it may have moved); the round revalidates it.
+        cheat_features::Manager manager;
+        const char* why_manager = nullptr;
+        cheat_features::locate_manager(manager, why_manager, false);
+    }
     BottlesRound r;
     r.wanted = false;
     r.context = slot_context(true);
     const auto result = run_bottles_round(r, "Slot cheats (Bottles off)");
+    check_protection_restore(r);
     const bool done = result == script_call::Result::Ok && bottles_round_done(r);
-    note(std::string("slot cheats: Exploding Bottles off (") + why + "): " + bottles_round_text(r, result) +
-         (done ? "; the check reads the slot again and +76 holds no ID of ours." : "; NOT done, retried later."));
+    if (done || log_failure) {
+        if (!done) g_bottles.next_failure_log = now + 30000;
+        note(std::string("slot cheats: Exploding Bottles off (") + why + "): " + bottles_round_text(r, result) +
+             (!r.look.in.manager_valid ? "; the cheat manager could not be validated, the byte was handled through the program" : "") +
+             (done ? (r.byte_after_read && r.byte_after == kBottlesBytePatched
+                          ? "; +76 no longer holds our ID, but the byte still reads 79 (the game's own Bottles combination "
+                            "will not work until the story scripts are reloaded)."
+                          : "; confirmed off.")
+                   : "; NOT confirmed off, retried later."));
+    }
     if (done) {
         const bool was_owned = g_bottles.owned;
         g_bottles = {};
+        g_bottles_stuck.store(false, std::memory_order_release);
         if (was_owned) game_features::report_status(Text::SlotCheatOff);
     }
     return done;
 }
 
+// A permanent refusal found inside a locked round.
+void bottles_permanent(StackRefusal refusal) {
+    g_bottles_desired.store(false, std::memory_order_release);
+    g_bottles.owned = false;
+    bottles_fallback(refusal);
+    bottles_clean_up("the patch was refused", true);
+    switch (bottles_fallback_action(refusal, true, other_slot_cheat_on())) {
+    case FallbackAction::ToSlot:
+        bottles_to_slot(describe(refusal));  // moves Bottles to the slot (or unticks if one was ticked meanwhile)
+        break;
+    case FallbackAction::Untick:
+        note(std::string("slot cheats: Exploding Bottles unticked: it cannot run beside ") +
+             slot_cheat_name(g_slot.owned != SlotCheat::None ? g_slot.owned : g_slot_desired.load(std::memory_order_acquire)) +
+             " (" + describe(refusal) + "). Ticking it again switches to it alone.");
+        game_features::report_status(Text::BottlesStackRefused);
+        break;
+    default:
+        break;
+    }
+}
+
 // Switching on: the same checks as the slot cheats, the activation round if needed, then one round.
+// Permanent refusals are only acted on when the locked round finds them too.
 void bottles_switch_on() {
     if (!script_call::usable()) {
         bottles_refuse(script_call::suspect() ? "script_call is latched off after an earlier failure"
@@ -1694,25 +1755,21 @@ void bottles_switch_on() {
              hex(flags_after) + ".");
         pre = plan_stack_round(look_bottles(context, true, true).in);
     }
-    if (stack_refusal_permanent(pre.refusal)) {
-        note(std::string("slot cheats: refused to switch on Exploding Bottles beside the others: ") + describe(pre.refusal) + ".");
-        g_bottles_desired.store(false, std::memory_order_release);
-        bottles_fallback(pre.refusal);
-        bottles_to_slot(describe(pre.refusal));
-        return;
-    }
-    if (pre.refusal != StackRefusal::None) {
+    if (pre.refusal != StackRefusal::None && !stack_refusal_permanent(pre.refusal)) {
         bottles_refuse(describe(pre.refusal), pre.refusal == StackRefusal::Suspended ? Text::SlotCheatSuspendedTryLater
                                               : pre.refusal == StackRefusal::NoManager ? Text::GameCheatNoManager
                                                                                        : Text::GameCheatFailed);
         return;
     }
+    if (pre.refusal != StackRefusal::None)
+        note(std::string("slot cheats: Exploding Bottles: ") + describe(pre.refusal) + " (read outside the lock); checking again inside it.");
     BottlesRound r;
     r.wanted = true;
     r.first_on = true;
     r.context = context;
     g_bottles.touched = true;  // from here on the close puts things back
     const auto result = run_bottles_round(r, "Slot cheats (Bottles on)");
+    check_protection_restore(r);
     const bool done = result == script_call::Result::Ok && bottles_round_done(r);
     note(std::string("slot cheats: on Exploding Bottles beside the others: ") + bottles_round_text(r, result) +
          (done ? "; the check reads +76, which holds the Bottles ID." : "; NOT on."));
@@ -1724,16 +1781,29 @@ void bottles_switch_on() {
         game_features::report_status(Text::SlotCheatOn);
         return;
     }
-    g_bottles_desired.store(false, std::memory_order_release);
-    if (stack_refusal_permanent(r.plan.refusal)) {
-        bottles_fallback(r.plan.refusal);
-    } else if (r.code_attempted && !r.code.wrote) {
-        bottles_fallback(StackRefusal::SiteForeign);
-        note(std::string("slot cheats: the Bottles check could not be written (") + (r.code.failure ? r.code.failure : "?") + ").");
+    auto refusal = r.ran ? r.plan.refusal : StackRefusal::None;
+    if (refusal == StackRefusal::None && r.code_attempted && !r.code.wrote) refusal = StackRefusal::SiteForeign;
+    if (refusal == StackRefusal::None && !g_code_writes_allowed) refusal = StackRefusal::CodeWritesOff;
+    if (bottles_fallback_action(refusal, true, other_slot_cheat_on()) != FallbackAction::None) {
+        if (r.code_attempted && !r.code.wrote)
+            note(std::string("slot cheats: the Bottles check could not be written (") + (r.code.failure ? r.code.failure : "?") + ").");
+        bottles_permanent(refusal);
+        return;
     }
-    bottles_clean_up("the switch on did not complete");
-    game_features::report_status(g_bottles_mode.load(std::memory_order_acquire) == BottlesMode::Fallback
-                                     ? Text::BottlesStackRefused : Text::GameCheatFailed);
+    g_bottles_desired.store(false, std::memory_order_release);
+    bottles_clean_up("the switch on did not complete", true);
+    game_features::report_status(Text::GameCheatFailed);
+}
+
+// Keeps the menu honest while Bottles is off but its cleanup cannot run: a plain guarded look.
+void update_stuck(std::uintptr_t context) noexcept {
+    const auto look = look_bottles(context, false, false);
+    const bool possible = bottles_cleanup_possible(script_call::usable(), g_code_writes_allowed, look.in.manager_valid);
+    const bool stuck = bottles_shown_stuck(look_evidence(look), possible);
+    if (stuck != g_bottles_stuck.exchange(stuck, std::memory_order_acq_rel))
+        note(stuck ? "slot cheats: Exploding Bottles is still on and cannot be switched off now (script_call unavailable); "
+                     "it stays on until the game reloads its story scripts (load a save)."
+                   : "slot cheats: Exploding Bottles is no longer known to be on.");
 }
 
 void tick_bottles() {
@@ -1746,9 +1816,13 @@ void tick_bottles() {
     if (now < g_bottles.next_attempt) return;
 
     if (!wanted) {
-        if (!bottles_clean_up("switched off by the user")) g_bottles.next_attempt = now + kBottlesRetryMs;
+        if (!bottles_clean_up("switched off by the user", true)) {
+            g_bottles.next_attempt = now + kBottlesRetryMs;
+            update_stuck(slot_context(false));
+        }
         return;
     }
+    g_bottles_stuck.store(false, std::memory_order_release);  // wanted: the box is ticked anyway
     if (!g_bottles.owned) {
         if (!current_ped().IsValid()) return;  // switched on once the player exists
         bottles_switch_on();
@@ -1756,7 +1830,7 @@ void tick_bottles() {
         return;
     }
 
-    // Ours: plain guarded reads first; a round only when something has to change.
+    // Ours: plain guarded reads first; a round only when something has to change or looks wrong.
     const auto context = slot_context(false);
     const auto look = look_bottles(context, true, false);
     if (!look.in.manager_valid) {
@@ -1782,7 +1856,7 @@ void tick_bottles() {
              "); Exploding Bottles is switched off.");
         g_bottles_desired.store(false, std::memory_order_release);
         g_bottles.owned = false;
-        bottles_clean_up("the cheat system was switched off");
+        bottles_clean_up("the cheat system was switched off", true);
         return;
     }
     const auto plan = plan_stack_round(look.in);
@@ -1794,16 +1868,9 @@ void tick_bottles() {
              hex(look.in.field) + "); +76 is " + (plan.suspended ? "cleared until the suspension ends." : "set again."));
     }
     if (plan.refusal == StackRefusal::None && !plan.writes()) return;
-    if (stack_refusal_permanent(plan.refusal)) {
-        // The code or +76 is no longer what we know (program reloaded with other code, or +76 changed).
-        note(std::string("slot cheats: Exploding Bottles can no longer run beside the others: ") + describe(plan.refusal) + ".");
-        g_bottles_desired.store(false, std::memory_order_release);
-        g_bottles.owned = false;
-        bottles_fallback(plan.refusal);
-        bottles_clean_up("the patch was refused");
-        game_features::report_status(Text::BottlesStackRefused);
-        return;
-    }
+    if (bottles_fallback_action(plan.refusal, false, other_slot_cheat_on()) == FallbackAction::RecheckLocked)
+        note(std::string("slot cheats: Exploding Bottles: ") + describe(plan.refusal) +
+             " (read outside the lock); checking again inside it.");
     if (!script_call::usable()) {
         if (!g_bottles.failure_logged) {
             g_bottles.failure_logged = true;
@@ -1813,23 +1880,23 @@ void tick_bottles() {
         g_bottles.next_attempt = now + kBottlesRetryMs;
         return;
     }
-    // A change: the program was reloaded (byte ED again), the manager was replaced (+76 is 0), or
-    // the suspension started or ended.
+    // A change: the program was reloaded (byte ED again), the manager was replaced (+76 is 0), the
+    // suspension started or ended, or the outside look found a refusal to check again.
     BottlesRound r;
     r.wanted = true;
     r.context = slot_context(true);
     const auto result = run_bottles_round(r, "Slot cheats (Bottles keep)");
+    check_protection_restore(r);
     const bool done = result == script_call::Result::Ok && bottles_round_done(r);
     note(std::string("slot cheats: Exploding Bottles kept in place: ") + bottles_round_text(r, result) + (done ? "." : "; NOT done, retried."));
-    if (!done) {
-        g_bottles.next_attempt = now + kBottlesRetryMs;
-        if (stack_refusal_permanent(r.plan.refusal) || (r.code_attempted && !r.code.wrote)) {
-            g_bottles_desired.store(false, std::memory_order_release);
-            g_bottles.owned = false;
-            bottles_fallback(r.plan.refusal != StackRefusal::None ? r.plan.refusal : StackRefusal::SiteForeign);
-            bottles_clean_up("the patch could not be kept");
-            game_features::report_status(Text::BottlesStackRefused);
-        }
+    if (done) return;
+    g_bottles.next_attempt = now + kBottlesRetryMs;
+    auto refusal = r.ran ? r.plan.refusal : StackRefusal::None;
+    if (refusal == StackRefusal::None && r.code_attempted && !r.code.wrote) refusal = StackRefusal::SiteForeign;
+    if (refusal == StackRefusal::None && !g_code_writes_allowed) refusal = StackRefusal::CodeWritesOff;
+    if (bottles_fallback_action(refusal, true, other_slot_cheat_on()) != FallbackAction::None) {
+        note(std::string("slot cheats: Exploding Bottles can no longer run beside the others: ") + describe(refusal) + ".");
+        bottles_permanent(refusal);
     }
 }
 
@@ -1837,14 +1904,13 @@ void shutdown_bottles() {
     g_bottles_desired.store(false, std::memory_order_release);
     if (!g_bottles.touched) return;
     note("slot cheats: trainer closing with Exploding Bottles " + std::string(g_bottles.owned ? "on" : "off") +
-         " beside the others; putting the byte back and clearing +76.");
-    cheat_features::Manager manager;
-    const char* why = nullptr;
-    cheat_features::locate_manager(manager, why, false);  // refresh the cached manager if it moved
-    if (!bottles_clean_up("trainer closing"))
+         " beside the others; putting the byte back and clearing +76 (cached manager only, no heap scan).");
+    g_bottles.next_failure_log = 0;  // always log the close
+    if (!bottles_clean_up("trainer closing", false))
         note("slot cheats: WARNING: Exploding Bottles could not be cleaned up at close; the Bottles check may still read +76 "
-             "until the cheats program is reloaded (no save penalty: neither the slot nor static 0x224 is involved).");
+             "until the game reloads its story scripts (load a save). No save penalty: neither the slot nor static 0x224 is involved.");
     g_bottles = {};
+    g_bottles_stuck.store(false, std::memory_order_release);
 }
 
 // Polls the spawn state about every 100 ms. The request object can move with the GC, so its
@@ -2135,10 +2201,13 @@ bool spawn_vehicle(std::size_t index) {
 bool slot_cheats_available() noexcept { return game_cheats_available(); }
 
 bool bottles_stacks() noexcept { return g_bottles_mode.load(std::memory_order_acquire) == BottlesMode::Stack; }
+bool bottles_stuck() noexcept { return g_bottles_stuck.load(std::memory_order_acquire); }
 
 bool slot_cheat_shown(SlotCheat cheat) noexcept {
     if (cheat == SlotCheat::None) return false;
-    if (cheat == SlotCheat::ExplodingBottles && g_bottles_desired.load(std::memory_order_acquire)) return true;
+    if (cheat == SlotCheat::ExplodingBottles && (g_bottles_desired.load(std::memory_order_acquire) ||
+                                                 g_bottles_stuck.load(std::memory_order_acquire)))
+        return true;
     const auto desired = g_slot_desired.load(std::memory_order_acquire);
     if (desired == cheat) return true;
     // Exploding Balls waiting for a safe moment still holds the slot: shown on until it is off,

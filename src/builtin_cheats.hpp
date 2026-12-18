@@ -757,12 +757,13 @@ enum class StackRefusal : std::uint8_t {
     CodeMismatch,    // permanent: the code around the check is not the game file's
     SiteForeign,     // permanent: the instruction is neither 89 82 ED nor 89 82 79
     FieldForeign,    // permanent: +76 holds something other than 0 or our ID
+    CodeWritesOff,   // permanent: a protection restore failed earlier, no more code writes this session
 };
 // Permanent refusals switch Bottles back to the single slot (today's behaviour) for the session.
 [[nodiscard]] constexpr bool stack_refusal_permanent(StackRefusal refusal) noexcept {
     return refusal == StackRefusal::CodeUnreadable || refusal == StackRefusal::ProgramMismatch ||
         refusal == StackRefusal::CodeMismatch || refusal == StackRefusal::SiteForeign ||
-        refusal == StackRefusal::FieldForeign;
+        refusal == StackRefusal::FieldForeign || refusal == StackRefusal::CodeWritesOff;
 }
 [[nodiscard]] constexpr const char* describe(StackRefusal refusal) noexcept {
     switch (refusal) {
@@ -775,6 +776,7 @@ enum class StackRefusal : std::uint8_t {
     case StackRefusal::CodeMismatch: return "the code around the Bottles check is not the expected code";
     case StackRefusal::SiteForeign: return "the Bottles check instruction is neither 89 82 ED nor 89 82 79";
     case StackRefusal::FieldForeign: return "manager VM +76 holds a value that is neither 0 nor the Bottles ID";
+    case StackRefusal::CodeWritesOff: return "code writes are off for this session (a page protection could not be restored)";
     }
     return "?";
 }
@@ -792,9 +794,11 @@ struct StackInput {
     std::array<std::uint8_t, kBottlesWindow.size()> window{};
     bool statics_ok{};
     std::uint8_t static_suspended{};
+    bool code_writes_allowed{true};  // false after a failed protection restore
 };
 struct StackPlan {
     StackRefusal refusal{StackRefusal::None};
+    bool code_ok{};                    // the code around the check is exactly the expected code
     PatchSite site{PatchSite::Foreign};
     PatchStep patch{PatchStep::Keep};  // Apply or Restore: write the byte; Keep: leave it
     bool suspended{};
@@ -813,6 +817,7 @@ struct StackPlan {
     const bool code_ok = in.code_read && in.program_hash == kCheatsProgramHash &&
         in.code_size >= kBottlesWindowOffset + kBottlesWindow.size() &&
         bottles_window_matches(in.window.data(), in.window.size());
+    p.code_ok = code_ok;
     if (code_ok) {
         const auto i = kBottlesWindowPatchIndex;
         p.site = classify_patch_site(in.window[i - 2], in.window[i - 1], in.window[i]);
@@ -827,6 +832,7 @@ struct StackPlan {
     if (!in.wanted) {
         // Off: put the byte back first, then clear +76 (inside one locked round both happen).
         p.patch = code_refusal == StackRefusal::None ? patch_step(p.site, false) : PatchStep::Keep;
+        if (p.patch == PatchStep::Restore && !in.code_writes_allowed) p.patch = PatchStep::Keep;
         if (in.manager_valid && !bottles_field_usable(in.field)) p.refusal = StackRefusal::FieldForeign;
         else p.refusal = code_refusal;
         p.write_field = field_ok && in.field != 0;
@@ -839,10 +845,62 @@ struct StackPlan {
     if (!cheat_system_active(in.flags)) { p.refusal = StackRefusal::Inactive; return p; }
     if (in.first_on && p.suspended) { p.refusal = StackRefusal::Suspended; return p; }
     p.patch = patch_step(p.site, true);
+    if (p.patch == PatchStep::Apply && !in.code_writes_allowed) {
+        p.patch = PatchStep::Keep;
+        p.refusal = StackRefusal::CodeWritesOff;
+        return p;
+    }
     const auto target = bottles_field_target(true, true, p.suspended, true);
     p.write_field = in.field != target;
     p.field_value = target;
     return p;
+}
+
+// What the reads after a round (or a plain look) show about the effect. The byte only counts when
+// the code around it is exactly the expected code; +76 only when the manager was validated.
+struct BottlesEvidence {
+    bool code_ok{};
+    bool byte_read{};
+    std::uint8_t byte{};
+    bool field_read{};
+    std::uint32_t field{};
+};
+// The effect is certainly on: the check reads +76 and +76 holds our ID.
+[[nodiscard]] constexpr bool bottles_effect_live(const BottlesEvidence& e) noexcept {
+    return e.code_ok && e.byte_read && e.byte == kBottlesBytePatched && e.field_read && e.field == kExplodingBottlesId;
+}
+// Switching off is confirmed only by a read: the byte reads ED again (the check reads the slot), or
+// +76 reads something other than our ID (the check fails). Nothing read is not done: retry later.
+[[nodiscard]] constexpr bool bottles_off_confirmed(const BottlesEvidence& e) noexcept {
+    return (e.code_ok && e.byte_read && e.byte == kBottlesByteOriginal) ||
+        (e.field_read && e.field != kExplodingBottlesId);
+}
+// A round counts as clean only when a page protection it changed was restored.
+[[nodiscard]] constexpr bool bottles_off_done(const BottlesEvidence& after, bool protection_changed,
+                                              bool protection_restored) noexcept {
+    return bottles_off_confirmed(after) && (!protection_changed || protection_restored);
+}
+// Can a cleanup round run at all? It needs script_call (the VM lock), and either code writes (to put
+// the byte back) or the manager (to clear +76).
+[[nodiscard]] constexpr bool bottles_cleanup_possible(bool script_call_usable, bool code_writes_allowed,
+                                                      bool manager_valid) noexcept {
+    return script_call_usable && (code_writes_allowed || manager_valid);
+}
+// The box stays ticked, with a status line, while Bottles is known to be on and cannot be switched
+// off (the game's own combination cannot switch it off either: it only clears the slot).
+[[nodiscard]] constexpr bool bottles_shown_stuck(const BottlesEvidence& now, bool cleanup_possible) noexcept {
+    return bottles_effect_live(now) && !cleanup_possible;
+}
+
+// What to do with a refusal. Reads taken outside the VM lock are only a reason to look again inside
+// a locked round; a permanent refusal found there switches Bottles to the slot when none of the
+// other three is wanted or on, otherwise it unticks Bottles with a message.
+enum class FallbackAction : std::uint8_t { None, RecheckLocked, ToSlot, Untick };
+[[nodiscard]] constexpr FallbackAction bottles_fallback_action(StackRefusal refusal, bool inside_lock,
+                                                               bool other_slot_cheat_on) noexcept {
+    if (!stack_refusal_permanent(refusal)) return FallbackAction::None;
+    if (!inside_lock) return FallbackAction::RecheckLocked;
+    return other_slot_cheat_on ? FallbackAction::Untick : FallbackAction::ToSlot;
 }
 
 // The exclusion rule of the four boxes. With the patch available (`bottles_stacks`), Exploding
@@ -918,6 +976,9 @@ bool spawn_vehicle(std::size_t index);
 [[nodiscard]] bool slot_cheats_available() noexcept;
 // False once the +76 patch was refused for this session (Bottles then uses the slot as before).
 [[nodiscard]] bool bottles_stacks() noexcept;
+// True while Bottles is known to be on and cannot be switched off (script_call unusable): the box
+// stays ticked and the menu says it stays on until the story scripts are reloaded.
+[[nodiscard]] bool bottles_stuck() noexcept;
 // True when the menu should show this cheat ticked: it is the wanted one, or it is Exploding Balls
 // waiting for a safe moment to switch off while nothing else is wanted.
 [[nodiscard]] bool slot_cheat_shown(SlotCheat cheat) noexcept;

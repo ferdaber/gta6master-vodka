@@ -356,12 +356,17 @@ constexpr bool autostart_allowed(Option option) {
 }
 static_assert(!autostart_allowed(Option::GameSpeed));
 
-// The four slot cheats exclude each other: autostart turns on only the first of them in the
-// favorites order, so it never switches between them. Exploding Bottles is left out of that rule
-// while it can run beside the others (builtin_cheats::bottles_stacks()).
-constexpr bool is_slot_cheat_option(Option option) {
-    return option == Option::CheatAttackForce || option == Option::CheatVehicleForce ||
-        option == Option::CheatExplodingBalls || option == Option::CheatExplodingBottles;
+// The slot cheat an option stands for (None for every other option). Autostart turns on only the
+// first favorite that builtin_cheats::slot_cheat_exclusive() counts as exclusive, so it never
+// switches between them; Exploding Bottles is not exclusive while it can run beside the others.
+constexpr builtin_cheats::SlotCheat slot_cheat_of_option(Option option) {
+    switch (option) {
+    case Option::CheatAttackForce: return builtin_cheats::SlotCheat::AttackForce;
+    case Option::CheatVehicleForce: return builtin_cheats::SlotCheat::VehicleForce;
+    case Option::CheatExplodingBalls: return builtin_cheats::SlotCheat::ExplodingBalls;
+    case Option::CheatExplodingBottles: return builtin_cheats::SlotCheat::ExplodingBottles;
+    default: return builtin_cheats::SlotCheat::None;
+    }
 }
 
 // Menu tabs in display order. Search results and jumps refer to tabs by this value.
@@ -1057,12 +1062,9 @@ private:
                     ": this option is never turned on at startup.");
             }
             std::unique_ptr<bool[]> is_slot(new bool[allowed.size() + 1]()), keep(new bool[allowed.size() + 1]());
-            // Exploding Bottles runs beside the others while its patch is available, so it does not
-            // count as one of them then.
             const bool bottles_stacks = builtin_cheats::bottles_stacks();
             for (std::size_t i = 0; i < allowed.size(); ++i)
-                is_slot[i] = is_slot_cheat_option(allowed[i]) &&
-                    !(bottles_stacks && allowed[i] == Option::CheatExplodingBottles);
+                is_slot[i] = builtin_cheats::slot_cheat_exclusive(slot_cheat_of_option(allowed[i]), bottles_stacks);
             builtin_cheats::autostart_slot_filter(is_slot.get(), keep.get(), allowed.size());
             for (std::size_t i = 0; i < allowed.size(); ++i) {
                 if (keep[i]) autostart_pending_.push_back({allowed[i]});
@@ -3262,8 +3264,9 @@ private:
         case builtin_cheats::SlotStatus::SuspendedRefused: status = Text::SlotCheatSuspendedTryLater; break;
         case builtin_cheats::SlotStatus::Idle: break;
         }
-        if (status != Text::Count) {
-            readout("%s", text(status));
+        if (status != Text::Count || builtin_cheats::bottles_stuck()) {
+            if (status != Text::Count) readout("%s", text(status));
+            if (builtin_cheats::bottles_stuck()) readout("%s", text(Text::BottlesStuckOn));
             readouts_end();
         }
         option_grid({cell(Option::CheatAttackForce), cell(Option::CheatVehicleForce), cell(Option::CheatExplodingBalls),

@@ -849,7 +849,7 @@ TRANSLATION(ModsCopyFailed, "{}のトレーナーを変更できませんでし�
 TRANSLATION(ModsCopyForceOff, "それでもオプションをオフにしますか？トレーナーのコピーが残る場合があります。")
 TRANSLATION(ModsCopyForcedOff, "modsフォルダーのオプションをオフにしました。{}にトレーナーのコピーが残っている可能性があります。")
 TRANSLATION(CheatSecSlot, "フォースと爆発のチート")
-TRANSLATION(CheatSlotHint, "同時に1つだけ：ゲームはこの中の1つしか許可しません。別のものにチェックすると切り替わります。")
+TRANSLATION(CheatSlotHint, "攻撃力・車両の衝撃力・爆発するボールは同時に1つだけ。爆発するボトルはそれらと同時に使えます。")
 TRANSLATION(SlotCheatOn, "チートをオンにしました。")
 TRANSLATION(SlotCheatOff, "チートをオフにしました。")
 TRANSLATION(SlotCheatGameActive, "ゲームのチートが有効です。先にゲーム内でオフにしてください。")
@@ -870,3 +870,4 @@ TRANSLATION(SpawnGamePlacementStarted, "ゲームが車両の出現位置を選�
 TRANSLATION(SpawnGamePlacementDone, "ゲームが車両を配置しました。")
 TRANSLATION(SpawnGamePlacementNoPlace, "この車両に適した場所が近くに見つかりませんでした。")
 TRANSLATION(BottlesStackRefused, "爆発するボトルはここでは他のチートと同時に使えません（ログを参照）。もう一度チェックすると単独で使えます。")
+TRANSLATION(BottlesStuckOn, "爆発するボトルは今はオフにできません。ゲームがストーリースクリプトを再読み込みするまで有効のままです（セーブをロードしてください）。")
