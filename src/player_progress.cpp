@@ -217,7 +217,7 @@ void tick() {
     if (pending_relation >= 0 && GetTickCount64() >= relation_due) {
         const auto points = pending_relation;
         pending_relation = -1;
-        const int grade = points < 21 ? 0 : points < 61 ? 1 : points < 86 ? 2 : 3;
+        const int grade = relationship_grade(points);
         if (relationship() != relation_owner || !submit_grade(grade, relation_owner)) {
             game_features::report_status(Text::ProgressFailed);
         } else {
