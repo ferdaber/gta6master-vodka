@@ -905,3 +905,4 @@ MESSAGE(SpawnVehicleByGame, "Spawn vehicle###spawn_vehicle", "生成载具###spa
 MESSAGE(SpawnGamePlacementStarted, "The game is choosing a place for the vehicle.", "游戏正在为载具选择位置。")
 MESSAGE(SpawnGamePlacementDone, "The game placed the vehicle.", "游戏已放置载具。")
 MESSAGE(SpawnGamePlacementNoPlace, "The game found no suitable place for this vehicle here.", "游戏在附近找不到适合该载具的位置。")
+MESSAGE(BottlesStackRefused, "Exploding Bottles cannot run beside the other cheats here (see the log). Tick it again to use it on its own.", "爆炸瓶无法在这里与其他秘籍同时开启（见日志）。再次勾选可单独使用它。")

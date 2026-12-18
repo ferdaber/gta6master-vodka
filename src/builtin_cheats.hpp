@@ -634,6 +634,227 @@ constexpr void autostart_slot_filter(const bool* is_slot, bool* keep, std::size_
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Exploding Bottles beside one of the other three (report section 5 and "Bottles beside another
+// cheat"). The Bottles effect has exactly one gate: in f_0675fb, at code offset 0x6762F,
+// `ldthis.i32 +72` (bytes 89 82 ED) reads the slot and compares it with the Bottles ID. Changing the
+// operand byte to 0x79 makes it read VM +76 (object +0x54), an alignment gap of the manager that no
+// script code uses. The trainer then writes the Bottles ID to +76 and leaves the slot to the others.
+// Its handler f_041c70 is empty, so nothing else is needed. The byte is put back as soon as Bottles
+// is off, so the game's own Bottles combination works whenever the trainer's Bottles is not on.
+// ---------------------------------------------------------------------------------------------
+inline constexpr std::size_t kManagerBottlesFieldOffset = 8 + 76;  // u32: the ID our Bottles check reads
+inline constexpr std::uintptr_t kProgramCodeOffset = 0xE8;        // program: u64 loaded code base
+inline constexpr std::uintptr_t kProgramCodeSizeOffset = 0xF8;    // program: u32 code size
+inline constexpr std::uint32_t kBottlesCheckOffset = 0x6762Fu;    // `ldthis.i32 +72` in f_0675fb
+inline constexpr std::uint32_t kBottlesPatchOffset = kBottlesCheckOffset + 2;  // its operand byte
+inline constexpr std::uint8_t kBottlesOpcode0 = 0x89;
+inline constexpr std::uint8_t kBottlesOpcode1 = 0x82;
+inline constexpr std::uint8_t kBottlesByteOriginal = 0xED;        // operand +72 (the slot)
+inline constexpr std::uint8_t kBottlesBytePatched = 0x79;         // operand +76
+// The code around the check (offsets 0x67612..0x67636 of c3607fd5, from the game files): ldarg.0,
+// push Bottles ID, call f_042c5a, brfalse, push 0, br, push Bottles ID, ldthis.i32 +72, ceq, brfalse.
+// The patch byte may be either value; every other byte must match before anything is written.
+inline constexpr std::uint32_t kBottlesWindowOffset = 0x67612u;
+inline constexpr std::array<std::uint8_t, 37> kBottlesWindow{
+    0x7A, 0x08, 0xF6, 0xC2, 0x50, 0x80, 0x45, 0xBF, 0xB1, 0xB3, 0x85, 0x16, 0xFB, 0x22, 0xC1, 0x20, 0xA6, 0xDB, 0xDD,
+    0x0B, 0x69, 0x19, 0x39, 0xF6, 0xC2, 0x50, 0x80, 0x45, 0xBF, 0x89, 0x82, 0xED, 0xE5, 0xD3, 0x20, 0xA6, 0x26,
+};
+inline constexpr std::size_t kBottlesWindowPatchIndex = kBottlesPatchOffset - kBottlesWindowOffset;
+static_assert(kBottlesWindowPatchIndex == 31);
+static_assert(kBottlesWindow[kBottlesWindowPatchIndex - 2] == kBottlesOpcode0 &&
+              kBottlesWindow[kBottlesWindowPatchIndex - 1] == kBottlesOpcode1 &&
+              kBottlesWindow[kBottlesWindowPatchIndex] == kBottlesByteOriginal);
+
+// The VM decodes an operand byte b as ((b ^ 0x85) * 0x6D) & 0xFF (first operand byte, REFERENCE
+// section 1). Kept here so the tests can prove that ED is +72 and 79 is +76.
+[[nodiscard]] constexpr std::uint8_t decode_first_operand(std::uint8_t raw) noexcept {
+    return static_cast<std::uint8_t>(((raw ^ 0x85u) * 0x6Du) & 0xFFu);
+}
+
+enum class PatchSite : std::uint8_t {
+    Original,  // 89 82 ED: reads the slot
+    Patched,   // 89 82 79: reads +76
+    Foreign,   // anything else: never written
+};
+// The three bytes of the instruction at kBottlesCheckOffset.
+[[nodiscard]] constexpr PatchSite classify_patch_site(std::uint8_t b0, std::uint8_t b1, std::uint8_t b2) noexcept {
+    if (b0 != kBottlesOpcode0 || b1 != kBottlesOpcode1) return PatchSite::Foreign;
+    if (b2 == kBottlesByteOriginal) return PatchSite::Original;
+    if (b2 == kBottlesBytePatched) return PatchSite::Patched;
+    return PatchSite::Foreign;
+}
+// The window read from the loaded code: every byte equals the game file's, except the patch byte,
+// which must be ED or 79.
+[[nodiscard]] constexpr bool bottles_window_matches(const std::uint8_t* window, std::size_t size) noexcept {
+    if (!window || size != kBottlesWindow.size()) return false;
+    for (std::size_t i = 0; i < size; ++i) {
+        if (i == kBottlesWindowPatchIndex) {
+            if (window[i] != kBottlesByteOriginal && window[i] != kBottlesBytePatched) return false;
+        } else if (window[i] != kBottlesWindow[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+enum class PatchStep : std::uint8_t { Keep, Apply, Restore, Refuse };
+[[nodiscard]] constexpr PatchStep patch_step(PatchSite site, bool want_patched) noexcept {
+    if (site == PatchSite::Foreign) return PatchStep::Refuse;
+    if (want_patched) return site == PatchSite::Original ? PatchStep::Apply : PatchStep::Keep;
+    return site == PatchSite::Patched ? PatchStep::Restore : PatchStep::Keep;
+}
+
+// +76 may only be used while it holds 0 or our ID; anything else means some code we do not know
+// uses it, and the trainer never touches it.
+[[nodiscard]] constexpr bool bottles_field_usable(std::uint32_t value) noexcept {
+    return value == 0 || value == kExplodingBottlesId;
+}
+// What +76 should hold: the ID only while Bottles is wanted, the cheat system is active, the game
+// has not suspended cheats and the check reads +76. Everything else is 0, which makes the check fail.
+[[nodiscard]] constexpr std::uint32_t bottles_field_target(bool wanted, bool active, bool suspended,
+                                                           bool patched) noexcept {
+    return wanted && active && !suspended && patched ? kExplodingBottlesId : 0u;
+}
+// Suspended as the game means it: flag 0x20, or static 0x220 when the statics resolve.
+[[nodiscard]] constexpr bool cheats_suspended(std::uint32_t flags, bool statics_ok, std::uint8_t static_suspended) noexcept {
+    return (flags & kManagerSuspendedBit) != 0 || (statics_ok && static_suspended != 0);
+}
+
+// Page protection for the one code byte (Windows PAGE_* and MEM_COMMIT values, so the header does
+// not need <Windows.h>). Writable pages are written directly; read-only ones are made writable for
+// the write and restored right after; anything else is refused.
+inline constexpr std::uint32_t kMemCommit = 0x1000;
+inline constexpr std::uint32_t kPageNoAccess = 0x01, kPageReadOnly = 0x02, kPageReadWrite = 0x04,
+    kPageWriteCopy = 0x08, kPageExecute = 0x10, kPageExecuteRead = 0x20, kPageExecuteReadWrite = 0x40,
+    kPageExecuteWriteCopy = 0x80, kPageGuard = 0x100;
+enum class ProtectPlan : std::uint8_t { Direct, Change, Refuse };
+struct ProtectDecision {
+    ProtectPlan plan{ProtectPlan::Refuse};
+    std::uint32_t temporary{};  // Change: the protection to set for the write
+};
+[[nodiscard]] constexpr ProtectDecision code_protect_plan(std::uint32_t state, std::uint32_t protect) noexcept {
+    if (state != kMemCommit || (protect & kPageGuard) != 0) return {};
+    switch (protect & 0xFFu) {
+    case kPageReadWrite:
+    case kPageWriteCopy:
+    case kPageExecuteReadWrite:
+    case kPageExecuteWriteCopy:
+        return {ProtectPlan::Direct, 0};
+    case kPageReadOnly: return {ProtectPlan::Change, kPageReadWrite};
+    case kPageExecuteRead: return {ProtectPlan::Change, kPageExecuteReadWrite};
+    default: return {};
+    }
+}
+
+enum class StackRefusal : std::uint8_t {
+    None,
+    NoManager,       // transient: the manager is not valid
+    Inactive,        // transient: the cheat system is not active (the caller activates it first)
+    Suspended,       // transient: switching on is refused while the game has cheats suspended
+    CodeUnreadable,  // permanent: the program's code could not be read
+    ProgramMismatch, // permanent: the program is not c3607fd5
+    CodeMismatch,    // permanent: the code around the check is not the game file's
+    SiteForeign,     // permanent: the instruction is neither 89 82 ED nor 89 82 79
+    FieldForeign,    // permanent: +76 holds something other than 0 or our ID
+};
+// Permanent refusals switch Bottles back to the single slot (today's behaviour) for the session.
+[[nodiscard]] constexpr bool stack_refusal_permanent(StackRefusal refusal) noexcept {
+    return refusal == StackRefusal::CodeUnreadable || refusal == StackRefusal::ProgramMismatch ||
+        refusal == StackRefusal::CodeMismatch || refusal == StackRefusal::SiteForeign ||
+        refusal == StackRefusal::FieldForeign;
+}
+[[nodiscard]] constexpr const char* describe(StackRefusal refusal) noexcept {
+    switch (refusal) {
+    case StackRefusal::None: return "none";
+    case StackRefusal::NoManager: return "the cheat manager is not available";
+    case StackRefusal::Inactive: return "the cheat system is not active";
+    case StackRefusal::Suspended: return "the game has paused cheats (mission)";
+    case StackRefusal::CodeUnreadable: return "the cheats program's code could not be read";
+    case StackRefusal::ProgramMismatch: return "the program is not c3607fd5";
+    case StackRefusal::CodeMismatch: return "the code around the Bottles check is not the expected code";
+    case StackRefusal::SiteForeign: return "the Bottles check instruction is neither 89 82 ED nor 89 82 79";
+    case StackRefusal::FieldForeign: return "manager VM +76 holds a value that is neither 0 nor the Bottles ID";
+    }
+    return "?";
+}
+
+// Everything one look at the game found, read with guarded reads (inside the VM lock for a round).
+struct StackInput {
+    bool wanted{};             // false to switch off (and at the trainer's close)
+    bool first_on{};           // switching on now (not yet ours): suspension refuses
+    bool manager_valid{};
+    std::uint32_t flags{};
+    std::uint32_t field{};     // manager VM +76
+    bool code_read{};          // program hash, code base, size and window were all read
+    std::uint32_t program_hash{};
+    std::uint32_t code_size{};
+    std::array<std::uint8_t, kBottlesWindow.size()> window{};
+    bool statics_ok{};
+    std::uint8_t static_suspended{};
+};
+struct StackPlan {
+    StackRefusal refusal{StackRefusal::None};
+    PatchSite site{PatchSite::Foreign};
+    PatchStep patch{PatchStep::Keep};  // Apply or Restore: write the byte; Keep: leave it
+    bool suspended{};
+    bool write_field{};
+    std::uint32_t field_value{};
+    [[nodiscard]] constexpr bool writes() const noexcept {
+        return write_field || patch == PatchStep::Apply || patch == PatchStep::Restore;
+    }
+};
+// The decision of one round. Switching on refuses unless every check passes; switching off still
+// does what is safe when a check fails: +76 goes to 0 when it holds our ID, and the byte is put back
+// only when the code around it is exactly the expected code.
+[[nodiscard]] constexpr StackPlan plan_stack_round(const StackInput& in) noexcept {
+    StackPlan p;
+    p.suspended = in.manager_valid && cheats_suspended(in.flags, in.statics_ok, in.static_suspended);
+    const bool code_ok = in.code_read && in.program_hash == kCheatsProgramHash &&
+        in.code_size >= kBottlesWindowOffset + kBottlesWindow.size() &&
+        bottles_window_matches(in.window.data(), in.window.size());
+    if (code_ok) {
+        const auto i = kBottlesWindowPatchIndex;
+        p.site = classify_patch_site(in.window[i - 2], in.window[i - 1], in.window[i]);
+    }
+    StackRefusal code_refusal = StackRefusal::None;
+    if (!in.code_read) code_refusal = StackRefusal::CodeUnreadable;
+    else if (in.program_hash != kCheatsProgramHash) code_refusal = StackRefusal::ProgramMismatch;
+    else if (!code_ok) code_refusal = StackRefusal::CodeMismatch;
+    else if (p.site == PatchSite::Foreign) code_refusal = StackRefusal::SiteForeign;
+    const bool field_ok = in.manager_valid && bottles_field_usable(in.field);
+
+    if (!in.wanted) {
+        // Off: put the byte back first, then clear +76 (inside one locked round both happen).
+        p.patch = code_refusal == StackRefusal::None ? patch_step(p.site, false) : PatchStep::Keep;
+        if (in.manager_valid && !bottles_field_usable(in.field)) p.refusal = StackRefusal::FieldForeign;
+        else p.refusal = code_refusal;
+        p.write_field = field_ok && in.field != 0;
+        p.field_value = 0;
+        return p;
+    }
+    if (!in.manager_valid) { p.refusal = StackRefusal::NoManager; return p; }
+    if (!field_ok) { p.refusal = StackRefusal::FieldForeign; return p; }
+    if (code_refusal != StackRefusal::None) { p.refusal = code_refusal; return p; }
+    if (!cheat_system_active(in.flags)) { p.refusal = StackRefusal::Inactive; return p; }
+    if (in.first_on && p.suspended) { p.refusal = StackRefusal::Suspended; return p; }
+    p.patch = patch_step(p.site, true);
+    const auto target = bottles_field_target(true, true, p.suspended, true);
+    p.write_field = in.field != target;
+    p.field_value = target;
+    return p;
+}
+
+// The exclusion rule of the four boxes. With the patch available (`bottles_stacks`), Exploding
+// Bottles runs beside any of the other three, which still exclude each other. Without it (the
+// fallback), all four share the slot exactly as before.
+[[nodiscard]] constexpr bool slot_cheat_exclusive(SlotCheat cheat, bool bottles_stacks) noexcept {
+    return cheat != SlotCheat::None && !(bottles_stacks && cheat == SlotCheat::ExplodingBottles);
+}
+[[nodiscard]] constexpr bool slot_cheats_conflict(SlotCheat a, SlotCheat b, bool bottles_stacks) noexcept {
+    return a != b && slot_cheat_exclusive(a, bottles_stacks) && slot_cheat_exclusive(b, bottles_stacks);
+}
+
 // What the menu shows for the four boxes and the status line.
 enum class SlotStatus : std::uint8_t {
     Idle,
@@ -692,8 +913,11 @@ bool run_action(Action action);
 bool spawn_vehicle(std::size_t index);
 
 // Slot cheats. Menu thread: records which one is wanted (None = all off); the script-thread tick
-// switches, at most one at a time. Ticking another one switches.
+// switches, at most one at a time. Ticking another one switches. Exploding Bottles is the exception
+// while bottles_stacks() is true: it runs beside the others through the +76 patch.
 [[nodiscard]] bool slot_cheats_available() noexcept;
+// False once the +76 patch was refused for this session (Bottles then uses the slot as before).
+[[nodiscard]] bool bottles_stacks() noexcept;
 // True when the menu should show this cheat ticked: it is the wanted one, or it is Exploding Balls
 // waiting for a safe moment to switch off while nothing else is wanted.
 [[nodiscard]] bool slot_cheat_shown(SlotCheat cheat) noexcept;

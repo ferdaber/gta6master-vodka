@@ -869,3 +869,4 @@ TRANSLATION(SpawnVehicleByGame, "Faire apparaître le véhicule###spawn_vehicle"
 TRANSLATION(SpawnGamePlacementStarted, "Le jeu choisit un emplacement pour le véhicule.")
 TRANSLATION(SpawnGamePlacementDone, "Le jeu a placé le véhicule.")
 TRANSLATION(SpawnGamePlacementNoPlace, "Le jeu n'a trouvé aucun emplacement adapté à ce véhicule ici.")
+TRANSLATION(BottlesStackRefused, "Bouteilles explosives ne peut pas fonctionner ici en même temps que les autres codes (voir le journal). Coche-le à nouveau pour l'utiliser seul.")

@@ -357,7 +357,8 @@ constexpr bool autostart_allowed(Option option) {
 static_assert(!autostart_allowed(Option::GameSpeed));
 
 // The four slot cheats exclude each other: autostart turns on only the first of them in the
-// favorites order, so it never switches between them.
+// favorites order, so it never switches between them. Exploding Bottles is left out of that rule
+// while it can run beside the others (builtin_cheats::bottles_stacks()).
 constexpr bool is_slot_cheat_option(Option option) {
     return option == Option::CheatAttackForce || option == Option::CheatVehicleForce ||
         option == Option::CheatExplodingBalls || option == Option::CheatExplodingBottles;
@@ -1056,7 +1057,12 @@ private:
                     ": this option is never turned on at startup.");
             }
             std::unique_ptr<bool[]> is_slot(new bool[allowed.size() + 1]()), keep(new bool[allowed.size() + 1]());
-            for (std::size_t i = 0; i < allowed.size(); ++i) is_slot[i] = is_slot_cheat_option(allowed[i]);
+            // Exploding Bottles runs beside the others while its patch is available, so it does not
+            // count as one of them then.
+            const bool bottles_stacks = builtin_cheats::bottles_stacks();
+            for (std::size_t i = 0; i < allowed.size(); ++i)
+                is_slot[i] = is_slot_cheat_option(allowed[i]) &&
+                    !(bottles_stacks && allowed[i] == Option::CheatExplodingBottles);
             builtin_cheats::autostart_slot_filter(is_slot.get(), keep.get(), allowed.size());
             for (std::size_t i = 0; i < allowed.size(); ++i) {
                 if (keep[i]) autostart_pending_.push_back({allowed[i]});

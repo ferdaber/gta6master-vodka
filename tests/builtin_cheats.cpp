@@ -511,6 +511,298 @@ int slot_cheat_tests() {
     return 0;
 }
 
+// Exploding Bottles beside the others (the +76 patch). Expected bytes and offsets are copied from
+// the report and the game file, not derived from the code under test.
+int bottles_stack_tests() {
+    using namespace builtin_cheats;
+
+    // ---- Encoding: ED is +72 (the slot), 79 is +76, and 79 is the only byte that means +76.
+    CHECK(decode_first_operand(0xED) == 72);
+    CHECK(decode_first_operand(0x79) == 76);
+    int seventy_six = 0;
+    for (int b = 0; b < 256; ++b)
+        if (decode_first_operand(static_cast<std::uint8_t>(b)) == 76) ++seventy_six;
+    CHECK(seventy_six == 1);
+    CHECK(kManagerSlotOffset == 0x50);
+    CHECK(kManagerBottlesFieldOffset == 0x54);
+    CHECK(kBottlesCheckOffset == 0x6762Fu);
+    CHECK(kBottlesPatchOffset == 0x67631u);
+    CHECK(kBottlesWindowOffset + kBottlesWindowPatchIndex == 0x67631u);
+    CHECK(kProgramCodeOffset == 0xE8 && kProgramCodeSizeOffset == 0xF8);
+    // The window holds the Bottles ID twice (push.i32 before f_042c5a and before the compare).
+    {
+        int ids = 0;
+        for (std::size_t i = 0; i + 6 <= kBottlesWindow.size(); ++i)
+            if (kBottlesWindow[i] == 0xF6 && kBottlesWindow[i + 1] == 0xC2 && kBottlesWindow[i + 2] == 0x50 &&
+                kBottlesWindow[i + 3] == 0x80 && kBottlesWindow[i + 4] == 0x45 && kBottlesWindow[i + 5] == 0xBF)
+                ++ids;
+        CHECK(ids == 2);
+    }
+
+    // ---- The instruction bytes.
+    CHECK(classify_patch_site(0x89, 0x82, 0xED) == PatchSite::Original);
+    CHECK(classify_patch_site(0x89, 0x82, 0x79) == PatchSite::Patched);
+    CHECK(classify_patch_site(0x89, 0x82, 0xEE) == PatchSite::Foreign);
+    CHECK(classify_patch_site(0x89, 0x82, 0x00) == PatchSite::Foreign);
+    CHECK(classify_patch_site(0x88, 0x82, 0xED) == PatchSite::Foreign);
+    CHECK(classify_patch_site(0x89, 0x83, 0x79) == PatchSite::Foreign);
+
+    // ---- The window around it.
+    {
+        auto w = kBottlesWindow;
+        CHECK(bottles_window_matches(w.data(), w.size()));
+        w[kBottlesWindowPatchIndex] = 0x79;
+        CHECK(bottles_window_matches(w.data(), w.size()));
+        w[kBottlesWindowPatchIndex] = 0xEE;
+        CHECK(!bottles_window_matches(w.data(), w.size()));
+        w = kBottlesWindow;
+        w[0] ^= 1;
+        CHECK(!bottles_window_matches(w.data(), w.size()));
+        w = kBottlesWindow;
+        w[kBottlesWindow.size() - 1] ^= 0x80;
+        CHECK(!bottles_window_matches(w.data(), w.size()));
+        w = kBottlesWindow;
+        w[kBottlesWindowPatchIndex - 1] = 0x83;  // opcode byte
+        CHECK(!bottles_window_matches(w.data(), w.size()));
+        CHECK(!bottles_window_matches(kBottlesWindow.data(), kBottlesWindow.size() - 1));
+        CHECK(!bottles_window_matches(nullptr, kBottlesWindow.size()));
+    }
+
+    // ---- Patch decision.
+    CHECK(patch_step(PatchSite::Original, true) == PatchStep::Apply);
+    CHECK(patch_step(PatchSite::Patched, true) == PatchStep::Keep);
+    CHECK(patch_step(PatchSite::Foreign, true) == PatchStep::Refuse);
+    CHECK(patch_step(PatchSite::Original, false) == PatchStep::Keep);
+    CHECK(patch_step(PatchSite::Patched, false) == PatchStep::Restore);
+    CHECK(patch_step(PatchSite::Foreign, false) == PatchStep::Refuse);
+
+    // ---- +76.
+    CHECK(bottles_field_usable(0));
+    CHECK(bottles_field_usable(0xD53A84B1u));
+    CHECK(!bottles_field_usable(1));
+    CHECK(!bottles_field_usable(0x32A32690u));
+    CHECK(!bottles_field_usable(0xFFFFFFFFu));
+    CHECK(bottles_field_target(true, true, false, true) == 0xD53A84B1u);
+    CHECK(bottles_field_target(false, true, false, true) == 0);
+    CHECK(bottles_field_target(true, false, false, true) == 0);
+    CHECK(bottles_field_target(true, true, true, true) == 0);
+    CHECK(bottles_field_target(true, true, false, false) == 0);
+    CHECK(cheats_suspended(0x22, false, 0));
+    CHECK(cheats_suspended(0x02, true, 1));
+    CHECK(!cheats_suspended(0x02, false, 1));  // an unresolved static says nothing
+    CHECK(!cheats_suspended(0x02, true, 0));
+
+    // ---- Page protection.
+    CHECK(code_protect_plan(0x1000, 0x04).plan == ProtectPlan::Direct);
+    CHECK(code_protect_plan(0x1000, 0x08).plan == ProtectPlan::Direct);
+    CHECK(code_protect_plan(0x1000, 0x40).plan == ProtectPlan::Direct);
+    CHECK(code_protect_plan(0x1000, 0x80).plan == ProtectPlan::Direct);
+    CHECK(code_protect_plan(0x1000, 0x02).plan == ProtectPlan::Change && code_protect_plan(0x1000, 0x02).temporary == 0x04);
+    CHECK(code_protect_plan(0x1000, 0x20).plan == ProtectPlan::Change && code_protect_plan(0x1000, 0x20).temporary == 0x40);
+    CHECK(code_protect_plan(0x1000, 0x01).plan == ProtectPlan::Refuse);
+    CHECK(code_protect_plan(0x1000, 0x10).plan == ProtectPlan::Refuse);
+    CHECK(code_protect_plan(0x1000, 0x104).plan == ProtectPlan::Refuse);  // guard page
+    CHECK(code_protect_plan(0x2000, 0x04).plan == ProtectPlan::Refuse);  // reserved, not committed
+    CHECK(code_protect_plan(0x10000, 0x04).plan == ProtectPlan::Refuse); // free
+
+    // ---- Refusals: which ones switch Bottles back to the slot for the session.
+    CHECK(!stack_refusal_permanent(StackRefusal::None));
+    CHECK(!stack_refusal_permanent(StackRefusal::NoManager));
+    CHECK(!stack_refusal_permanent(StackRefusal::Inactive));
+    CHECK(!stack_refusal_permanent(StackRefusal::Suspended));
+    CHECK(stack_refusal_permanent(StackRefusal::CodeUnreadable));
+    CHECK(stack_refusal_permanent(StackRefusal::ProgramMismatch));
+    CHECK(stack_refusal_permanent(StackRefusal::CodeMismatch));
+    CHECK(stack_refusal_permanent(StackRefusal::SiteForeign));
+    CHECK(stack_refusal_permanent(StackRefusal::FieldForeign));
+
+    // ---- One round.
+    StackInput base;
+    base.wanted = true;
+    base.first_on = true;
+    base.manager_valid = true;
+    base.flags = 0x02;
+    base.field = 0;
+    base.code_read = true;
+    base.program_hash = 0xC3607FD5u;
+    base.code_size = 0x9EF30u;
+    base.window = kBottlesWindow;
+    base.statics_ok = true;
+    base.static_suspended = 0;
+    auto patched = [](StackInput in) { in.window[kBottlesWindowPatchIndex] = 0x79; return in; };
+    {   // First on: +76 = ID, byte -> 79.
+        const auto p = plan_stack_round(base);
+        CHECK(p.refusal == StackRefusal::None && p.site == PatchSite::Original && p.patch == PatchStep::Apply);
+        CHECK(p.write_field && p.field_value == 0xD53A84B1u && p.writes());
+    }
+    {   // In place: nothing to do.
+        auto in = patched(base);
+        in.first_on = false;
+        in.field = 0xD53A84B1u;
+        const auto p = plan_stack_round(in);
+        CHECK(p.refusal == StackRefusal::None && p.patch == PatchStep::Keep && !p.write_field && !p.writes());
+    }
+    {   // "Already ours" at the first look: the byte reads 79 and +76 holds our ID.
+        auto in = patched(base);
+        in.field = 0xD53A84B1u;
+        const auto p = plan_stack_round(in);
+        CHECK(p.refusal == StackRefusal::None && p.site == PatchSite::Patched && !p.writes());
+    }
+    {   // Manager replaced (new session): +76 is 0 again.
+        auto in = patched(base);
+        in.first_on = false;
+        const auto p = plan_stack_round(in);
+        CHECK(p.patch == PatchStep::Keep && p.write_field && p.field_value == 0xD53A84B1u);
+    }
+    {   // Program reloaded: the byte reads ED again while +76 still holds the ID.
+        auto in = base;
+        in.first_on = false;
+        in.field = 0xD53A84B1u;
+        const auto p = plan_stack_round(in);
+        CHECK(p.patch == PatchStep::Apply && !p.write_field);
+    }
+    {   // Suspension (flag 0x20) while ours: +76 -> 0, the byte stays.
+        auto in = patched(base);
+        in.first_on = false;
+        in.field = 0xD53A84B1u;
+        in.flags = 0x22;
+        auto p = plan_stack_round(in);
+        CHECK(p.refusal == StackRefusal::None && p.suspended && p.patch == PatchStep::Keep);
+        CHECK(p.write_field && p.field_value == 0);
+        // Suspension from static 0x220 alone.
+        in.flags = 0x02;
+        in.static_suspended = 1;
+        p = plan_stack_round(in);
+        CHECK(p.suspended && p.write_field && p.field_value == 0);
+        // Still suspended, +76 already 0: nothing.
+        in.field = 0;
+        p = plan_stack_round(in);
+        CHECK(!p.writes());
+        // The suspension ended: the ID comes back.
+        in.static_suspended = 0;
+        p = plan_stack_round(in);
+        CHECK(!p.suspended && p.write_field && p.field_value == 0xD53A84B1u);
+    }
+    {   // Switching on during a suspension is refused, nothing is written.
+        auto in = base;
+        in.flags = 0x22;
+        const auto p = plan_stack_round(in);
+        CHECK(p.refusal == StackRefusal::Suspended && !p.writes());
+    }
+    {   // Cheat system not active: the caller activates it first.
+        auto in = base;
+        in.flags = 0;
+        const auto p = plan_stack_round(in);
+        CHECK(p.refusal == StackRefusal::Inactive && !p.writes());
+    }
+    {   // No manager.
+        auto in = base;
+        in.manager_valid = false;
+        const auto p = plan_stack_round(in);
+        CHECK(p.refusal == StackRefusal::NoManager && !p.writes());
+    }
+    {   // +76 holds something else: never touched, permanent.
+        for (const std::uint32_t value : {0x12345678u, 0x32A32690u, 1u}) {
+            auto in = base;
+            in.field = value;
+            const auto p = plan_stack_round(in);
+            CHECK(p.refusal == StackRefusal::FieldForeign && !p.writes());
+        }
+    }
+    {   // The code is not what we know: permanent, nothing written.
+        auto in = base;
+        in.window[kBottlesWindowPatchIndex] = 0xEE;
+        auto p = plan_stack_round(in);
+        CHECK(stack_refusal_permanent(p.refusal) && !p.writes());
+        in = base;
+        in.window[3] ^= 0x10;
+        p = plan_stack_round(in);
+        CHECK(p.refusal == StackRefusal::CodeMismatch && !p.writes());
+        in = base;
+        in.program_hash = 0x17CA1D94u;
+        p = plan_stack_round(in);
+        CHECK(p.refusal == StackRefusal::ProgramMismatch && !p.writes());
+        in = base;
+        in.code_read = false;
+        p = plan_stack_round(in);
+        CHECK(p.refusal == StackRefusal::CodeUnreadable && !p.writes());
+        in = base;
+        in.code_size = 0x67630u;  // the window would run past the code
+        p = plan_stack_round(in);
+        CHECK(p.refusal == StackRefusal::CodeMismatch && !p.writes());
+    }
+    // ---- Off (and the trainer's close).
+    StackInput off = patched(base);
+    off.wanted = false;
+    off.first_on = false;
+    off.field = 0xD53A84B1u;
+    {
+        auto p = plan_stack_round(off);
+        CHECK(p.refusal == StackRefusal::None && p.patch == PatchStep::Restore && p.write_field && p.field_value == 0);
+        auto in = base;
+        in.wanted = false;
+        p = plan_stack_round(in);
+        CHECK(!p.writes());
+        // Suspended: the same (0 is always safe).
+        in = off;
+        in.flags = 0x22;
+        p = plan_stack_round(in);
+        CHECK(p.patch == PatchStep::Restore && p.write_field && p.field_value == 0);
+        // Code changed: the byte is not touched, +76 still goes to 0.
+        in = off;
+        in.window[0] ^= 1;
+        p = plan_stack_round(in);
+        CHECK(p.refusal == StackRefusal::CodeMismatch && p.patch == PatchStep::Keep && p.write_field && p.field_value == 0);
+        // +76 foreign: the byte is put back, +76 is left alone.
+        in = off;
+        in.field = 0x12345678u;
+        p = plan_stack_round(in);
+        CHECK(p.refusal == StackRefusal::FieldForeign && p.patch == PatchStep::Restore && !p.write_field);
+        // No manager (lost, or closing): the byte is still put back.
+        in = off;
+        in.manager_valid = false;
+        p = plan_stack_round(in);
+        CHECK(p.patch == PatchStep::Restore && !p.write_field);
+        // Inactive cheat system: still cleaned.
+        in = off;
+        in.flags = 0;
+        p = plan_stack_round(in);
+        CHECK(p.patch == PatchStep::Restore && p.write_field);
+    }
+
+    // ---- The exclusion rule.
+    const SlotCheat all[4]{SlotCheat::AttackForce, SlotCheat::VehicleForce, SlotCheat::ExplodingBalls,
+                           SlotCheat::ExplodingBottles};
+    for (const auto a : all) {
+        CHECK(!slot_cheats_conflict(a, a, true) && !slot_cheats_conflict(a, a, false));
+        CHECK(!slot_cheats_conflict(a, SlotCheat::None, true) && !slot_cheats_conflict(SlotCheat::None, a, false));
+        for (const auto b : all) {
+            if (a == b) continue;
+            const bool bottles = a == SlotCheat::ExplodingBottles || b == SlotCheat::ExplodingBottles;
+            CHECK(slot_cheats_conflict(a, b, true) == !bottles);  // the patch: Bottles beside any one
+            CHECK(slot_cheats_conflict(a, b, false));              // fallback: all four exclude each other
+        }
+    }
+    CHECK(!slot_cheat_exclusive(SlotCheat::ExplodingBottles, true));
+    CHECK(slot_cheat_exclusive(SlotCheat::ExplodingBottles, false));
+    CHECK(!slot_cheat_exclusive(SlotCheat::None, false));
+
+    // ---- Autostart: Bottles starts together with the first of the other three; in the fallback
+    // it is one of the four again.
+    {
+        const SlotCheat favorites[4]{SlotCheat::ExplodingBottles, SlotCheat::VehicleForce, SlotCheat::AttackForce,
+                                     SlotCheat::None};
+        bool is_slot[4]{}, keep[4]{};
+        for (int i = 0; i < 4; ++i) is_slot[i] = slot_cheat_exclusive(favorites[i], true);
+        autostart_slot_filter(is_slot, keep, 4);
+        CHECK(keep[0] && keep[1] && !keep[2] && keep[3]);
+        for (int i = 0; i < 4; ++i) is_slot[i] = slot_cheat_exclusive(favorites[i], false);
+        autostart_slot_filter(is_slot, keep, 4);
+        CHECK(keep[0] && !keep[1] && !keep[2] && keep[3]);
+    }
+    return 0;
+}
+
 // Expected values are copied from the native-call spec, not derived from the code under test.
 int main() {
     using namespace builtin_cheats;
@@ -692,5 +984,6 @@ int main() {
              kHandlerAllExplosives, kHandlerCycleWeather, kHandlerExplosiveShotgun})
         CHECK(handlers.count(other) == 0);
     CHECK_RUN(slot_cheat_tests());
+    CHECK_RUN(bottles_stack_tests());
     return 0;
 }
