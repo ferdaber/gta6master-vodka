@@ -92,6 +92,7 @@ namespace shim_vehicle_spawn {
 using namespace ::vehicle_spawn;
 inline bool available() noexcept { return ui_preview::game_ready(); }
 inline bool unlocked_spawn_available() noexcept { return ui_preview::game_ready(); }
+inline bool game_placement_available() noexcept { return ui_preview::game_ready(); }
 inline bool warp_nearest_available() noexcept { return ui_preview::game_ready(); }
 inline bool runtime_catalog_available() noexcept { return ui_preview::game_ready(); }
 inline bool collect_nearby_vehicle_models_available() noexcept { return ui_preview::game_ready(); }

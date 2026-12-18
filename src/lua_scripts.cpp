@@ -1596,14 +1596,16 @@ constexpr TrainerAction kTrainerActions[]{
     SIMPLE("collect_nearby_vehicle_models", VS::collect_nearby_vehicle_models_available,
         VS::collect_nearby_vehicle_models()),
     {"spawn_vehicle", "[model (name, default: the current model)], [distance 1-50, default 6], "
-        "[enter false], [unlocked false]",
+        "[enter false], [unlocked false], [game placement false]",
         [] { return VS::available() && !VS::busy() && !VS::unlock_pending(); }, [](ActionArgs& a) {
             const auto preset = vehicle_argument(a);
             const auto distance = a.real("distance", 1, 50, 6);
-            const bool enter = a.boolean("enter", false), unlocked = a.boolean("unlocked", false);
+            const bool enter = a.boolean("enter", false), unlocked = a.boolean("unlocked", false),
+                by_game = a.boolean("game placement", false);
             if (enter && !VS::seat_available()) a.fail("entering the spawned vehicle is unavailable");
             if (unlocked && !VS::unlocked_spawn_available()) a.fail("unlocked spawning is unavailable");
-            return !a.failed() && VS::spawn(*preset, distance, enter, unlocked); }},
+            if (by_game && !VS::game_placement_available()) a.fail("the game's spawn placement is unavailable");
+            return !a.failed() && VS::spawn(*preset, distance, enter && !by_game, unlocked && !by_game, by_game); }},
     SIMPLE("cancel_vehicle_spawn", VS::busy, VS::cancel()),
     SIMPLE("repair_vehicle", GF::vehicle_repair_available, GF::repair_current_vehicle()),
     SIMPLE("burst_tyres", GF::burst_vehicle_tyres_available, GF::burst_current_vehicle_tyres()),

@@ -1,4 +1,5 @@
 #include "vehicle_spawn.hpp"
+#include "builtin_cheats.hpp"
 #include "fault_guard.hpp"
 #include "game_features.hpp"
 #include "native_invoker.hpp"
@@ -129,6 +130,7 @@ struct Work {
     float heading{};
     bool enter_when_ready{};
     bool unlock_when_ready{};
+    bool game_placement{};
     bool postprocessing_started{};
     bool seating_requested{};
     Entity result_vehicle{};
@@ -788,6 +790,31 @@ bool postprocess_complete(Entity vehicle, Ped ped, bool unlock_requested, bool s
     successful = false;
     return true;
 }
+// The game's placement seats the player and waits for it, which these two classes cannot satisfy.
+// Models outside the catalog are let through; builtin_cheats ends a spawn that gets stuck.
+bool has_driver_seat(std::uint64_t model) {
+    const auto category = category_name(preset_category(find_preset(model)));
+    return category != Text::VehicleClassTrailers && category != Text::VehicleClassTrains;
+}
+// Follows the game's spawn until it ends, then paints exactly the vehicle it created. Seating the
+// player leaves it unlocked, so there is nothing to unlock.
+void tick_game_placement() {
+    Entity vehicle{};
+    switch (builtin_cheats::poll_placed_spawn(vehicle)) {
+    case builtin_cheats::PlacedSpawn::Running: return;
+    case builtin_cheats::PlacedSpawn::Finished: break;
+    default: finish(Text::SpawnUnconfirmed); return;
+    }
+    if (!vehicle.IsValid() || !invoke<bool>(exists, vehicle)) {
+        gta6master_log::write("The game's spawn placement ended without creating a vehicle.");
+        finish(Text::SpawnGamePlacementNoPlace);
+        return;
+    }
+    gta6master_log::write("The game's spawn placement created vehicle GUID low=" + std::to_string(vehicle.Low) +
+        ", high=" + std::to_string(vehicle.High));
+    vehicle_paint::vehicle_spawned(vehicle);
+    finish(Text::SpawnGamePlacementDone);
+}
 bool busy() noexcept { return active.load(); }
 std::size_t preset_count() {
     std::lock_guard lock(runtime_presets_mutex);
@@ -918,18 +945,20 @@ bool collect_nearby_vehicle_models() {
         return Text::RuntimeVehicleCatalogRefreshed;
     });
 }
-bool spawn(std::size_t preset, float distance, bool enter_when_ready, bool unlock_when_ready) {
+bool game_placement_available() noexcept { return builtin_cheats::vehicle_available(); }
+bool spawn(std::size_t preset, float distance, bool enter_when_ready, bool unlock_when_ready, bool game_placement) {
     if (preset >= preset_count()) return false;
     const auto model = preset_model(preset);
     if (preset > 0 && !model) return false;
-    return spawn_model(model, distance, enter_when_ready, unlock_when_ready);
+    return spawn_model(model, distance, enter_when_ready, unlock_when_ready, game_placement);
 }
-bool spawn_model(std::uint64_t requested_model, float distance, bool enter_when_ready, bool unlock_when_ready) {
+bool spawn_model(std::uint64_t requested_model, float distance, bool enter_when_ready, bool unlock_when_ready,
+    bool game_placement) {
     if (!available() || busy() || (enter_when_ready && !seat_available()) ||
         (unlock_when_ready && !unlocked_spawn_available()) || !std::isfinite(distance)) return false;
     distance = std::clamp(distance, 5.0f, 30.0f);
     return game_features::queue_action(Text::ActionQueued,
-        [requested_model, distance, enter_when_ready, unlock_when_ready] {
+        [requested_model, distance, enter_when_ready, unlock_when_ready, game_placement] {
         if (stopping || busy()) return Text::SpawnBusy;
         const auto ped = invoke<Ped>(get_player, 0);
         if (!ped.IsValid() || !invoke<bool>(exists, ped)) return Text::LocalPlayerNotReady;
@@ -947,6 +976,17 @@ bool spawn_model(std::uint64_t requested_model, float distance, bool enter_when_
         }
         if (!model || !invoke<bool>(model_valid, model) || !invoke<bool>(model_vehicle, model))
             return Text::SpawnInvalidModel;
+        if (game_placement && has_driver_seat(model)) {
+            Text status{};
+            if (!builtin_cheats::start_placed_spawn(model, status)) return status;
+            // work.model stays 0: the game's script loads and releases this model, not the trainer.
+            work = {};
+            work.ped = ped;
+            work.game_placement = true;
+            work.started = work.submitted = GetTickCount64();
+            active.store(true);
+            return Text::SpawnGamePlacementStarted;
+        }
         const auto position = invoke<Vector3>(coordinates, ped, true);
         const auto angle = invoke<float>(heading, ped);
         if (!finite(position) || !std::isfinite(angle)) return Text::ActionFailed;
@@ -972,6 +1012,7 @@ void tick() {
     tick_warp();
     if (!busy()) return;
     const auto now = GetTickCount64();
+    if (work.game_placement) { tick_game_placement(); return; }
     if (!(invoke<Ped>(get_player, 0) == work.ped) || !invoke<bool>(exists, work.ped)) {
         finish(work.submitted ? Text::SpawnStoppedAfterSubmit : Text::SpawnCancelled); return;
     }
