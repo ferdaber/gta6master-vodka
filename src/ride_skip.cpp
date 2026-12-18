@@ -6,11 +6,13 @@
 #include "process_memory.hpp"
 #include "script_call.hpp"
 #include "script_statics.hpp"
+#include "fault_guard.hpp"
 
 #include <Windows.h>
 
 #include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 namespace ride_skip {
@@ -53,10 +55,55 @@ std::string hex(unsigned long long value) {
     return text;
 }
 
+// DIAGNOSTIC BUILD: timings of each step, and every read done two ways to compare their cost.
+bool g_direct{};            // read with a guarded memcpy instead of VirtualQuery + ReadProcessMemory
+std::uint32_t g_reads{};    // reads in the current step
+
+bool raw_read(std::uintptr_t address, void* out, std::size_t size) noexcept {
+    ++g_reads;
+    if (g_direct)
+        return fault_guard::guarded([&] { std::memcpy(out, reinterpret_cast<const void*>(address), size); });
+    return !process_memory::read(address, {static_cast<char*>(out), size});
+}
+
+struct Stat {
+    std::uint64_t count{}, total{}, max{}, reads{};
+    void add(std::uint64_t us, std::uint32_t reads_used) noexcept {
+        ++count; total += us; reads += reads_used;
+        if (us > max) max = us;
+    }
+};
+enum Phase { kTick, kVehicle, kStatics, kSlowReads, kDirectReads, kPrompt, kPhases };
+const char* const kPhaseNames[kPhases] = {"whole tick", "in-vehicle check (2 Natives)", "statics lookup",
+    "service reads, VirtualQuery+ReadProcessMemory", "service reads, direct", "prompt Native"};
+Stat g_stats[kPhases];
+ULONGLONG g_stats_since{};
+std::uint32_t g_mismatches{};
+
+std::int64_t qpc() noexcept {
+    LARGE_INTEGER value{};
+    QueryPerformanceCounter(&value);
+    return value.QuadPart;
+}
+
+std::uint64_t micros(std::int64_t since) noexcept {
+    static const std::int64_t frequency = [] { LARGE_INTEGER f{}; QueryPerformanceFrequency(&f); return f.QuadPart; }();
+    return static_cast<std::uint64_t>((qpc() - since) * 1000000 / frequency);
+}
+
+// Times one step: the result of `body` is returned unchanged.
+template <typename F>
+auto timed(Phase phase, F body) {
+    const auto start = qpc();
+    const auto reads_before = g_reads;
+    auto result = body();
+    g_stats[phase].add(micros(start), g_reads - reads_before);
+    return result;
+}
+
 template <typename T>
 bool mem_read(std::uintptr_t address, T& out) noexcept {
-    return address >= 0x10000 && (address >> 47) == 0 &&
-        !process_memory::read(address, {reinterpret_cast<char*>(&out), sizeof(T)});
+    return address >= 0x10000 && (address >> 47) == 0 && raw_read(address, &out, sizeof(T));
 }
 
 template <typename T>
@@ -67,7 +114,7 @@ bool field(std::uintptr_t object, std::uintptr_t offset, T& out) noexcept {
 class Reader final : public script_context::MemoryReader {
 public:
     bool read(std::uintptr_t address, void* out, std::size_t size) const noexcept override {
-        return (address >> 47) == 0 && !process_memory::read(address, {static_cast<char*>(out), size});
+        return (address >> 47) == 0 && raw_read(address, out, size);
     }
 };
 
@@ -215,19 +262,28 @@ void poll(ULONGLONG now) {
     Live ride;
     auto gate = Gate::NotRiding;
     // On foot there is no ride, and nothing else is read.
-    if (player_in_vehicle()) {
-        if (!locate_statics(now)) return;
+    if (timed(kVehicle, [] { return player_in_vehicle(); })) {
+        if (!timed(kStatics, [now] { return locate_statics(now); })) return;
         std::uintptr_t service = 0;
-        const char* problem = find_service(service, ride);
+        const char* problem = timed(kSlowReads, [&] { return find_service(service, ride); });
+        {
+            std::uintptr_t service2 = 0;
+            Live ride2;
+            g_direct = true;
+            const char* problem2 = timed(kDirectReads, [&] { return find_service(service2, ride2); });
+            g_direct = false;
+            if (problem2 != problem || service2 != service || ride2.snapshot.state != ride.snapshot.state) ++g_mismatches;
+        }
         if (problem != g_last_problem) {
             note(problem ? std::string(problem) + "." : "ride service found.");
             g_last_problem = problem;
         }
         // Nothing is known about the ride now, so the latch keeps its state.
         if (problem) return;
-        const bool prompt_off = !riding(ride.snapshot) || !ride.snapshot.prompt ||
-            native_invoker::invoke<bool>(kIsPromptOff, ride.snapshot.prompt) ||
-            native_invoker::last_call_fault() != 0;
+        const bool prompt_off = !riding(ride.snapshot) || !ride.snapshot.prompt || timed(kPrompt, [&] {
+            return native_invoker::invoke<bool>(kIsPromptOff, ride.snapshot.prompt) ||
+                native_invoker::last_call_fault() != 0;
+        });
         gate = evaluate(ride.snapshot, prompt_off);
     }
     if (static_cast<int>(gate) != g_last_gate) {
@@ -265,7 +321,34 @@ bool set_enabled(bool value) noexcept {
     return true;
 }
 
+void report_timings(ULONGLONG now) {
+    if (!g_stats_since) g_stats_since = now;
+    if (now - g_stats_since < 10000) return;
+    std::string line = "timings over " + std::to_string((now - g_stats_since) / 1000) + " s (microseconds):";
+    for (int i = 0; i < kPhases; ++i) {
+        const auto& s = g_stats[i];
+        if (!s.count) continue;
+        line += std::string(" | ") + kPhaseNames[i] + ": " + std::to_string(s.count) + "x, avg " +
+            std::to_string(s.total / s.count) + ", max " + std::to_string(s.max) + ", total " +
+            std::to_string(s.total) + ", reads/call " + std::to_string(s.reads / s.count);
+    }
+    if (g_mismatches) line += " | MISMATCHES between the two read methods: " + std::to_string(g_mismatches);
+    note(line + ".");
+    for (auto& s : g_stats) s = {};
+    g_mismatches = 0;
+    g_stats_since = now;
+}
+
+void tick_impl();
+
 void tick() {
+    const auto start = qpc();
+    tick_impl();
+    if (g_stats[kVehicle].count || g_stats[kTick].count) g_stats[kTick].add(micros(start), 0);
+    if (enabled()) report_timings(GetTickCount64());
+}
+
+void tick_impl() {
     if (g_stopping.load(std::memory_order_acquire)) return;
     if (!enabled() || !available()) {
         if (g_last_poll) reset();
