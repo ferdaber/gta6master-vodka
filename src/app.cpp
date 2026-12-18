@@ -2464,7 +2464,8 @@ private:
     bool spawn_by_game() const { return spawn_game_placement_ && vehicle_spawn::game_placement_available(); }
 
     // The spawn options, shared by the Vehicle and Favorites pages. The game's placement always seats
-    // the player, so "enter" then shows as on and cannot be changed.
+    // the player, which also leaves the vehicle unlocked, so "enter" and "unlocked" then show as on and
+    // cannot be changed.
     std::vector<GridCell> spawn_option_cells(bool can_spawn) {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         const bool by_game = spawn_by_game();
@@ -2474,8 +2475,8 @@ private:
                 can_spawn && vehicle_spawn::game_placement_available(), text(Text::SpawnGamePlacementTooltip)),
             check_cell(text(Text::EnterSpawnedVehicle), by_game ? &spawn_seated_by_game_ : &spawn_enter_vehicle_,
                 nullptr, can_spawn && !by_game && vehicle_spawn::seat_available()),
-            check_cell(text(Text::SpawnUnlocked), &spawn_unlocked_, nullptr,
-                can_spawn && vehicle_spawn::unlocked_spawn_available())};
+            check_cell(text(Text::SpawnUnlocked), by_game ? &spawn_seated_by_game_ : &spawn_unlocked_, nullptr,
+                can_spawn && !by_game && vehicle_spawn::unlocked_spawn_available())};
     }
 
     // Favorites tab: one button per favorite vehicle, wrapped to the page width. Spawns with the
@@ -2516,7 +2517,7 @@ private:
 
     void spawn_vehicle_model(std::uint64_t model) {
         const bool by_game = spawn_by_game();
-        if (!vehicle_spawn::spawn_model(model, spawn_distance_, spawn_enter_vehicle_ && !by_game, spawn_unlocked_,
+        if (!vehicle_spawn::spawn_model(model, spawn_distance_, spawn_enter_vehicle_ && !by_game, spawn_unlocked_ && !by_game,
                 by_game)) return;
         if (!model) return;
         recent_vehicles_.erase(std::remove(recent_vehicles_.begin(), recent_vehicles_.end(), model),
@@ -3950,7 +3951,7 @@ private:
     bool spawn_enter_vehicle_{};
     bool spawn_unlocked_{};
     bool spawn_game_placement_{};
-    bool spawn_seated_by_game_{true}; // What the greyed-out "enter" box shows with the game's placement.
+    bool spawn_seated_by_game_{true}; // What the greyed-out "enter" and "unlocked" boxes show with the game's placement.
     int speed_unit_{1};
     hotkeys::Bindings hotkeys_{hotkeys::resolve({})};
     bool close_requested_{}; // Set by the X button in draw(), handled by run().

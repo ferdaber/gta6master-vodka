@@ -1605,7 +1605,7 @@ constexpr TrainerAction kTrainerActions[]{
             if (enter && !VS::seat_available()) a.fail("entering the spawned vehicle is unavailable");
             if (unlocked && !VS::unlocked_spawn_available()) a.fail("unlocked spawning is unavailable");
             if (by_game && !VS::game_placement_available()) a.fail("the game's spawn placement is unavailable");
-            return !a.failed() && VS::spawn(*preset, distance, enter && !by_game, unlocked, by_game); }},
+            return !a.failed() && VS::spawn(*preset, distance, enter && !by_game, unlocked && !by_game, by_game); }},
     SIMPLE("cancel_vehicle_spawn", VS::busy, VS::cancel()),
     SIMPLE("repair_vehicle", GF::vehicle_repair_available, GF::repair_current_vehicle()),
     SIMPLE("burst_tyres", GF::burst_vehicle_tyres_available, GF::burst_current_vehicle_tyres()),

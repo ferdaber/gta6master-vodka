@@ -40,8 +40,8 @@ bool refresh_runtime_catalog();
 bool collect_nearby_vehicle_models();
 // True when the game's own cheat spawn placement can be used (see builtin_cheats::start_placed_spawn).
 bool game_placement_available() noexcept;
-// With game_placement the game picks the place and always seats the player, so the distance and
-// enter_when_ready are ignored. Trailers and trains have no driver's seat to be put in: they are
+// With game_placement the game picks the place and always seats the player, which also unlocks the
+// vehicle, so the distance, enter_when_ready and unlock_when_ready are ignored. Trailers and trains have no driver's seat to be put in: they are
 // spawned ahead as without it.
 bool spawn(std::size_t preset, float distance, bool enter_when_ready = false, bool unlock_when_ready = false,
     bool game_placement = false);

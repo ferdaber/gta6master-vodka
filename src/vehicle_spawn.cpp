@@ -796,8 +796,9 @@ bool has_driver_seat(std::uint64_t model) {
     const auto category = category_name(preset_category(find_preset(model)));
     return category != Text::VehicleClassTrailers && category != Text::VehicleClassTrains;
 }
-// Follows the game's spawn until it ends, then paints and unlocks exactly the vehicle it created.
-void tick_game_placement(ULONGLONG now) {
+// Follows the game's spawn until it ends, then paints exactly the vehicle it created. Seating the
+// player leaves it unlocked, so there is nothing to unlock.
+void tick_game_placement() {
     Entity vehicle{};
     switch (builtin_cheats::poll_placed_spawn(vehicle)) {
     case builtin_cheats::PlacedSpawn::Running: return;
@@ -812,13 +813,7 @@ void tick_game_placement(ULONGLONG now) {
     gta6master_log::write("The game's spawn placement created vehicle GUID low=" + std::to_string(vehicle.Low) +
         ", high=" + std::to_string(vehicle.High));
     vehicle_paint::vehicle_spawned(vehicle);
-    if (!work.unlock_when_ready) { finish(Text::SpawnGamePlacementDone); return; }
-    work.result_vehicle = vehicle;
-    work.started = work.postprocessing_started_at = now;
-    work.postprocessing_started = true;
-    if (!submit_vehicle_unlock(vehicle))
-        gta6master_log::write("Could not read vehicle lock and hotwire state before unlock request.");
-    game_features::report_status(Text::SpawnPostprocessPending);
+    finish(Text::SpawnGamePlacementDone);
 }
 bool busy() noexcept { return active.load(); }
 std::size_t preset_count() {
@@ -988,7 +983,6 @@ bool spawn_model(std::uint64_t requested_model, float distance, bool enter_when_
             work = {};
             work.ped = ped;
             work.game_placement = true;
-            work.unlock_when_ready = unlock_when_ready;
             work.started = work.submitted = GetTickCount64();
             active.store(true);
             return Text::SpawnGamePlacementStarted;
@@ -1018,7 +1012,7 @@ void tick() {
     tick_warp();
     if (!busy()) return;
     const auto now = GetTickCount64();
-    if (work.game_placement && !work.postprocessing_started) { tick_game_placement(now); return; }
+    if (work.game_placement) { tick_game_placement(); return; }
     if (!(invoke<Ped>(get_player, 0) == work.ped) || !invoke<bool>(exists, work.ped)) {
         finish(work.submitted ? Text::SpawnStoppedAfterSubmit : Text::SpawnCancelled); return;
     }
