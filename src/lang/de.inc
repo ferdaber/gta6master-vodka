@@ -875,3 +875,5 @@ TRANSLATION(BottlesStackRefused, "Explodierende Flaschen können hier nicht nebe
 TRANSLATION(BottlesStuckOn, "Explodierende Flaschen lassen sich gerade nicht ausschalten. Sie bleiben an, bis das Spiel seine Story-Skripte neu lädt (Spielstand laden).")
 TRANSLATION(ForcePairOn, "Angriffskraft und Fahrzeugkraft sind zusammen an. Fahrzeugkraft wirkt ab dem nächsten Fahrzeug, in das du einsteigst.")
 TRANSLATION(ForcePairRefused, "Fahrzeugkraft kann hier nicht neben Angriffskraft laufen (siehe Log). Erneut ankreuzen, um sie allein zu nutzen.")
+TRANSLATION(ControllerShortcut, "Controller: RB halten und Steuerkreuz links drücken, um das Menü zu öffnen oder zu schließen")
+TRANSLATION(ControllerShortcutHelp, "Das Steuerkreuz bewegt durch das Menü, A wählt aus, B geht zurück oder schließt das Menü. Reagiert das Spiel bei geöffnetem Menü ebenfalls auf den Controller, aktiviere im Optionen-Menü des Loaders „Spiel vor dem Anzeigen des Trainers pausieren (Esc)“.")

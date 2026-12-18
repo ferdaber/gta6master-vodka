@@ -20,6 +20,7 @@
 #include "process_windows.hpp"
 
 #include <d3d11.h>
+#include <xinput.h>
 #include <wrl/client.h>
 #include <algorithm>
 #include <cfloat>
@@ -53,6 +54,76 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 using i18n::Text;
+
+// Controller shortcut: hold RB and press D-pad Left to open or close the menu, B closes it.
+// D-pad Left does nothing on foot in the game. XInput is loaded on demand (like the ImGui
+// backend), and a slot that reported no controller is only asked again every 2 s, because
+// XInputGetState on an empty slot is slow.
+class Controller {
+public:
+    struct Buttons {
+        bool toggle{};   // RB + D-pad Left went down this poll.
+        bool back{};     // B went down this poll.
+        bool connected{};
+    };
+
+    Buttons poll() {
+        Buttons result;
+        if (!load()) return result;
+        const auto now = GetTickCount64();
+        WORD buttons{};
+        for (DWORD user = 0; user < XUSER_MAX_COUNT; ++user) {
+            auto& slot = slots_[user];
+            if (!slot.connected && now < slot.next_probe) continue;
+            XINPUT_STATE state{};
+            if (get_state_(user, &state) != ERROR_SUCCESS) {
+                if (slot.connected) gta6master_log::write("Controller " + std::to_string(user) + " disconnected.");
+                slot.connected = false;
+                slot.next_probe = now + 2000;
+                continue;
+            }
+            if (!slot.connected) gta6master_log::write("Controller " + std::to_string(user) + " connected.");
+            slot.connected = true;
+            buttons |= state.Gamepad.wButtons;
+        }
+        result.connected = std::any_of(std::begin(slots_), std::end(slots_), [](const Slot& slot) { return slot.connected; });
+        const bool toggle = (buttons & XINPUT_GAMEPAD_RIGHT_SHOULDER) && (buttons & XINPUT_GAMEPAD_DPAD_LEFT);
+        const bool back = (buttons & XINPUT_GAMEPAD_B) != 0;
+        result.toggle = toggle && !previous_toggle_;
+        result.back = back && !previous_back_;
+        previous_toggle_ = toggle;
+        previous_back_ = back;
+        return result;
+    }
+
+private:
+    using GetStateFn = DWORD(WINAPI*)(DWORD, XINPUT_STATE*);
+    struct Slot {
+        bool connected{};
+        ULONGLONG next_probe{};
+    };
+
+    bool load() {
+        if (get_state_) return true;
+        if (load_failed_) return false;
+        for (const auto* name : {L"xinput1_4.dll", L"xinput1_3.dll", L"xinput9_1_0.dll"}) {
+            if (const auto module = LoadLibraryW(name)) {
+                get_state_ = reinterpret_cast<GetStateFn>(GetProcAddress(module, "XInputGetState"));
+                if (get_state_) return true;
+                FreeLibrary(module);
+            }
+        }
+        load_failed_ = true;
+        gta6master_log::write("XInput is not available; the controller shortcut is off.");
+        return false;
+    }
+
+    GetStateFn get_state_{};
+    bool load_failed_{};
+    Slot slots_[XUSER_MAX_COUNT]{};
+    bool previous_toggle_{true};  // A combo held while the trainer loads is not a press.
+    bool previous_back_{true};
+};
 
 struct WeaponPreset {
     std::uint32_t key;
@@ -718,8 +789,12 @@ public:
                 previous_down[i] = down;
             }
             const bool escape = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+            const auto pad = controller_shortcut_ ? controller_.poll() : Controller::Buttons{};
             const bool menu_pressed = pressed[static_cast<std::size_t>(HotkeyAction::MenuPrimary)] ||
-                pressed[static_cast<std::size_t>(HotkeyAction::MenuSecondary)];
+                pressed[static_cast<std::size_t>(HotkeyAction::MenuSecondary)] || pad.toggle;
+            // B backs out of popups and text fields first, like Esc clears the search first.
+            const bool pad_back = pad.back && foreground == window_ && !ImGui::IsAnyItemActive() &&
+                !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
             const bool escape_pressed = escape && !previous_escape;
             previous_escape = escape;
 
@@ -745,7 +820,7 @@ public:
                 if (escape_pressed && foreground == window_ && consume_search_escape()) {
                     if (FAILED(draw())) break;
                 } else if ((menu_pressed && !typing && (foreground == window_ || foreground == game)) ||
-                    (escape_pressed && foreground == window_) || close_requested_) {
+                    (escape_pressed && foreground == window_) || pad_back || close_requested_) {
                     close_requested_ = false;
                     close(game);
                 } else if (!test_override &&
@@ -966,6 +1041,11 @@ private:
             street_finding_disabled_ = value != 0;
         trainer_features::set_water_avoidance_disabled(water_avoidance_disabled_);
         trainer_features::set_street_finding_disabled(street_finding_disabled_);
+        value = 0;
+        size = sizeof(value);
+        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", L"ControllerShortcut",
+                RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS)
+            controller_shortcut_ = value != 0;
         value = 0;
         size = sizeof(value);
         if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", L"GameSpeed",
@@ -1574,6 +1654,7 @@ private:
         overlay_active_ = false;
         RemovePropW(window_, L"gta6master.speedometer.overlay");
         set_window_interactive(true);
+        set_gamepad_navigation(controller_shortcut_);
         if (!resize_window(width_, height_)) return;
         RECT bounds{};
         if (!GetWindowRect(game, &bounds)) return;
@@ -1591,7 +1672,17 @@ private:
         draw();
     }
 
+    // Gamepad navigation only while the menu is open: the speedometer overlay is drawn by the
+    // same ImGui context while the player drives with the controller.
+    void set_gamepad_navigation(bool enabled) {
+        if (!context_) return;
+        auto& io = ImGui::GetIO();
+        if (enabled) io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+        else io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
+    }
+
     void close(HWND game, bool allow_overlay = true) {
+        set_gamepad_navigation(false);
         const bool was_open = IsWindowVisible(window_) && !overlay_active_;
         if (was_open) lua_scripts::emit_event("menu.close");
         const bool had_focus = GetForegroundWindow() == window_;
@@ -1972,8 +2063,10 @@ private:
         group_gap();
         if (weather_known) {
             const auto label = [&](std::uint32_t hash) {
-                char buffer[96]{};
-                sprintf_s(buffer, "%s (0x%08X)", text(world_features::weather_name(hash)), hash);
+                char buffer[128]{};
+                if (const auto* name = world_features::weather_internal_name(hash))
+                    sprintf_s(buffer, "%s (%s)", text(world_features::weather_name(hash)), name);
+                else sprintf_s(buffer, "%s (0x%08X)", text(world_features::weather_name(hash)), hash);
                 return std::string(buffer);
             };
             value_slot();
@@ -3357,6 +3450,12 @@ private:
             ImGui::TextColored(ImVec4(0.95f, 0.55f, 0.30f, 1.0f), "%s", text(Text::HotkeyConflict));
         }
         help(text(Text::HotkeyHelp));
+        group_gap();
+        if (ui_style::checkbox(text(Text::ControllerShortcut), &controller_shortcut_)) {
+            save_preference(L"ControllerShortcut", controller_shortcut_ ? 1u : 0u);
+            set_gamepad_navigation(controller_shortcut_);
+        }
+        hint(text(Text::ControllerShortcutHelp));
     }
 
     void draw_settings_display() {
@@ -4012,6 +4111,8 @@ private:
     hotkeys::Bindings hotkeys_{hotkeys::resolve({})};
     bool close_requested_{}; // Set by the X button in draw(), handled by run().
     bool paused_by_menu_{};  // The menu sent Esc to pause the game when it opened.
+    bool controller_shortcut_{true};
+    Controller controller_;
     const WeaponPreset* selected_weapon_{};
     int weapon_category_{-1};
     int weapon_ammo_amount_{30};

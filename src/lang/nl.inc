@@ -873,3 +873,5 @@ TRANSLATION(BottlesStackRefused, "Exploderende flessen kan hier niet naast de an
 TRANSLATION(BottlesStuckOn, "Exploderende flessen kan nu niet worden uitgezet. Het blijft aan tot het spel zijn verhaalscripts opnieuw laadt (laad een opslag).")
 TRANSLATION(ForcePairOn, "Aanvalskracht en Voertuigkracht staan samen aan. Voertuigkracht werkt vanaf het volgende voertuig waar je in stapt.")
 TRANSLATION(ForcePairRefused, "Voertuigkracht kan hier niet naast Aanvalskracht draaien (zie het logboek). Vink het opnieuw aan om het alleen te gebruiken.")
+TRANSLATION(ControllerShortcut, "Controller: houd RB ingedrukt en druk op de D-pad links om het menu te openen of te sluiten")
+TRANSLATION(ControllerShortcutHelp, "De D-pad beweegt door het menu, A selecteert, B gaat terug of sluit het menu. Reageert de game ook op de controller terwijl het menu open is, zet dan „Spel pauzeren (Esc) voordat de trainer verschijnt” aan in het menu Opties van de loader.")

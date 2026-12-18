@@ -23,6 +23,8 @@ Available controls are `ui.text`, `ui.button`, `ui.checkbox`, `ui.slider_int`, a
 
 Supported types are `bool`, `int8/uint8`, `int16/uint16`, `int32/uint32`, `int64/uint64`, `float`, `double`, `pointer`, `string`, `guid`, `ped`, `entity`, and `vector3`. Pass pointer addresses as Lua integers or hexadecimal strings. The host passes string arguments as pointers to NUL-terminated buffers and returns `string` results as integer addresses. GUID, Ped, and Entity values use the array `{ low, high }` in both arguments and results. Indices `1` and `2` contain the low and high 64-bit Lua integers. Vector3 values use a three-number array. Each call can use up to 32 Native argument slots.
 
+Angles: in this build `GET_ENTITY_HEADING` (`0x91D0AAF83DCF226A`) and `GET_GAMEPLAY_CAM_ROT` (`0xA7D6A859FDAD2D4A`) return radians, and `_CAM_SET_GAMEPLAY_WORLD_HEADING` (`0x224E1DBA852E7778`) takes radians, while the trainer's `set_heading` action takes degrees.
+
 Queueing returns `true, request_id` on success or `nil, error` on failure. After execution the callback receives `true, result`, `true` for a `void` return, or `false, error`. [Native call example](../examples/native_invoke.lua)
 
 ### Trainer options API
@@ -63,7 +65,7 @@ Most options and actions apply on the game script thread, so `set` and `run` onl
 | Weapons | `keep_weapons_on_death`, `auto_refill_ammo`, `infinite_ammo_clip`, `infinite_ammo` |
 | World | `follow_system_clock`, `pause_clock`, `pause_game`, `blackout`, `random_peds_flee`, `game_speed`, `traffic_density`, `pedestrian_density`, `ambient_density`, `random_police`, `random_trains`, `random_boats`, `hold_clock`, `hold_weather` |
 
-`set("hold_clock", true, hour, minute)` holds a time; without the time it holds the current game time. `set("hold_weather", true, weather)` takes a name from `catalog("weather")` or a weather hash. Passing new values while a hold is on changes it.
+`set("hold_clock", true, hour, minute)` holds a time; without the time it holds the current game time. `set("hold_weather", true, weather)` and `set_weather` take a game weather name from `catalog("weather")` (such as `am_clear` or `am_highpressure`), an English kind such as `"Rain"`, or a weather hash as an integer or `0x` string. Names are matched against the types the game has loaded; `catalog("weather")` shows unknown types as their hash. Passing new values while a hold is on changes it.
 
 | Section | Actions |
 | --- | --- |

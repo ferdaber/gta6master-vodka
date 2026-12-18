@@ -875,3 +875,5 @@ TRANSLATION(BottlesStackRefused, "Garrafas explosivas não pode funcionar aqui j
 TRANSLATION(BottlesStuckOn, "Garrafas explosivas não pode ser desligado agora. Fica ligado até o jogo recarregar os scripts da história (carregue um save).")
 TRANSLATION(ForcePairOn, "Força de ataque e Força do veículo estão ligadas juntas. Força do veículo funciona a partir do próximo veículo em que você entrar.")
 TRANSLATION(ForcePairRefused, "Força do veículo não pode funcionar aqui junto com Força de ataque (veja o log). Marque de novo para usá-la sozinha.")
+TRANSLATION(ControllerShortcut, "Controle: segure RB e aperte o direcional para a esquerda para abrir ou fechar o menu")
+TRANSLATION(ControllerShortcutHelp, "O direcional navega pelo menu, A seleciona e B volta ou fecha o menu. Se o jogo também reagir ao controle com o menu aberto, ative “Pausar o jogo (Esc) antes de mostrar o trainer” no menu Opções do carregador.")

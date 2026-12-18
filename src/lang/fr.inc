@@ -873,3 +873,5 @@ TRANSLATION(BottlesStackRefused, "Bouteilles explosives ne peut pas fonctionner 
 TRANSLATION(BottlesStuckOn, "Bouteilles explosives ne peut pas être désactivé pour l’instant. Il reste actif jusqu’à ce que le jeu recharge ses scripts d’histoire (charge une sauvegarde).")
 TRANSLATION(ForcePairOn, "Force d’attaque et Force du véhicule sont actifs ensemble. Force du véhicule agit à partir du prochain véhicule où tu montes.")
 TRANSLATION(ForcePairRefused, "Force du véhicule ne peut pas fonctionner ici avec Force d’attaque (voir le journal). Coche-le à nouveau pour l'utiliser seul.")
+TRANSLATION(ControllerShortcut, "Manette : maintenir RB et appuyer sur la croix gauche pour ouvrir ou fermer le menu")
+TRANSLATION(ControllerShortcutHelp, "La croix directionnelle parcourt le menu, A sélectionne, B revient en arrière ou ferme le menu. Si le jeu réagit aussi à la manette quand le menu est ouvert, activez « Mettre le jeu en pause (Échap) avant d’afficher le trainer » dans le menu Options du lanceur.")

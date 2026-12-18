@@ -909,3 +909,5 @@ MESSAGE(BottlesStackRefused, "Exploding Bottles cannot run beside the other chea
 MESSAGE(BottlesStuckOn, "Exploding Bottles cannot be switched off right now. It stays on until the game reloads its story scripts (load a save).", "现在无法关闭爆炸瓶。它会一直生效，直到游戏重新加载剧情脚本（读取存档）。")
 MESSAGE(ForcePairOn, "Attack Force and Vehicle Force are on together. Vehicle Force works from the next vehicle you get into.", "攻击力和载具冲击力已同时开启。载具冲击力从你下一次进入的载具开始生效。")
 MESSAGE(ForcePairRefused, "Vehicle Force cannot run beside Attack Force here (see the log). Tick it again to use it on its own.", "载具冲击力无法在这里与攻击力同时开启（见日志）。再次勾选可单独使用它。")
+MESSAGE(ControllerShortcut, "Controller: hold RB and press D-pad Left to open or close the menu", "手柄：按住 RB 并按十字键左以打开或关闭菜单")
+MESSAGE(ControllerShortcutHelp, "The D-pad moves through the menu, A selects, B goes back or closes the menu. If the game also reacts to the controller while the menu is open, turn on \"Pause the game (Esc) before showing the trainer\" in the loader's Options menu.", "十字键在菜单中移动，A 选择，B 返回或关闭菜单。如果菜单打开时游戏仍响应手柄，请在加载器的“选项”菜单中开启“显示修改器前先暂停游戏（Esc）”。")

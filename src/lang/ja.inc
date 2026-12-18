@@ -873,3 +873,5 @@ TRANSLATION(BottlesStackRefused, "爆発するボトルはここでは他のチ�
 TRANSLATION(BottlesStuckOn, "爆発するボトルは今はオフにできません。ゲームがストーリースクリプトを再読み込みするまで有効のままです（セーブをロードしてください）。")
 TRANSLATION(ForcePairOn, "攻撃力と車両の衝撃力が同時に有効です。車両の衝撃力は次に乗る車両から効果があります。")
 TRANSLATION(ForcePairRefused, "車両の衝撃力はここでは攻撃力と同時に使えません（ログを参照）。もう一度チェックすると単独で使えます。")
+TRANSLATION(ControllerShortcut, "コントローラー: RB を押したまま十字キー左でメニューを開閉")
+TRANSLATION(ControllerShortcutHelp, "十字キーでメニューを移動し、A で選択、B で戻るかメニューを閉じます。メニューを開いている間もゲームがコントローラーに反応する場合は、ローダーのオプションメニューで「トレーナーを表示する前にゲームを一時停止する (Esc)」をオンにしてください。")

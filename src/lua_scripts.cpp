@@ -956,7 +956,8 @@ const char* hold_clock(lua_State* state, int first) {
         "trainer option request was rejected; another action may be pending";
 }
 
-// A weather type by hash (integer) or by its English name among the game's loaded types.
+// A weather type by hash (integer or "0x..." text), by the game's type name ("am_clear", as
+// catalog("weather") lists them), or by the English kind ("Clear") of a loaded type.
 bool weather_hash(lua_State* state, int index, std::uint32_t& hash) {
     if (lua_isinteger(state, index)) {
         const auto value = lua_tointeger(state, index);
@@ -966,8 +967,22 @@ bool weather_hash(lua_State* state, int index, std::uint32_t& hash) {
     }
     const auto name = lua_string_view(state, index);
     if (name.empty()) return false;
+    if (name.size() > 2 && name.size() <= 10 && name[0] == '0' && (name[1] == 'x' || name[1] == 'X')) {
+        std::uint32_t value{};
+        const auto [end, error] = std::from_chars(name.data() + 2, name.data() + name.size(), value, 16);
+        if (error == std::errc{} && end == name.data() + name.size() && value) {
+            hash = value;
+            return true;
+        }
+        return false;
+    }
     const auto world = world_state();
     if (!world) return false;
+    const auto named = world_features::weather_hash_from_name(name);
+    if (std::find(world->weather_types.begin(), world->weather_types.end(), named) != world->weather_types.end()) {
+        hash = named;
+        return true;
+    }
     for (const auto type : world->weather_types) {
         if (same_name(i18n::utf8(i18n::Language::English, world_features::weather_name(type)), name)) {
             hash = type;
@@ -1740,8 +1755,15 @@ int api_trainer_catalog(lua_State* state) {
     } else if (kind == "weather") {
         // Empty until the game has been read (a couple of seconds after the runtime starts).
         if (const auto world = world_state())
-            for (const auto type : world->weather_types)
-                names.emplace_back(i18n::utf8(i18n::Language::English, world_features::weather_name(type)));
+            for (const auto type : world->weather_types) {
+                if (const auto* name = world_features::weather_internal_name(type)) {
+                    names.emplace_back(name);
+                } else {
+                    char hash[16];
+                    std::snprintf(hash, sizeof(hash), "0x%08X", static_cast<unsigned>(type));
+                    names.emplace_back(hash);
+                }
+            }
     } else {
         return api_error(state,
             "catalog expects weapons, ammo_types, weapon_collections, vehicles, locations or weather");

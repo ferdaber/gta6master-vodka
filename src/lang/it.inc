@@ -873,3 +873,5 @@ TRANSLATION(BottlesStackRefused, "Bottiglie esplosive non può funzionare qui in
 TRANSLATION(BottlesStuckOn, "Bottiglie esplosive non si può disattivare ora. Resta attivo finché il gioco non ricarica gli script della storia (carica un salvataggio).")
 TRANSLATION(ForcePairOn, "Forza d'attacco e Forza del veicolo sono attivi insieme. Forza del veicolo funziona dal prossimo veicolo in cui sali.")
 TRANSLATION(ForcePairRefused, "Forza del veicolo non può funzionare qui insieme a Forza d'attacco (vedi il log). Spuntalo di nuovo per usarlo da solo.")
+TRANSLATION(ControllerShortcut, "Controller: tieni premuto RB e premi la croce direzionale sinistra per aprire o chiudere il menu")
+TRANSLATION(ControllerShortcutHelp, "La croce direzionale si muove nel menu, A seleziona, B torna indietro o chiude il menu. Se il gioco risponde al controller anche con il menu aperto, attiva «Metti in pausa il gioco (Esc) prima di mostrare il trainer» nel menu Opzioni del loader.")
