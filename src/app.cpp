@@ -1479,6 +1479,18 @@ private:
         return {frame + star_gap() + frame + inner + label, false, [this, option] { option_checkbox(option); }};
     }
 
+    // An option with a "(?)" after its label, for an explanation too long for the label itself.
+    GridCell cell(Option option, Text tip) {
+        auto base = cell(option);
+        const float mark = ImGui::CalcTextSize("(?)").x + px(ui_style::kSpaceXS) * 2.0f;
+        base.width += ImGui::GetStyle().ItemSpacing.x + mark;
+        base.draw = [this, option, tip] {
+            option_checkbox(option);
+            hint(i18n::utf8(language_, tip));
+        };
+        return base;
+    }
+
     GridCell cell(const char* label, std::function<void()> draw) {
         const float width = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x +
             ImGui::CalcTextSize(label, nullptr, true).x;
@@ -2253,9 +2265,9 @@ private:
         if (flow_button(text(Text::PlayerExtinguish), game_features::extinguish_player_available()))
             game_features::extinguish_player();
         group_gap();
-        option_grid({cell(Option::GodMode), cell(Option::KeepVitals), cell(Option::AutoHeal), cell(Option::NoDamage),
-            cell(Option::OnlyPlayerDamage), cell(Option::InfiniteStamina)});
-        help(text(Text::InfiniteStaminaHelp));
+        option_grid({cell(Option::GodMode), cell(Option::KeepVitals), cell(Option::AutoHeal),
+            cell(Option::NoDamage, Text::NoDamageHelp), cell(Option::OnlyPlayerDamage),
+            cell(Option::InfiniteStamina, Text::InfiniteStaminaHelp)});
     }
 
     void draw_player_wanted() {
@@ -3030,11 +3042,7 @@ private:
         flow_begin();
         if (flow_button(text(spawn_by_game() ? Text::SpawnVehicleByGame : Text::SpawnVehicle), spawn_ready && spawn_model_))
             spawn_vehicle_model(spawn_model_);
-        if (spawn_model_) {
-            const bool favorite = is_vehicle_favorite(spawn_model_);
-            if (flow_button(text(favorite ? Text::SpawnFavoriteRemoveSelected : Text::SpawnFavoriteAddSelected), spawn_ready))
-                toggle_vehicle_favorite(spawn_model_);
-        }
+        // Favorites are toggled with the star on each row of the list above.
         if (flow_button(text(Text::SpawnCopyCurrent), spawn_ready)) spawn_vehicle_model(0);
         if (vehicle_spawn::busy() && flow_button(text(Text::StopVehicleSpawn))) vehicle_spawn::cancel();
         hint(text(Text::SpawnHelp));
