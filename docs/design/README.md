@@ -1,10 +1,31 @@
 # UI designs and mocks
 
-`trainer-ui.fig` is the canonical place for mocks and designs of the trainer's UI. Open it in OpenPencil. Agents that have the OpenPencil MCP tools can open it with `open_document` and edit it with `render` and the other design tools.
+`trainer-ui.fig` is the canonical place for mocks and designs of the trainer's UI. Open it in OpenPencil. Agents that have the OpenPencil MCP tools edit it with `render` and the other design tools, following "Design-first workflow" below.
 
 - **Put every mock and design here.** New screens, redesigns, layout experiments and review sketches all go in this file, as pages or frames. Do not add mockups anywhere else in the repository (HTML, PNG exports, other design files), and do not leave them only in a chat or PR description.
 - **The code decides what ships.** `src/app.cpp`, `src/loader_gui.cpp` and `src/ui_style.hpp` define the real UI, and [ui-design.md](../ui-design.md) holds the rules a design must follow. The preview renders from `tools/ui-check.ps1` show what the code actually draws. When the file and the code disagree, the code is right and the file is out of date.
-- **Keep it in step.** When a PR changes how a screen looks, update its page in the same PR so the file keeps matching `main`. Draft a new design here before implementing it when the change is more than a small tweak.
+- **Keep it in step.** When a PR changes how a screen looks, update its page in the same PR so the file keeps matching `main`.
+- **Design first.** Any change to the menu's look goes through the file before any code: mock, review, then code. The steps are below.
+
+## Design-first workflow
+
+The design file is edited **in the feature worktree, never in the main checkout**. Its copy at `wt-<topic>/docs/design/trainer-ui.fig` belongs to the branch, is committed on it, and ships in the same PR as the code. The main checkout's copy is only changed by merges into `main`.
+
+1. **Create the worktree first**, as for any change (CLAUDE.md, "Start every change in a worktree"). The design edit is the first commit on the branch.
+2. **Get the worktree's copy open in OpenPencil.** The MCP can only open and save files inside its root, which is the main checkout, so `open_document` refuses a worktree path ("forbidden path"). Call `list_documents` and look for a document whose `path` is exactly `<your worktree>\docs\design\trainer-ui.fig`. If there is none, stop and ask the user to open it, giving the full path, for example:
+
+   > Please open `<full path of wt-<topic>>\docs\design\trainer-ui.fig` in OpenPencil (File › Open) and tell me when it is open.
+
+   When they confirm, call `list_documents` again and check the path.
+3. **Edit only that document.** Several copies of the file can be open at once, and they all have the name `trainer-ui`. Pass that document's `document_id` (with `page_id` where needed) on every read and edit call. A call without a `document_id` works on whichever document was used last or is active, which may be the main checkout's copy or another agent's. Never edit a copy whose path is not your worktree's.
+4. **Draft the design** on the page of the screen it changes, following [ui-design.md](../ui-design.md) and "Matching the real menu" below. Put alternatives side by side as separate frames on that page.
+5. **Save and check where it went.** Call `save_document` with the `document_id` and **no `path`**, so it writes back to the file it was opened from. A `path` must be inside the MCP root, which would put it in the main checkout. If the save is refused, ask the user to save it in the app (Ctrl+S). Then run `git -C <your worktree> status` and confirm `docs/design/trainer-ui.fig` shows as modified there, and not in the main checkout.
+6. **Commit the design** on the branch (for example `Design: <change>`) and push it.
+7. **Show it to the user for review**: name the page and frames, and export a PNG of the frames (`export_image`) to the session's scratch folder to send them, not into the repository. Wait for their approval. Make requested changes on the same document, then save, check and commit again.
+8. **Implement the code** only after approval, in the same worktree. Validate it with `tools/ui-check.ps1` ([ui-validation.md](../ui-validation.md)). Where the shipped UI ended up differing from the mock, update the design to match the code before opening the PR.
+9. **When finished**, ask the user to close the worktree's copy in OpenPencil before the worktree is removed, or close it with `close_document` once everything is saved and committed.
+
+**Conflicts.** The `.fig` is binary, so git cannot merge two branches that both changed it. Before designing, `git fetch origin` and merge `origin/main` into your branch if `main` changed the file since your branch started. If `main` changes it while your PR is open, merge `origin/main`, resolve the conflict by taking `main`'s copy (`git checkout origin/main -- docs/design/trainer-ui.fig`), redo your design changes on it the same way (the user reopens the file in OpenPencil), and commit the merge.
 
 ## What is in it
 
