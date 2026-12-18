@@ -4,6 +4,7 @@
 #include "game_features.hpp"
 #include "logger.hpp"
 #include "native_invoker.hpp"
+#include "game_memory.hpp"
 #include "process_memory.hpp"
 #include "script_call.hpp"
 
@@ -299,11 +300,11 @@ void tick_impl() noexcept {
 // ---- The game's own cheat handlers (script_call) ---------------------------------------------
 template <typename T>
 bool mem_read(std::uintptr_t address, T& value) noexcept {
-    return address >= 0x10000 && !process_memory::read(address, {reinterpret_cast<char*>(&value), sizeof(T)});
+    return game_memory::read(address, value);
 }
 template <typename T>
 bool mem_write(std::uintptr_t address, const T& value) noexcept {
-    return address >= 0x10000 && !process_memory::write(address, {reinterpret_cast<const char*>(&value), sizeof(T)});
+    return game_memory::write(address, value);
 }
 
 std::string hex(unsigned long long value) {
@@ -494,13 +495,8 @@ Text run_game_cheat(const char* name, std::uint32_t offset, GameCheatKind kind, 
 // Spec: re-kit/reports/slot-cheats-re-report.md, sections 4 and 7. Everything below runs on the game
 // script thread, except the atomics the menu reads and writes.
 
-// Guarded reads for resolve_cheat_statics.
-class ProcessReader final : public script_context::MemoryReader {
-public:
-    bool read(std::uintptr_t address, void* out, std::size_t size) const noexcept override {
-        return address >= 0x10000 && !process_memory::read(address, {static_cast<char*>(out), size});
-    }
-};
+// Guarded reads for resolve_cheat_statics (game_memory: a plain copy, run on every slot tick).
+using ProcessReader = game_memory::Reader;
 
 std::atomic<SlotCheat> g_slot_desired{SlotCheat::None};    // menu: the wanted cheat
 std::atomic<SlotCheat> g_slot_owned_view{SlotCheat::None}; // mirror of g_slot.owned for the menu
