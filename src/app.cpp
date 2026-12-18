@@ -521,15 +521,8 @@ float star_gap() {
     return std::max(0.0f, ui_style::kSpaceS * ImGui::GetStyle().FontScaleDpi - (size - visible));
 }
 
-// Draws a clickable star; filled when the option is a favorite. Returns true when clicked.
-bool favorite_star(bool favorite, const char* tooltip) {
-    const float size = ImGui::GetFrameHeight();
-    const bool clicked = ImGui::InvisibleButton("##favorite", ImVec2(size, size));
-    const bool hovered = ImGui::IsItemHovered();
-    if (hovered) ImGui::SetTooltip("%s", tooltip);
-    const auto min = ImGui::GetItemRectMin();
-    const float outer = size * kStarOuter;
-    const ImVec2 center(min.x + size * kStarHalfWidth, min.y + size * 0.5f);
+// A five-pointed star around `center`, filled or as an outline.
+void draw_star(ImDrawList* draw, ImVec2 center, float outer, bool filled, ImU32 color) {
     const float inner = outer * 0.42f;
     ImVec2 points[10];
     for (int i = 0; i < 10; ++i) {
@@ -537,19 +530,54 @@ bool favorite_star(bool favorite, const char* tooltip) {
         const float radius = (i % 2 == 0) ? outer : inner;
         points[i] = ImVec2(center.x + std::cos(angle) * radius, center.y + std::sin(angle) * radius);
     }
-    auto* draw = ImGui::GetWindowDrawList();
-    if (favorite) {
-        const ImU32 fill = ImGui::GetColorU32(hovered ? ImVec4(1.0f, 0.86f, 0.42f, 1.0f)
-                                                      : ImVec4(0.96f, 0.76f, 0.26f, 1.0f));
+    if (filled) {
         const ImVec2 pentagon[]{points[1], points[3], points[5], points[7], points[9]};
-        draw->AddConvexPolyFilled(pentagon, 5, fill);
+        draw->AddConvexPolyFilled(pentagon, 5, color);
         for (int i = 0; i < 10; i += 2)
-            draw->AddTriangleFilled(points[(i + 9) % 10], points[i], points[i + 1], fill);
+            draw->AddTriangleFilled(points[(i + 9) % 10], points[i], points[i + 1], color);
     } else {
-        const ImU32 line = ImGui::GetColorU32(hovered ? ImVec4(0.96f, 0.76f, 0.26f, 1.0f)
-                                                      : ImVec4(0.28f, 0.33f, 0.40f, 1.0f));
-        draw->AddPolyline(points, 10, line, ImDrawFlags_Closed, 1.3f);
+        draw->AddPolyline(points, 10, color, ImDrawFlags_Closed, 1.3f);
     }
+}
+
+// Draws a clickable star; filled when the option is a favorite. Returns true when clicked.
+bool favorite_star(bool favorite, const char* tooltip) {
+    const float size = ImGui::GetFrameHeight();
+    const bool clicked = ImGui::InvisibleButton("##favorite", ImVec2(size, size));
+    const bool hovered = ImGui::IsItemHovered();
+    if (hovered) ImGui::SetTooltip("%s", tooltip);
+    const auto min = ImGui::GetItemRectMin();
+    const ImVec2 center(min.x + size * kStarHalfWidth, min.y + size * 0.5f);
+    const ImVec4 color = favorite ? (hovered ? ImVec4(1.0f, 0.86f, 0.42f, 1.0f) : ImVec4(0.96f, 0.76f, 0.26f, 1.0f))
+                                  : (hovered ? ImVec4(0.96f, 0.76f, 0.26f, 1.0f) : ImVec4(0.28f, 0.33f, 0.40f, 1.0f));
+    draw_star(ImGui::GetWindowDrawList(), center, size * kStarOuter, favorite, ImGui::GetColorU32(color));
+    return clicked;
+}
+
+// Wanted stars as the game draws them: filled white up to `level`, outlined after. `level` empty: all
+// outlined (the value is not known). Returns the star the user clicked (1 to `count`), else 0.
+int wanted_stars(const char* id, std::optional<int> level, int count, bool enabled) {
+    const float size = ImGui::GetFrameHeight();
+    const float gap = std::max(1.0f, 2.0f * ImGui::GetStyle().FontScaleDpi);
+    int clicked = 0;
+    ImGui::PushID(id);
+    ImGui::BeginDisabled(!enabled);
+    for (int star = 1; star <= count; ++star) {
+        if (star > 1) ImGui::SameLine(0.0f, gap);
+        ImGui::PushID(star);
+        if (ImGui::InvisibleButton("##star", ImVec2(size, size))) clicked = star;
+        ImGui::PopID();
+        const bool hovered = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+        const bool filled = level && star <= *level;
+        const auto min = ImGui::GetItemRectMin();
+        ImVec4 color = hovered ? ui_style::kAccent :
+            filled ? ImVec4(0.91f, 0.94f, 0.98f, 1.0f) : ui_style::kBorderStrong;
+        if (!enabled) color.w *= 0.5f;
+        draw_star(ImGui::GetWindowDrawList(), ImVec2(min.x + size * 0.5f, min.y + size * 0.5f), size * 0.45f,
+            filled, ImGui::GetColorU32(color));
+    }
+    ImGui::EndDisabled();
+    ImGui::PopID();
     return clicked;
 }
 
@@ -1479,6 +1507,18 @@ private:
         return {frame + star_gap() + frame + inner + label, false, [this, option] { option_checkbox(option); }};
     }
 
+    // An option with a "(?)" after its label, for an explanation too long for the label itself.
+    GridCell cell(Option option, Text tip) {
+        auto base = cell(option);
+        const float mark = ImGui::CalcTextSize("(?)").x + px(ui_style::kSpaceXS) * 2.0f;
+        base.width += ImGui::GetStyle().ItemSpacing.x + mark;
+        base.draw = [this, option, tip] {
+            option_checkbox(option);
+            hint(i18n::utf8(language_, tip));
+        };
+        return base;
+    }
+
     GridCell cell(const char* label, std::function<void()> draw) {
         const float width = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x +
             ImGui::CalcTextSize(label, nullptr, true).x;
@@ -1891,8 +1931,13 @@ private:
             for (std::size_t index = 0; index < locations_.size(); ++index) {
                 const auto& location = locations_[index];
                 ImGui::PushID(static_cast<int>(index));
-                if (list_row(location.name.c_str(), selected_location_ == location.name, 0, row_height)) {
+                if (list_row(location.name.c_str(), selected_location_ == location.name,
+                        ImGuiSelectableFlags_AllowDoubleClick, row_height)) {
                     selected_location_ = location.name;
+                    // Double-click teleports; the Teleport button below does the same for controllers.
+                    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
+                        game_features::location_controls_available())
+                        game_features::teleport_to_location(location);
                 }
                 // Drag a row onto another row to move it there. The payload is the name, so a reload
                 // of the file while dragging cannot move the wrong entry.
@@ -1916,7 +1961,7 @@ private:
         ImGui::EndChild();
         ImGui::PopStyleVar();
         if (pending_move) move_saved_location(pending_move->first, pending_move->second);
-        if (locations_.size() > 1) help(text(Text::SavedLocationsReorderHint));
+        if (!locations_.empty()) help(text(Text::SavedLocationsReorderHint));
         const auto selected = std::find_if(locations_.begin(), locations_.end(), [this](const auto& location) {
             return location.name == selected_location_;
         });
@@ -2253,34 +2298,45 @@ private:
         if (flow_button(text(Text::PlayerExtinguish), game_features::extinguish_player_available()))
             game_features::extinguish_player();
         group_gap();
-        option_grid({cell(Option::GodMode), cell(Option::KeepVitals), cell(Option::AutoHeal), cell(Option::NoDamage),
-            cell(Option::OnlyPlayerDamage), cell(Option::InfiniteStamina)});
-        help(text(Text::InfiniteStaminaHelp));
+        option_grid({cell(Option::GodMode), cell(Option::KeepVitals), cell(Option::AutoHeal),
+            cell(Option::NoDamage, Text::NoDamageHelp), cell(Option::OnlyPlayerDamage),
+            cell(Option::InfiniteStamina, Text::InfiniteStaminaHelp)});
     }
 
     void draw_player_wanted() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::PlayerWantedSection));
-        if (const auto wanted_level = game_features::player_wanted_level())
-            readout(text(Text::CurrentWantedLevel), *wanted_level);
-        readouts_end();
+        // Clicking star N sets the level to N; clicking the highest lit star again lowers it by one, so 0
+        // can be reached too.
+        const auto star_value = [](int star, std::optional<int> level) {
+            return level && *level == star ? star - 1 : star;
+        };
+        const auto level = game_features::player_wanted_level();
+        if (const int star = star_row(text(Text::WantedLevel), level, game_features::wanted_level_available()))
+            game_features::set_wanted_level(star_value(star, level));
+        const auto maximum = game_features::player_max_wanted_level();
+        if (const int star = star_row(text(Text::MaxWantedLevel), maximum, game_features::wanted_level_available()))
+            game_features::set_max_wanted_level(star_value(star, maximum));
+        help(text(Text::WantedStarsHelp));
+        group_gap();
         flow_begin();
         if (flow_button(text(Text::ClearWantedLevel), game_features::wanted_level_available()))
             game_features::clear_wanted_level();
         group_gap();
         option_grid({cell(Option::NeverWanted), cell(Option::DisableWantedSystem), cell(Option::EveryoneIgnore),
             cell(Option::PoliceIgnore)});
-        group_gap();
-        value_slot();
-        ImGui::SliderInt(text(Text::WantedLevel), &wanted_level_, 0, 5);
-        if (value_button(text(Text::SetWantedLevel), game_features::wanted_level_available())) {
-            game_features::set_wanted_level(wanted_level_);
-        }
-        value_slot();
-        ImGui::SliderInt(text(Text::MaxWantedLevel), &max_wanted_level_, 0, 6);
-        if (value_button(text(Text::ApplyWantedLevel), game_features::wanted_level_available())) {
-            game_features::set_max_wanted_level(max_wanted_level_);
-        }
+    }
+
+    // A row of six wanted stars in the item width, with its label after it like a slider's.
+    int star_row(const char* label, std::optional<int> level, bool enabled) {
+        const float x0 = ImGui::GetCursorPosX();
+        const int clicked = wanted_stars(label, level, 6, enabled);
+        ImGui::SameLine(0.0f, 0.0f);
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), x0 + ImGui::CalcItemWidth()) +
+            ImGui::GetStyle().ItemInnerSpacing.x);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(label, ImGui::FindRenderedTextEnd(label));
+        return clicked;
     }
 
     void draw_player_movement() {
@@ -2598,6 +2654,31 @@ private:
         ImGui::SliderInt(text(Text::RelationshipPoints), &relationship_points_, 0, 100);
         if (value_button(text(Text::ApplyRelationship), player_progress::relationship_available()))
             player_progress::set_relationship(relationship_points_);
+        relationship_pips(player_progress::relationship_grade(relationship_points_) + 1);
+        const auto* start = player_progress::relationship_grade_start;
+        char tip[256];
+        std::snprintf(tip, sizeof(tip), text(Text::RelationshipPipsHint), start[0] - 1, start[0], start[1] - 1,
+            start[1], start[2] - 1, start[2]);
+        hint(tip);
+    }
+
+    // The pips the game shows for a relationship value, after the slider's label: `lit` of four filled.
+    void relationship_pips(int lit) {
+        const float diameter = px(8.0f), between = px(3.0f);
+        ImGui::SameLine();
+        ImGui::Dummy(ImVec2(diameter * 4.0f + between * 3.0f, ImGui::GetFrameHeight()));
+        const ImVec2 min = ImGui::GetItemRectMin();
+        const float y = min.y + ImGui::GetFrameHeight() * 0.5f;
+        auto* draw = ImGui::GetWindowDrawList();
+        for (int pip = 0; pip < 4; ++pip) {
+            const ImVec2 center(min.x + diameter * 0.5f + static_cast<float>(pip) * (diameter + between), y);
+            if (pip < lit) {
+                draw->AddCircleFilled(center, diameter * 0.5f, ImGui::GetColorU32(ui_style::kAccent));
+            } else {
+                draw->AddCircleFilled(center, diameter * 0.5f, ImGui::GetColorU32(ImGuiCol_FrameBg));
+                draw->AddCircle(center, diameter * 0.5f - 0.5f, ImGui::GetColorU32(ui_style::kBorderStrong));
+            }
+        }
     }
 
     void draw_progress_cash() {
@@ -3030,11 +3111,7 @@ private:
         flow_begin();
         if (flow_button(text(spawn_by_game() ? Text::SpawnVehicleByGame : Text::SpawnVehicle), spawn_ready && spawn_model_))
             spawn_vehicle_model(spawn_model_);
-        if (spawn_model_) {
-            const bool favorite = is_vehicle_favorite(spawn_model_);
-            if (flow_button(text(favorite ? Text::SpawnFavoriteRemoveSelected : Text::SpawnFavoriteAddSelected), spawn_ready))
-                toggle_vehicle_favorite(spawn_model_);
-        }
+        // Favorites are toggled with the star on each row of the list above.
         if (flow_button(text(Text::SpawnCopyCurrent), spawn_ready)) spawn_vehicle_model(0);
         if (vehicle_spawn::busy() && flow_button(text(Text::StopVehicleSpawn))) vehicle_spawn::cancel();
         hint(text(Text::SpawnHelp));
@@ -4095,8 +4172,6 @@ private:
     bool water_avoidance_disabled_{};
     bool street_finding_disabled_{};
     bool overlay_active_{};
-    int wanted_level_{};
-    int max_wanted_level_{5};
     int player_accuracy_{100};
     std::int64_t cash_amount_{999999};
     ULONGLONG next_health_refresh_{};
