@@ -260,16 +260,69 @@ std::atomic<bool> g_auto_waypoint_enabled{};
 std::atomic<bool> g_auto_waypoint_reset_requested{};
 ULONGLONG g_auto_waypoint_last_check{};
 std::optional<Position> g_auto_waypoint_last_target;
+// The marker an automatic teleport is working on. It becomes the last target only once the
+// teleport arrives or is cancelled; a teleport that times out (the first one after loading a
+// save can) or never starts is retried a few times instead of being forgotten.
+struct AutoWaypointAttempt {
+    Position target{};
+    std::uint32_t finish_count{};
+    unsigned attempts{};
+    bool waiting{};
+    ULONGLONG retry_at{};
+};
+std::optional<AutoWaypointAttempt> g_auto_waypoint_attempt;
+constexpr unsigned kAutoWaypointAttempts = 3;
+constexpr ULONGLONG kAutoWaypointRetryDelay = 2000;
 // Covers the landing spot: street level up to 48 m, dry ground up to 96 m, and 80 m short of an
 // activity plus the street search there.
 constexpr float kAutoWaypointArrivedRadius = 150.0f;
 // Activities are cancelled by the game when the player appears on top of them, so teleports to
 // one land this far away and let the player walk or drive in.
 constexpr float kActivityApproachDistance = 80.0f;
-// A waypoint placed on a map icon snaps to the icon, whose height is a whole number (3.00, 25.00
-// in the logs). A waypoint clicked anywhere else takes the terrain height (3.69, 8.40, 1.37...).
-bool waypoint_on_map_icon(float z) noexcept {
+// The waypoint state singleton (pointer at this RVA; IS_WAYPOINT_ACTIVE and the waypoint coordinate
+// handler read it) holds at +0x08 the blip the waypoint is drawn on. A waypoint placed on a map icon
+// (mission, activity, shop) reuses that icon's blip and stores the icon's hash at +0x30; one clicked
+// on the empty map uses its own blip and leaves +0x30 zero. Blip +0x04 looks like a category:
+// 0x12 for two missions, 0x13 for a shop, 0x0D for a plain waypoint (live reads, 2026-12-16).
+constexpr std::uintptr_t kWaypointStateRva = 0x074FC268;
+struct WaypointIcon {
+    bool known{};         // The state could be read.
+    std::uint32_t hash{}; // Non-zero when the waypoint is on a map icon.
+    std::uint32_t kind{};
+};
+WaypointIcon read_waypoint_icon() noexcept {
+    const auto base = native_invoker::game_image_base();
+    std::uintptr_t state{}, blip{};
+    WaypointIcon icon{};
+    if (!base || process_memory::read(base + kWaypointStateRva, {reinterpret_cast<char*>(&state), sizeof(state)}) ||
+        !state || process_memory::read(state + 0x08, {reinterpret_cast<char*>(&blip), sizeof(blip)}) || !blip ||
+        process_memory::read(state + 0x30, {reinterpret_cast<char*>(&icon.hash), sizeof(icon.hash)}) ||
+        process_memory::read(blip + 0x04, {reinterpret_cast<char*>(&icon.kind), sizeof(icon.kind)}))
+        return {};
+    icon.known = true;
+    return icon;
+}
+// Fallback when the state cannot be read: a waypoint on an icon often snaps to the icon's
+// whole-number height (3.00, 25.00), but not always (7.10 on a mission), so this misses some.
+bool waypoint_height_looks_like_icon(float z) noexcept {
     return std::isfinite(z) && z != 0.0f && std::abs(z - std::round(z)) < 0.005f;
+}
+bool waypoint_on_map_icon(float z) {
+    const auto icon = read_waypoint_icon();
+    char details[192];
+    if (icon.known) {
+        if (!icon.hash) return false;
+        std::snprintf(details, sizeof(details),
+            "Waypoint is on a map icon (hash 0x%08X, blip kind 0x%X); landing short so the game keeps it.",
+            icon.hash, icon.kind);
+        gta6master_log::write(details);
+        return true;
+    }
+    const bool on_icon = waypoint_height_looks_like_icon(z);
+    std::snprintf(details, sizeof(details),
+        "Waypoint state unreadable; height %.2f %s like a map icon.", z, on_icon ? "looks" : "does not look");
+    gta6master_log::write(details);
+    return on_icon;
 }
 std::atomic<bool> g_wanted_refresh_pending{};
 std::mutex g_wanted_level_mutex;
@@ -917,6 +970,101 @@ bool queue_action(Text queued_status, std::function<Text()> action) {
     return true;
 }
 
+// Game script thread only.
+void tick_auto_waypoint() {
+    if (g_auto_waypoint_reset_requested.exchange(false, std::memory_order_acq_rel)) {
+        g_auto_waypoint_last_check = 0;
+        g_auto_waypoint_last_target.reset();
+        g_auto_waypoint_attempt.reset();
+    }
+    if (!g_auto_waypoint_enabled.load(std::memory_order_acquire) || !waypoint_teleport_available() ||
+        trainer_features::teleport_busy() || g_player_action_pending.load(std::memory_order_acquire)) return;
+    const auto now = GetTickCount64();
+
+    // The queued teleport has finished (or never started): keep the marker, or plan a retry.
+    if (g_auto_waypoint_attempt && g_auto_waypoint_attempt->waiting) {
+        auto& attempt = *g_auto_waypoint_attempt;
+        attempt.waiting = false;
+        const bool started = trainer_features::teleport_finish_count() != attempt.finish_count;
+        const auto result = trainer_features::last_teleport_result();
+        const bool retry = !started || result == Text::TeleportTimedOut;
+        char details[256];
+        if (!retry) {
+            g_auto_waypoint_last_target = attempt.target;
+            g_auto_waypoint_attempt.reset();
+        } else if (attempt.attempts >= kAutoWaypointAttempts) {
+            std::snprintf(details, sizeof(details),
+                "Auto waypoint: giving up on the marker at (%.2f, %.2f) after %u attempts (last: %s).",
+                attempt.target.x, attempt.target.y, attempt.attempts,
+                started ? i18n::utf8(i18n::Language::English, result) : "teleport did not start");
+            gta6master_log::write(details);
+            g_auto_waypoint_last_target = attempt.target;
+            g_auto_waypoint_attempt.reset();
+        } else {
+            attempt.retry_at = now + kAutoWaypointRetryDelay;
+            std::snprintf(details, sizeof(details),
+                "Auto waypoint: teleport to (%.2f, %.2f) did not arrive (%s); retrying (attempt %u of %u).",
+                attempt.target.x, attempt.target.y,
+                started ? i18n::utf8(i18n::Language::English, result) : "teleport did not start",
+                attempt.attempts + 1, kAutoWaypointAttempts);
+            gta6master_log::write(details);
+        }
+    }
+
+    if (g_auto_waypoint_last_check && now - g_auto_waypoint_last_check < 100) return;
+    g_auto_waypoint_last_check = now;
+    if (!native_invoker::invoke<bool>(kIsWaypointActive)) {
+        g_auto_waypoint_attempt.reset();
+        return;
+    }
+    const auto waypoint = native_invoker::invoke<NativeVector3>(kGetWaypointCoords);
+    if (!std::isfinite(waypoint.x) || !std::isfinite(waypoint.y) || !std::isfinite(waypoint.z) ||
+        (waypoint.x == 0.0f && waypoint.y == 0.0f)) return;
+    const Position target{waypoint.x, waypoint.y, waypoint.z};
+    const auto moved_from = [&target](const Position& other) {
+        return std::hypot(target.x - other.x, target.y - other.y) >= 2.0f;
+    };
+    // A new marker replaces a pending retry.
+    if (g_auto_waypoint_attempt && moved_from(g_auto_waypoint_attempt->target)) g_auto_waypoint_attempt.reset();
+    const bool retrying = g_auto_waypoint_attempt.has_value();
+    if (retrying) {
+        if (now < g_auto_waypoint_attempt->retry_at) return;
+    } else if (g_auto_waypoint_last_target && !moved_from(*g_auto_waypoint_last_target)) {
+        return;
+    }
+
+    // The game can report a shifted marker when the player walks into a building at the waypoint.
+    // Treat a marker near the player as already reached; teleporting again would throw the player
+    // back out (to the street or roof) in a loop.
+    const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
+    const auto player = ped.IsValid() ?
+        native_invoker::invoke<NativeVector3>(kGetEntityCoords, ped, true) : NativeVector3{};
+    const bool player_known = ped.IsValid() && std::isfinite(player.x) && std::isfinite(player.y);
+    const float distance = player_known ? std::hypot(target.x - player.x, target.y - player.y) : -1.0f;
+    const bool arrived = player_known && distance < kAutoWaypointArrivedRadius;
+    if (!retrying) {
+        char details[256];
+        std::snprintf(details, sizeof(details),
+            "Auto waypoint: marker at (%.2f, %.2f, %.2f), previous %s(%.2f, %.2f), player %.1f m away; %s.",
+            target.x, target.y, target.z, g_auto_waypoint_last_target ? "" : "none ",
+            g_auto_waypoint_last_target ? g_auto_waypoint_last_target->x : 0.0f,
+            g_auto_waypoint_last_target ? g_auto_waypoint_last_target->y : 0.0f, distance,
+            arrived ? "player is already there, not teleporting" : "teleporting");
+        gta6master_log::write(details);
+    }
+    if (arrived) {
+        g_auto_waypoint_last_target = target;
+        g_auto_waypoint_attempt.reset();
+        return;
+    }
+    const auto finish_count = trainer_features::teleport_finish_count();
+    if (!teleport_to_waypoint()) return; // Not queued; the next check tries again.
+    if (!g_auto_waypoint_attempt) g_auto_waypoint_attempt = AutoWaypointAttempt{target};
+    g_auto_waypoint_attempt->finish_count = finish_count;
+    ++g_auto_waypoint_attempt->attempts;
+    g_auto_waypoint_attempt->waiting = true;
+}
+
 void tick() {
     world_features::tick();
     vehicle_spawn::tick();
@@ -928,48 +1076,7 @@ void tick() {
     ride_skip::tick();
     trainer_features::tick();
     tick_shooting_modifiers();
-    if (g_auto_waypoint_reset_requested.exchange(false, std::memory_order_acq_rel)) {
-        g_auto_waypoint_last_check = 0;
-        g_auto_waypoint_last_target.reset();
-    }
-    if (g_auto_waypoint_enabled.load(std::memory_order_acquire) && waypoint_teleport_available() &&
-        !trainer_features::teleport_busy()) {
-        const auto now = GetTickCount64();
-        if (!g_auto_waypoint_last_check || now - g_auto_waypoint_last_check >= 100) {
-            g_auto_waypoint_last_check = now;
-            if (native_invoker::invoke<bool>(kIsWaypointActive)) {
-                const auto waypoint = native_invoker::invoke<NativeVector3>(kGetWaypointCoords);
-                if (std::isfinite(waypoint.x) && std::isfinite(waypoint.y) && std::isfinite(waypoint.z) &&
-                    (waypoint.x != 0.0f || waypoint.y != 0.0f)) {
-                    const Position target{waypoint.x, waypoint.y, waypoint.z};
-                    const bool changed = !g_auto_waypoint_last_target ||
-                        std::hypot(target.x - g_auto_waypoint_last_target->x,
-                            target.y - g_auto_waypoint_last_target->y) >= 2.0f;
-                    if (changed) {
-                        // The game can report a shifted marker when the player walks into a building at
-                        // the waypoint. Treat a marker near the player as already reached; teleporting
-                        // again would throw the player back out (to the street or roof) in a loop.
-                        const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
-                        const auto player = ped.IsValid() ?
-                            native_invoker::invoke<NativeVector3>(kGetEntityCoords, ped, true) : NativeVector3{};
-                        const bool player_known = ped.IsValid() && std::isfinite(player.x) && std::isfinite(player.y);
-                        const float distance = player_known ?
-                            std::hypot(target.x - player.x, target.y - player.y) : -1.0f;
-                        const bool arrived = player_known && distance < kAutoWaypointArrivedRadius;
-                        char details[256];
-                        std::snprintf(details, sizeof(details),
-                            "Auto waypoint: marker at (%.2f, %.2f, %.2f), previous %s(%.2f, %.2f), player %.1f m away; %s.",
-                            target.x, target.y, target.z, g_auto_waypoint_last_target ? "" : "none ",
-                            g_auto_waypoint_last_target ? g_auto_waypoint_last_target->x : 0.0f,
-                            g_auto_waypoint_last_target ? g_auto_waypoint_last_target->y : 0.0f, distance,
-                            arrived ? "player is already there, not teleporting" : "teleporting");
-                        gta6master_log::write(details);
-                        if (arrived || teleport_to_waypoint()) g_auto_waypoint_last_target = target;
-                    }
-                }
-            }
-        }
-    }
+    tick_auto_waypoint();
     tick_weapon_acquisition();
     tick_weapon_collection_scan();
     tick_vehicle_burnout();

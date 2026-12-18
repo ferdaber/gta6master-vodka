@@ -4,6 +4,11 @@
 
 适用于 Windows x64 的 GTA VI 单机修改器，配合 [vodka](https://github.com/skuza-oss/vodka)（larp）和 [VIctory](https://github.com/Marvisak/VIctory) runner 使用，目标游戏版本为 Scarlett `1.0.2.1`。本项目 fork 自 [oakboat/gta6master](https://github.com/oakboat/gta6master)，并针对 vodka 做了适配。
 
+<p align="center">
+  <img src="images/menu-favorites.png" alt="收藏" width="49%">
+  <img src="images/menu-vehicle.png" alt="载具" width="49%">
+</p>
+
 ## 快速开始
 
 1. 启动 `vodka.exe` 并进入单机剧情。

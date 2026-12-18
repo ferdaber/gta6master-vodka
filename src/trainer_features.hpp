@@ -57,5 +57,9 @@ void set_water_avoidance_disabled(bool disabled) noexcept;
 bool water_avoidance_disabled() noexcept;
 void set_street_finding_disabled(bool disabled) noexcept;
 bool street_finding_disabled() noexcept;
+// Counts finished teleports (any result) and keeps the latest result, so a caller can tell whether
+// the teleport it started arrived, timed out or was cancelled. Game script thread only.
+std::uint32_t teleport_finish_count() noexcept;
+i18n::Text last_teleport_result() noexcept;
 
 } // namespace trainer_features

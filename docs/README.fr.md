@@ -4,6 +4,11 @@
 
 Un trainer solo pour GTA VI sous Windows x64, qui fonctionne avec les runners [vodka](https://github.com/skuza-oss/vodka) (larp) et [VIctory](https://github.com/Marvisak/VIctory). Il cible le build Scarlett `1.0.2.1`. C’est un fork de [oakboat/gta6master](https://github.com/oakboat/gta6master), adapté à vodka.
 
+<p align="center">
+  <img src="images/menu-favorites.png" alt="Favoris" width="49%">
+  <img src="images/menu-vehicle.png" alt="Véhicule" width="49%">
+</p>
+
 ## Démarrage rapide
 
 1. Lancez `vodka.exe` et chargez le mode Histoire.
