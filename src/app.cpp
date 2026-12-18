@@ -570,10 +570,11 @@ int wanted_stars(const char* id, std::optional<int> level, int count, bool enabl
         const bool hovered = ImGui::IsItemHovered() || ImGui::IsItemFocused();
         const bool filled = level && star <= *level;
         const auto min = ImGui::GetItemRectMin();
-        const ImVec4 color = hovered ? ui_style::kAccent :
+        ImVec4 color = hovered ? ui_style::kAccent :
             filled ? ImVec4(0.91f, 0.94f, 0.98f, 1.0f) : ui_style::kBorderStrong;
+        if (!enabled) color.w *= 0.5f;
         draw_star(ImGui::GetWindowDrawList(), ImVec2(min.x + size * 0.5f, min.y + size * 0.5f), size * 0.45f,
-            filled, ImGui::GetColorU32(color, enabled ? 1.0f : 0.5f));
+            filled, ImGui::GetColorU32(color));
     }
     ImGui::EndDisabled();
     ImGui::PopID();
