@@ -8,6 +8,7 @@
 #include "player_progress.hpp"
 #include "process_memory.hpp"
 #include "ride_skip.hpp"
+#include "scooter_bros.hpp"
 #include "saved_locations.hpp"
 #include "trainer_features.hpp"
 #include "ui_style.hpp"
@@ -1147,6 +1148,7 @@ constexpr TrainerOption kTrainerOptions[]{
         [] { return fitness_features::toggle_enabled(fitness_features::Toggle::DisableCardioCooldown); },
         [](bool value) { return fitness_features::set_toggle(fitness_features::Toggle::DisableCardioCooldown, value); }},
     {"auto_skip_journey", ride_skip::available, ride_skip::enabled, ride_skip::set_enabled},
+    {"scooter_bros_premium", scooter_bros::available, scooter_bros::enabled, scooter_bros::set_enabled},
 };
 
 const TrainerOption* find_trainer_option(lua_State* state, int index) {
