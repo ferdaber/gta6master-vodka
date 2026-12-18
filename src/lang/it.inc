@@ -874,3 +874,5 @@ TRANSLATION(ControllerShortcutHelp, "La croce direzionale si muove nel menu, A s
 TRANSLATION(ScooterBrosCredits, "Crediti Scooter Bros illimitati")
 TRANSLATION(ScooterBrosCreditsHelp, "Se attivo, sblocca Scooter Bros Premium per quel salvataggio")
 TRANSLATION(ScooterBrosPremiumUnlocked, "Scooter Bros Premium sbloccato.")
+TRANSLATION(TrayShowLoader, "Mostra il loader")
+TRANSLATION(TrayCloseLoader, "Chiudi il loader (scarica il trainer)")

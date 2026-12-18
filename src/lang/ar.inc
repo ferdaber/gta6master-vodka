@@ -874,3 +874,5 @@ TRANSLATION(ControllerShortcutHelp, "تتنقل لوحة الاتجاهات في
 TRANSLATION(ScooterBrosCredits, "رصيد Scooter Bros غير محدود")
 TRANSLATION(ScooterBrosCreditsHelp, "عند التفعيل، يفتح Scooter Bros Premium لملف الحفظ هذا")
 TRANSLATION(ScooterBrosPremiumUnlocked, "تم فتح Scooter Bros Premium.")
+TRANSLATION(TrayShowLoader, "إظهار المُحمِّل")
+TRANSLATION(TrayCloseLoader, "إغلاق المُحمِّل (يُلغي تحميل المدرب)")

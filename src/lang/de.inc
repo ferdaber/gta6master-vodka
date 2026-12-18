@@ -876,3 +876,5 @@ TRANSLATION(ControllerShortcutHelp, "Das Steuerkreuz bewegt durch das Menü, A w
 TRANSLATION(ScooterBrosCredits, "Unbegrenzte Scooter-Bros-Credits")
 TRANSLATION(ScooterBrosCreditsHelp, "Schaltet beim Aktivieren Scooter Bros Premium für diesen Spielstand frei")
 TRANSLATION(ScooterBrosPremiumUnlocked, "Scooter Bros Premium freigeschaltet.")
+TRANSLATION(TrayShowLoader, "Loader anzeigen")
+TRANSLATION(TrayCloseLoader, "Loader schließen (entlädt den Trainer)")
