@@ -274,7 +274,8 @@ struct FilterOps {
 // one active-cheat slot (manager VM +72); a check in the game's event code passes only when the
 // slot holds the cheat's ID. The trainer runs the cheat's own handler through script_call and then
 // writes the ID to the slot itself, which applies no save penalty. Never call f_09c10e or
-// f_09c959: they apply the penalty. At most one of the four can be on.
+// f_09c959: they apply the penalty. One holds the slot; Exploding Bottles (+76 patch) and Vehicle
+// Force beside Attack Force (force pair patch) are the exceptions, further down.
 // ---------------------------------------------------------------------------------------------
 enum class SlotCheat : std::uint8_t { None, AttackForce, VehicleForce, ExplodingBalls, ExplodingBottles };
 inline constexpr std::size_t kSlotCheatCount = 4;
@@ -634,6 +635,647 @@ constexpr void autostart_slot_filter(const bool* is_slot, bool* keep, std::size_
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Exploding Bottles beside one of the other three (report section 5 and "Bottles beside another
+// cheat"). The Bottles effect has exactly one gate: in f_0675fb, at code offset 0x6762F,
+// `ldthis.i32 +72` (bytes 89 82 ED) reads the slot and compares it with the Bottles ID. Changing the
+// operand byte to 0x79 makes it read VM +76 (object +0x54), an alignment gap of the manager that no
+// script code uses. The trainer then writes the Bottles ID to +76 and leaves the slot to the others.
+// Its handler f_041c70 is empty, so nothing else is needed. The byte is put back as soon as Bottles
+// is off, so the game's own Bottles combination works whenever the trainer's Bottles is not on.
+// ---------------------------------------------------------------------------------------------
+inline constexpr std::size_t kManagerBottlesFieldOffset = 8 + 76;  // u32: the ID our Bottles check reads
+inline constexpr std::uintptr_t kProgramCodeOffset = 0xE8;        // program: u64 loaded code base
+inline constexpr std::uintptr_t kProgramCodeSizeOffset = 0xF8;    // program: u32 code size
+inline constexpr std::uint32_t kBottlesCheckOffset = 0x6762Fu;    // `ldthis.i32 +72` in f_0675fb
+inline constexpr std::uint32_t kBottlesPatchOffset = kBottlesCheckOffset + 2;  // its operand byte
+inline constexpr std::uint8_t kBottlesOpcode0 = 0x89;
+inline constexpr std::uint8_t kBottlesOpcode1 = 0x82;
+inline constexpr std::uint8_t kBottlesByteOriginal = 0xED;        // operand +72 (the slot)
+inline constexpr std::uint8_t kBottlesBytePatched = 0x79;         // operand +76
+// The code around the check (offsets 0x67612..0x67636 of c3607fd5, from the game files): ldarg.0,
+// push Bottles ID, call f_042c5a, brfalse, push 0, br, push Bottles ID, ldthis.i32 +72, ceq, brfalse.
+// The patch byte may be either value; every other byte must match before anything is written.
+inline constexpr std::uint32_t kBottlesWindowOffset = 0x67612u;
+inline constexpr std::array<std::uint8_t, 37> kBottlesWindow{
+    0x7A, 0x08, 0xF6, 0xC2, 0x50, 0x80, 0x45, 0xBF, 0xB1, 0xB3, 0x85, 0x16, 0xFB, 0x22, 0xC1, 0x20, 0xA6, 0xDB, 0xDD,
+    0x0B, 0x69, 0x19, 0x39, 0xF6, 0xC2, 0x50, 0x80, 0x45, 0xBF, 0x89, 0x82, 0xED, 0xE5, 0xD3, 0x20, 0xA6, 0x26,
+};
+inline constexpr std::size_t kBottlesWindowPatchIndex = kBottlesPatchOffset - kBottlesWindowOffset;
+static_assert(kBottlesWindowPatchIndex == 31);
+static_assert(kBottlesWindow[kBottlesWindowPatchIndex - 2] == kBottlesOpcode0 &&
+              kBottlesWindow[kBottlesWindowPatchIndex - 1] == kBottlesOpcode1 &&
+              kBottlesWindow[kBottlesWindowPatchIndex] == kBottlesByteOriginal);
+
+// The VM decodes an operand byte b as ((b ^ 0x85) * 0x6D) & 0xFF (first operand byte, REFERENCE
+// section 1). Kept here so the tests can prove that ED is +72 and 79 is +76.
+[[nodiscard]] constexpr std::uint8_t decode_first_operand(std::uint8_t raw) noexcept {
+    return static_cast<std::uint8_t>(((raw ^ 0x85u) * 0x6Du) & 0xFFu);
+}
+
+enum class PatchSite : std::uint8_t {
+    Original,  // 89 82 ED: reads the slot
+    Patched,   // 89 82 79: reads +76
+    Foreign,   // anything else: never written
+};
+// The three bytes of the instruction at kBottlesCheckOffset.
+[[nodiscard]] constexpr PatchSite classify_patch_site(std::uint8_t b0, std::uint8_t b1, std::uint8_t b2) noexcept {
+    if (b0 != kBottlesOpcode0 || b1 != kBottlesOpcode1) return PatchSite::Foreign;
+    if (b2 == kBottlesByteOriginal) return PatchSite::Original;
+    if (b2 == kBottlesBytePatched) return PatchSite::Patched;
+    return PatchSite::Foreign;
+}
+// The window read from the loaded code: every byte equals the game file's, except the patch byte,
+// which must be ED or 79.
+[[nodiscard]] constexpr bool bottles_window_matches(const std::uint8_t* window, std::size_t size) noexcept {
+    if (!window || size != kBottlesWindow.size()) return false;
+    for (std::size_t i = 0; i < size; ++i) {
+        if (i == kBottlesWindowPatchIndex) {
+            if (window[i] != kBottlesByteOriginal && window[i] != kBottlesBytePatched) return false;
+        } else if (window[i] != kBottlesWindow[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+enum class PatchStep : std::uint8_t { Keep, Apply, Restore, Refuse };
+[[nodiscard]] constexpr PatchStep patch_step(PatchSite site, bool want_patched) noexcept {
+    if (site == PatchSite::Foreign) return PatchStep::Refuse;
+    if (want_patched) return site == PatchSite::Original ? PatchStep::Apply : PatchStep::Keep;
+    return site == PatchSite::Patched ? PatchStep::Restore : PatchStep::Keep;
+}
+
+// +76 may only be used while it holds 0 or our ID; anything else means some code we do not know
+// uses it, and the trainer never touches it.
+[[nodiscard]] constexpr bool bottles_field_usable(std::uint32_t value) noexcept {
+    return value == 0 || value == kExplodingBottlesId;
+}
+// What +76 should hold: the ID only while Bottles is wanted, the cheat system is active, the game
+// has not suspended cheats and the check reads +76. Everything else is 0, which makes the check fail.
+[[nodiscard]] constexpr std::uint32_t bottles_field_target(bool wanted, bool active, bool suspended,
+                                                           bool patched) noexcept {
+    return wanted && active && !suspended && patched ? kExplodingBottlesId : 0u;
+}
+// Suspended as the game means it: flag 0x20, or static 0x220 when the statics resolve.
+[[nodiscard]] constexpr bool cheats_suspended(std::uint32_t flags, bool statics_ok, std::uint8_t static_suspended) noexcept {
+    return (flags & kManagerSuspendedBit) != 0 || (statics_ok && static_suspended != 0);
+}
+
+// Page protection for the one code byte (Windows PAGE_* and MEM_COMMIT values, so the header does
+// not need <Windows.h>). Writable pages are written directly; read-only ones are made writable for
+// the write and restored right after; anything else is refused.
+inline constexpr std::uint32_t kMemCommit = 0x1000;
+inline constexpr std::uint32_t kPageNoAccess = 0x01, kPageReadOnly = 0x02, kPageReadWrite = 0x04,
+    kPageWriteCopy = 0x08, kPageExecute = 0x10, kPageExecuteRead = 0x20, kPageExecuteReadWrite = 0x40,
+    kPageExecuteWriteCopy = 0x80, kPageGuard = 0x100;
+enum class ProtectPlan : std::uint8_t { Direct, Change, Refuse };
+struct ProtectDecision {
+    ProtectPlan plan{ProtectPlan::Refuse};
+    std::uint32_t temporary{};  // Change: the protection to set for the write
+};
+[[nodiscard]] constexpr ProtectDecision code_protect_plan(std::uint32_t state, std::uint32_t protect) noexcept {
+    if (state != kMemCommit || (protect & kPageGuard) != 0) return {};
+    switch (protect & 0xFFu) {
+    case kPageReadWrite:
+    case kPageWriteCopy:
+    case kPageExecuteReadWrite:
+    case kPageExecuteWriteCopy:
+        return {ProtectPlan::Direct, 0};
+    case kPageReadOnly: return {ProtectPlan::Change, kPageReadWrite};
+    case kPageExecuteRead: return {ProtectPlan::Change, kPageExecuteReadWrite};
+    default: return {};
+    }
+}
+
+enum class StackRefusal : std::uint8_t {
+    None,
+    NoManager,       // transient: the manager is not valid
+    Inactive,        // transient: the cheat system is not active (the caller activates it first)
+    Suspended,       // transient: switching on is refused while the game has cheats suspended
+    CodeUnreadable,  // permanent: the program's code could not be read
+    ProgramMismatch, // permanent: the program is not c3607fd5
+    CodeMismatch,    // permanent: the code around the check is not the game file's
+    SiteForeign,     // permanent: the instruction is neither 89 82 ED nor 89 82 79
+    FieldForeign,    // permanent: +76 holds something other than 0 or our ID
+    CodeWritesOff,   // permanent: a protection restore failed earlier, no more code writes this session
+};
+// Permanent refusals switch Bottles back to the single slot (today's behaviour) for the session.
+[[nodiscard]] constexpr bool stack_refusal_permanent(StackRefusal refusal) noexcept {
+    return refusal == StackRefusal::CodeUnreadable || refusal == StackRefusal::ProgramMismatch ||
+        refusal == StackRefusal::CodeMismatch || refusal == StackRefusal::SiteForeign ||
+        refusal == StackRefusal::FieldForeign || refusal == StackRefusal::CodeWritesOff;
+}
+[[nodiscard]] constexpr const char* describe(StackRefusal refusal) noexcept {
+    switch (refusal) {
+    case StackRefusal::None: return "none";
+    case StackRefusal::NoManager: return "the cheat manager is not available";
+    case StackRefusal::Inactive: return "the cheat system is not active";
+    case StackRefusal::Suspended: return "the game has paused cheats (mission)";
+    case StackRefusal::CodeUnreadable: return "the cheats program's code could not be read";
+    case StackRefusal::ProgramMismatch: return "the program is not c3607fd5";
+    case StackRefusal::CodeMismatch: return "the code around the Bottles check is not the expected code";
+    case StackRefusal::SiteForeign: return "the Bottles check instruction is neither 89 82 ED nor 89 82 79";
+    case StackRefusal::FieldForeign: return "manager VM +76 holds a value that is neither 0 nor the Bottles ID";
+    case StackRefusal::CodeWritesOff: return "code writes are off for this session (a page protection could not be restored)";
+    }
+    return "?";
+}
+
+// Everything one look at the game found, read with guarded reads (inside the VM lock for a round).
+struct StackInput {
+    bool wanted{};             // false to switch off (and at the trainer's close)
+    bool first_on{};           // switching on now (not yet ours): suspension refuses
+    bool manager_valid{};
+    std::uint32_t flags{};
+    std::uint32_t field{};     // manager VM +76
+    bool code_read{};          // program hash, code base, size and window were all read
+    std::uint32_t program_hash{};
+    std::uint32_t code_size{};
+    std::array<std::uint8_t, kBottlesWindow.size()> window{};
+    bool statics_ok{};
+    std::uint8_t static_suspended{};
+    bool code_writes_allowed{true};  // false after a failed protection restore
+};
+struct StackPlan {
+    StackRefusal refusal{StackRefusal::None};
+    bool code_ok{};                    // the code around the check is exactly the expected code
+    PatchSite site{PatchSite::Foreign};
+    PatchStep patch{PatchStep::Keep};  // Apply or Restore: write the byte; Keep: leave it
+    bool suspended{};
+    bool write_field{};
+    std::uint32_t field_value{};
+    [[nodiscard]] constexpr bool writes() const noexcept {
+        return write_field || patch == PatchStep::Apply || patch == PatchStep::Restore;
+    }
+};
+// The decision of one round. Switching on refuses unless every check passes; switching off still
+// does what is safe when a check fails: +76 goes to 0 when it holds our ID, and the byte is put back
+// only when the code around it is exactly the expected code.
+[[nodiscard]] constexpr StackPlan plan_stack_round(const StackInput& in) noexcept {
+    StackPlan p;
+    p.suspended = in.manager_valid && cheats_suspended(in.flags, in.statics_ok, in.static_suspended);
+    const bool code_ok = in.code_read && in.program_hash == kCheatsProgramHash &&
+        in.code_size >= kBottlesWindowOffset + kBottlesWindow.size() &&
+        bottles_window_matches(in.window.data(), in.window.size());
+    p.code_ok = code_ok;
+    if (code_ok) {
+        const auto i = kBottlesWindowPatchIndex;
+        p.site = classify_patch_site(in.window[i - 2], in.window[i - 1], in.window[i]);
+    }
+    StackRefusal code_refusal = StackRefusal::None;
+    if (!in.code_read) code_refusal = StackRefusal::CodeUnreadable;
+    else if (in.program_hash != kCheatsProgramHash) code_refusal = StackRefusal::ProgramMismatch;
+    else if (!code_ok) code_refusal = StackRefusal::CodeMismatch;
+    else if (p.site == PatchSite::Foreign) code_refusal = StackRefusal::SiteForeign;
+    const bool field_ok = in.manager_valid && bottles_field_usable(in.field);
+
+    if (!in.wanted) {
+        // Off: put the byte back first, then clear +76 (inside one locked round both happen).
+        p.patch = code_refusal == StackRefusal::None ? patch_step(p.site, false) : PatchStep::Keep;
+        if (p.patch == PatchStep::Restore && !in.code_writes_allowed) p.patch = PatchStep::Keep;
+        if (in.manager_valid && !bottles_field_usable(in.field)) p.refusal = StackRefusal::FieldForeign;
+        else p.refusal = code_refusal;
+        p.write_field = field_ok && in.field != 0;
+        p.field_value = 0;
+        return p;
+    }
+    if (!in.manager_valid) { p.refusal = StackRefusal::NoManager; return p; }
+    if (!field_ok) { p.refusal = StackRefusal::FieldForeign; return p; }
+    if (code_refusal != StackRefusal::None) { p.refusal = code_refusal; return p; }
+    if (!cheat_system_active(in.flags)) { p.refusal = StackRefusal::Inactive; return p; }
+    if (in.first_on && p.suspended) { p.refusal = StackRefusal::Suspended; return p; }
+    p.patch = patch_step(p.site, true);
+    if (p.patch == PatchStep::Apply && !in.code_writes_allowed) {
+        p.patch = PatchStep::Keep;
+        p.refusal = StackRefusal::CodeWritesOff;
+        return p;
+    }
+    const auto target = bottles_field_target(true, true, p.suspended, true);
+    p.write_field = in.field != target;
+    p.field_value = target;
+    return p;
+}
+
+// What the reads after a round (or a plain look) show about the effect. The byte only counts when
+// the code around it is exactly the expected code; +76 only when the manager was validated.
+struct BottlesEvidence {
+    bool code_ok{};
+    bool byte_read{};
+    std::uint8_t byte{};
+    bool field_read{};
+    std::uint32_t field{};
+};
+// The effect is certainly on: the check reads +76 and +76 holds our ID.
+[[nodiscard]] constexpr bool bottles_effect_live(const BottlesEvidence& e) noexcept {
+    return e.code_ok && e.byte_read && e.byte == kBottlesBytePatched && e.field_read && e.field == kExplodingBottlesId;
+}
+// Switching off is confirmed only by a read: the byte reads ED again (the check reads the slot), or
+// +76 reads something other than our ID (the check fails). Nothing read is not done: retry later.
+[[nodiscard]] constexpr bool bottles_off_confirmed(const BottlesEvidence& e) noexcept {
+    return (e.code_ok && e.byte_read && e.byte == kBottlesByteOriginal) ||
+        (e.field_read && e.field != kExplodingBottlesId);
+}
+// A round counts as clean only when a page protection it changed was restored.
+[[nodiscard]] constexpr bool bottles_off_done(const BottlesEvidence& after, bool protection_changed,
+                                              bool protection_restored) noexcept {
+    return bottles_off_confirmed(after) && (!protection_changed || protection_restored);
+}
+// Can a cleanup round run at all? It needs script_call (the VM lock), and either code writes (to put
+// the byte back) or the manager (to clear +76).
+[[nodiscard]] constexpr bool bottles_cleanup_possible(bool script_call_usable, bool code_writes_allowed,
+                                                      bool manager_valid) noexcept {
+    return script_call_usable && (code_writes_allowed || manager_valid);
+}
+// The box stays ticked, with a status line, while Bottles is known to be on and cannot be switched
+// off (the game's own combination cannot switch it off either: it only clears the slot).
+[[nodiscard]] constexpr bool bottles_shown_stuck(const BottlesEvidence& now, bool cleanup_possible) noexcept {
+    return bottles_effect_live(now) && !cleanup_possible;
+}
+
+// What to do with a refusal. Reads taken outside the VM lock are only a reason to look again inside
+// a locked round; a permanent refusal found there switches Bottles to the slot when none of the
+// other three is wanted or on, otherwise it unticks Bottles with a message.
+enum class FallbackAction : std::uint8_t { None, RecheckLocked, ToSlot, Untick };
+// Unreadable code is permanent only when it lasts: a script reload can make it unreadable for a moment.
+inline constexpr std::uint64_t kCodeUnreadablePermanentMs = 30000;
+[[nodiscard]] constexpr bool code_unreadable_long(std::uint64_t since, std::uint64_t now) noexcept {
+    return since != 0 && now >= since && now - since >= kCodeUnreadablePermanentMs;
+}
+// Tracks since when the code has been unreadable (0 = it was read). `now` 0 counts as 1.
+[[nodiscard]] constexpr std::uint64_t track_code_unreadable(std::uint64_t since, bool code_read, std::uint64_t now) noexcept {
+    if (code_read) return 0;
+    return since ? since : (now ? now : 1);
+}
+[[nodiscard]] constexpr FallbackAction bottles_fallback_action(StackRefusal refusal, bool inside_lock,
+                                                               bool other_slot_cheat_on, bool unreadable_long = true) noexcept {
+    if (!stack_refusal_permanent(refusal)) return FallbackAction::None;
+    if (refusal == StackRefusal::CodeUnreadable && !unreadable_long) return FallbackAction::None;  // retried
+    if (!inside_lock) return FallbackAction::RecheckLocked;
+    return other_slot_cheat_on ? FallbackAction::Untick : FallbackAction::ToSlot;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Attack Force and Vehicle Force together (report section 9). Both cheats use the same worker
+// f_07306d(manager, enable, id); its shared part (config flag 1033, the collision flag, the no-op
+// tick, dictionary +160, queue +168, object +484) does not depend on the ID. Vehicle Force's own
+// part is only +180 (the player's vehicle) and two Natives, which its "entered a vehicle" event
+// f_068025 also does. So "both" is Attack Force switched on the normal way (slot = AF) plus the
+// three Vehicle Force checks made to pass while the slot holds AF: in f_0679fb (collision, throws
+// the other entity), f_068025 (entered a vehicle) and f_068308 (left a vehicle), the constant of
+// `push.i32 VF; ldthis.i32 +72; ceq` is changed from the VF ID to the AF ID (4 operand bytes each).
+// Vehicle Force's code reads only +180 and the event; Attack Force's reads +160, +168 and +196.
+// The patch is removed as soon as the pair ends (or the game suspends cheats), and +180 is zeroed
+// then, as Vehicle Force's own off does. Vehicle Force's part starts at the next vehicle entry.
+// ---------------------------------------------------------------------------------------------
+inline constexpr std::size_t kManagerVehicleOffset = 8 + 180;  // Entity (16 bytes): Vehicle Force's vehicle
+inline constexpr std::size_t kManagerVehicleSize = 16;
+inline constexpr std::size_t kForceSiteCount = 3;
+inline constexpr std::size_t kForcePatchSize = 4;
+inline constexpr std::size_t kForceWindowMax = 40;
+// The operand of push.i32 as stored (operand byte i is decoded with key byte i, REFERENCE section 1).
+inline constexpr std::array<std::uint8_t, kForcePatchSize> kForceOperandVf{0x12, 0x8B, 0x69, 0x08};  // 0xE6B6334B
+inline constexpr std::array<std::uint8_t, kForcePatchSize> kForceOperandAf{0x55, 0x6A, 0xE8, 0x0C};  // 0x32A32690
+
+// One check: the code from `ldarg.0` before `push.i32 VF; call f_042c5a` to the `brfalse` after
+// `push.i32 VF; ldthis.i32 +72; ceq` (game files). Only the second push's operand is patched; the
+// first (the argument of f_042c5a, which only says whether an ID is a one-shot cheat) stays VF.
+struct ForceSite {
+    const char* function;
+    std::uint32_t window_offset;
+    std::uint32_t push_offset;  // the `push.i32 VF` that is compared with the slot
+    std::size_t size;
+    std::array<std::uint8_t, kForceWindowMax> window;
+    [[nodiscard]] constexpr std::uint32_t patch_offset() const noexcept { return push_offset + 2; }
+    [[nodiscard]] constexpr std::size_t patch_index() const noexcept { return patch_offset() - window_offset; }
+    [[nodiscard]] constexpr std::uint32_t end() const noexcept { return window_offset + static_cast<std::uint32_t>(size); }
+};
+inline constexpr std::array<ForceSite, kForceSiteCount> kForceSites{{
+    {"f_0679fb (collision)", 0x67A14u, 0x67A2Bu, 37,
+     {0x7A, 0x08, 0xF6, 0xC2, 0x12, 0x8B, 0x69, 0x08, 0xB1, 0xB3, 0x85, 0x16, 0xFB, 0x22, 0xC1, 0x20, 0xA6, 0xDB, 0xDD,
+      0x0B, 0x69, 0x19, 0x39, 0xF6, 0xC2, 0x12, 0x8B, 0x69, 0x08, 0x89, 0x82, 0xED, 0xE5, 0xD3, 0x20, 0xA6, 0x39}},
+    {"f_068025 (entered a vehicle)", 0x6808Au, 0x680A1u, 40,
+     {0x7A, 0x08, 0xF6, 0xC2, 0x12, 0x8B, 0x69, 0x08, 0xB1, 0xB3, 0x85, 0x16, 0xFB, 0x22, 0xC1, 0x20, 0xA6, 0xDB, 0xDD,
+      0x0B, 0x69, 0x19, 0x39, 0xF6, 0xC2, 0x12, 0x8B, 0x69, 0x08, 0x89, 0x82, 0xED, 0xE5, 0xD3, 0xE3, 0x21, 0x7C, 0xF1,
+      0xA7, 0xB6}},
+    {"f_068308 (left a vehicle)", 0x6836Du, 0x68384u, 40,
+     {0x7A, 0x08, 0xF6, 0xC2, 0x12, 0x8B, 0x69, 0x08, 0xB1, 0xB3, 0x85, 0x16, 0xFB, 0x22, 0xC1, 0x20, 0xA6, 0xDB, 0xDD,
+      0x0B, 0x69, 0x19, 0x39, 0xF6, 0xC2, 0x12, 0x8B, 0x69, 0x08, 0x89, 0x82, 0xED, 0xE5, 0xD3, 0xE3, 0x21, 0x9B, 0x94,
+      0xA7, 0xB6}},
+}};
+
+// The VM decodes the 4 operand bytes of push.i32 one by one: ((b ^ key[i]) * 0x6D) & 0xFF, little
+// endian. Kept here so the tests can prove which ID each byte pattern is.
+[[nodiscard]] constexpr std::uint32_t decode_i32_operand(const std::uint8_t* raw) noexcept {
+    constexpr std::uint8_t key[4]{0x85, 0x94, 0xA7, 0xB6};
+    std::uint32_t value = 0;
+    for (int i = 0; i < 4; ++i)
+        value |= static_cast<std::uint32_t>(((raw[i] ^ key[i]) * 0x6Du) & 0xFFu) << (8 * i);
+    return value;
+}
+static_assert(decode_i32_operand(kForceOperandVf.data()) == kVehicleForceId);
+static_assert(decode_i32_operand(kForceOperandAf.data()) == kAttackForceId);
+
+enum class ForceSiteState : std::uint8_t {
+    Original,  // compares the slot with the VF ID
+    Patched,   // compares the slot with the AF ID
+    Foreign,   // any other byte differs: never written
+};
+// A window read from the loaded code: every byte equals the game file's, except the 4 patch bytes,
+// which must be exactly the VF or the AF operand.
+[[nodiscard]] constexpr ForceSiteState classify_force_site(const ForceSite& site, const std::uint8_t* window,
+                                                           std::size_t size) noexcept {
+    if (!window || size != site.size || site.size > kForceWindowMax) return ForceSiteState::Foreign;
+    const auto p = site.patch_index();
+    for (std::size_t i = 0; i < size; ++i)
+        if ((i < p || i >= p + kForcePatchSize) && window[i] != site.window[i]) return ForceSiteState::Foreign;
+    bool vf = true, af = true;
+    for (std::size_t i = 0; i < kForcePatchSize; ++i) {
+        vf = vf && window[p + i] == kForceOperandVf[i];
+        af = af && window[p + i] == kForceOperandAf[i];
+    }
+    return vf ? ForceSiteState::Original : af ? ForceSiteState::Patched : ForceSiteState::Foreign;
+}
+[[nodiscard]] constexpr PatchStep force_patch_step(ForceSiteState site, bool want_patched) noexcept {
+    if (site == ForceSiteState::Foreign) return PatchStep::Refuse;
+    if (want_patched) return site == ForceSiteState::Original ? PatchStep::Apply : PatchStep::Keep;
+    return site == ForceSiteState::Patched ? PatchStep::Restore : PatchStep::Keep;
+}
+
+enum class PairRefusal : std::uint8_t {
+    None,
+    NoManager,       // transient: the manager is not valid
+    Inactive,        // transient: the cheat system is not active
+    Suspended,       // transient: the game has cheats suspended
+    NotAttackForce,  // transient: the slot does not hold Attack Force (it is switched on first)
+    CodeUnreadable,  // permanent: the program's code could not be read
+    ProgramMismatch, // permanent: the program is not c3607fd5
+    CodeMismatch,    // permanent: the code around one of the three checks is not the expected code
+    CodeWritesOff,   // permanent: a protection restore failed earlier, no more code writes this session
+};
+[[nodiscard]] constexpr bool pair_refusal_permanent(PairRefusal refusal) noexcept {
+    return refusal == PairRefusal::CodeUnreadable || refusal == PairRefusal::ProgramMismatch ||
+        refusal == PairRefusal::CodeMismatch || refusal == PairRefusal::CodeWritesOff;
+}
+[[nodiscard]] constexpr const char* describe(PairRefusal refusal) noexcept {
+    switch (refusal) {
+    case PairRefusal::None: return "none";
+    case PairRefusal::NoManager: return "the cheat manager is not available";
+    case PairRefusal::Inactive: return "the cheat system is not active";
+    case PairRefusal::Suspended: return "the game has paused cheats (mission)";
+    case PairRefusal::NotAttackForce: return "the slot does not hold Attack Force";
+    case PairRefusal::CodeUnreadable: return "the cheats program's code could not be read";
+    case PairRefusal::ProgramMismatch: return "the program is not c3607fd5";
+    case PairRefusal::CodeMismatch: return "the code around a Vehicle Force check is not the expected code";
+    case PairRefusal::CodeWritesOff: return "code writes are off for this session (a page protection could not be restored)";
+    }
+    return "?";
+}
+
+// Everything one look found (inside the VM lock for a round). Guarded reads only.
+struct PairInput {
+    bool wanted{};            // false to remove the patch (pair ended, suspension, trainer close)
+    bool manager_valid{};
+    std::uint32_t flags{};
+    std::uint32_t slot{};
+    bool vehicle_read{};      // +180 was read (manager valid)
+    bool vehicle_set{};       // +180 is not all zero
+    bool code_read{};         // program hash, code base, size and the three windows were read
+    std::uint32_t program_hash{};
+    std::uint32_t code_size{};
+    std::array<std::array<std::uint8_t, kForceWindowMax>, kForceSiteCount> windows{};
+    bool statics_ok{};
+    std::uint8_t static_suspended{};
+    bool code_writes_allowed{true};
+};
+struct PairPlan {
+    PairRefusal refusal{PairRefusal::None};
+    bool code_ok{};
+    std::array<ForceSiteState, kForceSiteCount> sites{ForceSiteState::Foreign, ForceSiteState::Foreign,
+                                                      ForceSiteState::Foreign};
+    std::array<PatchStep, kForceSiteCount> steps{PatchStep::Keep, PatchStep::Keep, PatchStep::Keep};
+    bool suspended{};
+    bool clear_vehicle{};     // zero +180 (as Vehicle Force's own off does)
+    [[nodiscard]] constexpr bool writes() const noexcept {
+        for (const auto step : steps)
+            if (step == PatchStep::Apply || step == PatchStep::Restore) return true;
+        return clear_vehicle;
+    }
+};
+[[nodiscard]] constexpr std::uint32_t force_sites_end() noexcept {
+    std::uint32_t end = 0;
+    for (const auto& site : kForceSites) end = site.end() > end ? site.end() : end;
+    return end;
+}
+// The decision of one round. Switching on needs every check: the manager, the exact code at all
+// three sites, the cheat system active, no suspension, and Attack Force in the slot (so its
+// dictionary +160 exists). Switching off puts back every patched site when the code is exactly the
+// expected code, and zeroes +180 unless Vehicle Force itself holds the slot (then +180 is its own).
+[[nodiscard]] constexpr PairPlan plan_pair_round(const PairInput& in) noexcept {
+    PairPlan p;
+    p.suspended = in.manager_valid && cheats_suspended(in.flags, in.statics_ok, in.static_suspended);
+    bool sites_ok = in.code_read;
+    for (std::size_t i = 0; i < kForceSiteCount; ++i) {
+        p.sites[i] = in.code_read ? classify_force_site(kForceSites[i], in.windows[i].data(), kForceSites[i].size)
+                                  : ForceSiteState::Foreign;
+        sites_ok = sites_ok && p.sites[i] != ForceSiteState::Foreign;
+    }
+    const bool program_ok = in.code_read && in.program_hash == kCheatsProgramHash && in.code_size >= force_sites_end();
+    p.code_ok = program_ok && sites_ok;
+    PairRefusal code_refusal = PairRefusal::None;
+    if (!in.code_read) code_refusal = PairRefusal::CodeUnreadable;
+    else if (in.program_hash != kCheatsProgramHash) code_refusal = PairRefusal::ProgramMismatch;
+    else if (!p.code_ok) code_refusal = PairRefusal::CodeMismatch;
+
+    if (!in.wanted) {
+        bool restore_needed = false;
+        for (std::size_t i = 0; i < kForceSiteCount; ++i) {
+            const auto step = p.code_ok ? force_patch_step(p.sites[i], false) : PatchStep::Keep;
+            restore_needed = restore_needed || step == PatchStep::Restore;
+            p.steps[i] = step == PatchStep::Restore && in.code_writes_allowed ? step : PatchStep::Keep;
+        }
+        p.refusal = code_refusal != PairRefusal::None ? code_refusal
+            : restore_needed && !in.code_writes_allowed ? PairRefusal::CodeWritesOff : PairRefusal::None;
+        p.clear_vehicle = in.manager_valid && in.vehicle_read && in.vehicle_set && in.slot != kVehicleForceId;
+        return p;
+    }
+    if (!in.manager_valid) { p.refusal = PairRefusal::NoManager; return p; }
+    if (code_refusal != PairRefusal::None) { p.refusal = code_refusal; return p; }
+    if (!cheat_system_active(in.flags)) { p.refusal = PairRefusal::Inactive; return p; }
+    if (p.suspended) { p.refusal = PairRefusal::Suspended; return p; }
+    if (in.slot != kAttackForceId) { p.refusal = PairRefusal::NotAttackForce; return p; }
+    bool apply = false;
+    for (std::size_t i = 0; i < kForceSiteCount; ++i) {
+        p.steps[i] = force_patch_step(p.sites[i], true);
+        apply = apply || p.steps[i] == PatchStep::Apply;
+    }
+    if (apply && !in.code_writes_allowed) {
+        p.steps = {PatchStep::Keep, PatchStep::Keep, PatchStep::Keep};
+        p.refusal = PairRefusal::CodeWritesOff;
+    }
+    return p;
+}
+
+// What the reads after a round (or a plain look) show.
+struct PairEvidence {
+    bool code_ok{};           // all three windows read and match (patch bytes either value)
+    std::array<ForceSiteState, kForceSiteCount> sites{ForceSiteState::Foreign, ForceSiteState::Foreign,
+                                                      ForceSiteState::Foreign};
+    bool vehicle_read{};
+    bool vehicle_set{};
+    bool slot_read{};
+    std::uint32_t slot{};
+};
+[[nodiscard]] constexpr bool pair_sites_all(const PairEvidence& e, ForceSiteState state) noexcept {
+    if (!e.code_ok) return false;
+    for (const auto site : e.sites)
+        if (site != state) return false;
+    return true;
+}
+// The pair is on: all three checks compare the slot with the AF ID.
+[[nodiscard]] constexpr bool pair_on_done(const PairEvidence& e, bool protection_ok) noexcept {
+    return protection_ok && pair_sites_all(e, ForceSiteState::Patched);
+}
+// The pair is off only when a read shows all three checks compare with the VF ID again (unlike
+// Bottles there is no field that can make them fail: the slot holds AF whenever Attack Force is on),
+// and +180 is zero unless Vehicle Force itself holds the slot. Without a manager only the code counts.
+[[nodiscard]] constexpr bool pair_off_done(const PairEvidence& e, bool protection_ok) noexcept {
+    if (!protection_ok || !pair_sites_all(e, ForceSiteState::Original)) return false;
+    return !e.vehicle_read || !e.vehicle_set || (e.slot_read && e.slot == kVehicleForceId);
+}
+// A permanent refusal read outside the lock is checked again inside it; found there, Vehicle
+// Force is unticked (Attack Force stays) and Attack Force and Vehicle Force exclude each other again.
+enum class PairFallback : std::uint8_t { None, RecheckLocked, Untick };
+[[nodiscard]] constexpr PairFallback pair_fallback_action(PairRefusal refusal, bool inside_lock,
+                                                          bool unreadable_long = true) noexcept {
+    if (!pair_refusal_permanent(refusal)) return PairFallback::None;
+    if (refusal == PairRefusal::CodeUnreadable && !unreadable_long) return PairFallback::None;  // retried
+    return inside_lock ? PairFallback::Untick : PairFallback::RecheckLocked;
+}
+// The 4 operand bytes at one patch site, read on their own (cheap; the full window is checked
+// inside the lock before any write).
+enum class ForceOperand : std::uint8_t { Vf, Af, Other };
+[[nodiscard]] constexpr ForceOperand classify_force_operand(const std::uint8_t* bytes) noexcept {
+    if (!bytes) return ForceOperand::Other;
+    bool vf = true, af = true;
+    for (std::size_t i = 0; i < kForcePatchSize; ++i) {
+        vf = vf && bytes[i] == kForceOperandVf[i];
+        af = af && bytes[i] == kForceOperandAf[i];
+    }
+    return vf ? ForceOperand::Vf : af ? ForceOperand::Af : ForceOperand::Other;
+}
+// Whether the pair may have left something behind after a round or a look (the "touched" state
+// that keeps the cleanup going and closes the gate for Attack Force or Vehicle Force alone):
+// - an AF operand at any site: always (it acts as the patch, whoever wrote it);
+// - an operand that is neither VF nor AF, or code that cannot be read: only when the pair wrote to
+//   this program before or in this round (a half write may be there), and only until the program
+//   is reloaded (its program or code base changed: the patched code is gone);
+// - +180 holding a vehicle while the slot is not VF's: only when the pair was ours.
+// A round that was refused before any write therefore leaves nothing, and the gate stays open.
+struct PairResidue {
+    bool previously_touched{};
+    bool wrote_code{};        // this round attempted a code write (patch or rollback)
+    bool operands_read{};
+    std::array<ForceOperand, kForceSiteCount> operands{ForceOperand::Other, ForceOperand::Other, ForceOperand::Other};
+    bool program_changed{};   // program or code base known now and at the patch, and different
+    bool vehicle_pending{};   // manager valid, +180 set, slot not VF
+};
+[[nodiscard]] constexpr bool pair_touched_after(const PairResidue& r) noexcept {
+    const bool ours = r.previously_touched || r.wrote_code;
+    if (r.operands_read)
+        for (const auto op : r.operands)
+            if (op == ForceOperand::Af) return true;
+    if (ours && r.vehicle_pending) return true;
+    if (!ours || r.program_changed) return false;
+    if (!r.operands_read) return true;
+    for (const auto op : r.operands)
+        if (op == ForceOperand::Other) return true;
+    return false;
+}
+// While the pair is on: a locked round is needed unless the program is the one we patched and all
+// three operands still read AF (a reloaded program shows a new code base or VF operands).
+[[nodiscard]] constexpr bool pair_keep_ok(bool same_program, bool operands_read,
+                                          const std::array<ForceOperand, kForceSiteCount>& operands) noexcept {
+    if (!same_program || !operands_read) return false;
+    for (const auto op : operands)
+        if (op != ForceOperand::Af) return false;
+    return true;
+}
+// Vehicle Force stays shown ticked, with a status line, while the patch is known to act (an AF
+// operand is in place and Attack Force holds the slot) and it cannot be put back (no script_call,
+// or code writes are off for the session).
+[[nodiscard]] constexpr bool pair_shown_stuck(bool af_operand_seen, bool slot_is_af, bool cleanup_possible) noexcept {
+    return af_operand_seen && slot_is_af && !cleanup_possible;
+}
+
+// While the patch may still be in place (`pair_touched`), neither force cheat is switched on alone:
+// Attack Force alone would get Vehicle Force's effects, and Vehicle Force's own checks would
+// compare with AF. Attack Force may go on when the pair is wanted with it (`pair_desired`).
+[[nodiscard]] constexpr bool pair_blocks_slot_on(SlotCheat cheat, bool pair_touched, bool pair_desired) noexcept {
+    if (!pair_touched) return false;
+    if (cheat == SlotCheat::AttackForce) return !pair_desired;
+    return cheat == SlotCheat::VehicleForce;
+}
+// The pair is wanted when the user wants both and Attack Force is ours in the slot (not suspended).
+[[nodiscard]] constexpr bool pair_wanted(bool pair_desired, SlotCheat slot_desired, SlotCheat slot_owned,
+                                         bool slot_suspended) noexcept {
+    return pair_desired && slot_desired == SlotCheat::AttackForce && slot_owned == SlotCheat::AttackForce &&
+        !slot_suspended;
+}
+
+// The menu's wish for the slot: the slot cheat, and whether Vehicle Force runs beside Attack Force
+// (`pair`, only with `cheat` == AttackForce). One tick or untick of a box gives the next wish.
+struct SlotWish {
+    SlotCheat cheat{SlotCheat::None};
+    bool pair{};
+    constexpr bool operator==(const SlotWish&) const = default;
+};
+[[nodiscard]] constexpr SlotWish next_slot_wish(SlotWish now, SlotCheat box, bool value, bool forces_stack) noexcept {
+    const bool af = box == SlotCheat::AttackForce, vf = box == SlotCheat::VehicleForce;
+    const bool both_now = now.cheat == SlotCheat::AttackForce && now.pair;
+    if (value) {
+        if (forces_stack && vf && now.cheat == SlotCheat::AttackForce) return {SlotCheat::AttackForce, true};
+        if (forces_stack && af && now.cheat == SlotCheat::VehicleForce) return {SlotCheat::AttackForce, true};
+        if (af && now.cheat == SlotCheat::AttackForce) return now;
+        return {box, false};
+    }
+    if (both_now && af) return {SlotCheat::VehicleForce, false};
+    if (both_now && vf) return {SlotCheat::AttackForce, false};
+    if (now.cheat == box) return {};
+    return now;
+}
+// Whether the box is ticked for the wish.
+[[nodiscard]] constexpr bool slot_wish_shows(SlotWish wish, SlotCheat box) noexcept {
+    if (box == SlotCheat::None) return false;
+    return wish.cheat == box || (box == SlotCheat::VehicleForce && wish.cheat == SlotCheat::AttackForce && wish.pair);
+}
+
+// The exclusion rule of the four boxes. With the patch available (`bottles_stacks`), Exploding
+// Bottles runs beside any of the other three. With the force pair available (`forces_stack`),
+// Attack Force and Vehicle Force run together; Exploding Balls still excludes both. Without the
+// patches (the fallbacks), the cheats share the slot exactly as before.
+[[nodiscard]] constexpr bool slot_cheat_exclusive(SlotCheat cheat, bool bottles_stacks) noexcept {
+    return cheat != SlotCheat::None && !(bottles_stacks && cheat == SlotCheat::ExplodingBottles);
+}
+[[nodiscard]] constexpr bool slot_cheats_conflict(SlotCheat a, SlotCheat b, bool bottles_stacks,
+                                                  bool forces_stack = false) noexcept {
+    const bool force_pair = (a == SlotCheat::AttackForce && b == SlotCheat::VehicleForce) ||
+        (a == SlotCheat::VehicleForce && b == SlotCheat::AttackForce);
+    return a != b && slot_cheat_exclusive(a, bottles_stacks) && slot_cheat_exclusive(b, bottles_stacks) &&
+        !(forces_stack && force_pair);
+}
+// Favorites autostart: a slot-cheat favorite is started only when no favorite started before it
+// (in favorites order) conflicts with it, so autostart never switches between them. `cheats[i]` is
+// the slot cheat of favorite i (None for other options, which are always kept).
+constexpr void autostart_slot_keep(const SlotCheat* cheats, bool* keep, std::size_t count, bool bottles_stacks,
+                                   bool forces_stack) noexcept {
+    for (std::size_t i = 0; i < count; ++i) {
+        keep[i] = true;
+        for (std::size_t j = 0; j < i && keep[i]; ++j)
+            if (keep[j] && slot_cheats_conflict(cheats[j], cheats[i], bottles_stacks, forces_stack)) keep[i] = false;
+    }
+}
+
 // What the menu shows for the four boxes and the status line.
 enum class SlotStatus : std::uint8_t {
     Idle,
@@ -692,8 +1334,20 @@ bool run_action(Action action);
 bool spawn_vehicle(std::size_t index);
 
 // Slot cheats. Menu thread: records which one is wanted (None = all off); the script-thread tick
-// switches, at most one at a time. Ticking another one switches.
+// switches, at most one at a time. Ticking another one switches. Exploding Bottles is the exception
+// while bottles_stacks() is true: it runs beside the others through the +76 patch.
 [[nodiscard]] bool slot_cheats_available() noexcept;
+// False once the +76 patch was refused for this session (Bottles then uses the slot as before).
+[[nodiscard]] bool bottles_stacks() noexcept;
+// False once the force-pair patch was refused for this session (Attack Force and Vehicle Force then
+// exclude each other as before).
+[[nodiscard]] bool forces_stack() noexcept;
+// True while Vehicle Force beside Attack Force is known to act and cannot be put back: the box stays
+// ticked and the menu says it stays on with Attack Force until the story scripts are reloaded.
+[[nodiscard]] bool pair_stuck() noexcept;
+// True while Bottles is known to be on and cannot be switched off (script_call unusable): the box
+// stays ticked and the menu says it stays on until the story scripts are reloaded.
+[[nodiscard]] bool bottles_stuck() noexcept;
 // True when the menu should show this cheat ticked: it is the wanted one, or it is Exploding Balls
 // waiting for a safe moment to switch off while nothing else is wanted.
 [[nodiscard]] bool slot_cheat_shown(SlotCheat cheat) noexcept;

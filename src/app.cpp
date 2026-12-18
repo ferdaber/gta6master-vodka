@@ -444,11 +444,18 @@ constexpr bool autostart_allowed(Option option) {
 }
 static_assert(!autostart_allowed(Option::GameSpeed));
 
-// The four slot cheats exclude each other: autostart turns on only the first of them in the
-// favorites order, so it never switches between them.
-constexpr bool is_slot_cheat_option(Option option) {
-    return option == Option::CheatAttackForce || option == Option::CheatVehicleForce ||
-        option == Option::CheatExplodingBalls || option == Option::CheatExplodingBottles;
+// The slot cheat an option stands for (None for every other option). Autostart turns on a slot-cheat
+// favorite only when no earlier favorite conflicts with it (builtin_cheats::autostart_slot_keep, which
+// uses slot_cheat_exclusive), so it never switches between them: Exploding Bottles runs beside the
+// others, and Attack Force and Vehicle Force run together, while their patches are available.
+constexpr builtin_cheats::SlotCheat slot_cheat_of_option(Option option) {
+    switch (option) {
+    case Option::CheatAttackForce: return builtin_cheats::SlotCheat::AttackForce;
+    case Option::CheatVehicleForce: return builtin_cheats::SlotCheat::VehicleForce;
+    case Option::CheatExplodingBalls: return builtin_cheats::SlotCheat::ExplodingBalls;
+    case Option::CheatExplodingBottles: return builtin_cheats::SlotCheat::ExplodingBottles;
+    default: return builtin_cheats::SlotCheat::None;
+    }
 }
 
 // Menu tabs in display order. Search results and jumps refer to tabs by this value.
@@ -1173,20 +1180,22 @@ private:
                 RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS)
             favorites_autostart_ = value != 0;
         if (favorites_autostart_) {
-            // Of the slot cheats only the first allowed favorite is started.
+            // Of the slot cheats only favorites that can run together are started (the first wins).
             std::vector<Option> allowed;
             for (const auto option : favorites_) {
                 if (autostart_allowed(option)) allowed.push_back(option);
                 else gta6master_log::write(std::string("Favorites auto-start skips ") + option_spec(option).id +
                     ": this option is never turned on at startup.");
             }
-            std::unique_ptr<bool[]> is_slot(new bool[allowed.size() + 1]()), keep(new bool[allowed.size() + 1]());
-            for (std::size_t i = 0; i < allowed.size(); ++i) is_slot[i] = is_slot_cheat_option(allowed[i]);
-            builtin_cheats::autostart_slot_filter(is_slot.get(), keep.get(), allowed.size());
+            std::vector<builtin_cheats::SlotCheat> cheats(allowed.size() + 1, builtin_cheats::SlotCheat::None);
+            std::unique_ptr<bool[]> keep(new bool[allowed.size() + 1]());
+            for (std::size_t i = 0; i < allowed.size(); ++i) cheats[i] = slot_cheat_of_option(allowed[i]);
+            builtin_cheats::autostart_slot_keep(cheats.data(), keep.get(), allowed.size(),
+                builtin_cheats::bottles_stacks(), builtin_cheats::forces_stack());
             for (std::size_t i = 0; i < allowed.size(); ++i) {
                 if (keep[i]) autostart_pending_.push_back({allowed[i]});
                 else gta6master_log::write(std::string("Favorites auto-start skips ") + option_spec(allowed[i]).id +
-                    ": only one of the force and exploding cheats can be on, and an earlier favorite is one of them.");
+                    ": this slot cheat cannot be on together with an earlier favorite.");
             }
             if (!autostart_pending_.empty())
                 gta6master_log::write("Favorites auto-start: " + std::to_string(autostart_pending_.size()) +
@@ -3474,8 +3483,10 @@ private:
         }
     }
 
-    // The four cheats that use the game's single active-cheat slot: at most one is ticked, and
-    // ticking another one switches. The status line says why one is not on or not off yet.
+    // The four cheats that use the game's single active-cheat slot. Exploding Balls runs alone;
+    // Attack Force and Vehicle Force can run together, and Exploding Bottles beside any of them
+    // (builtin_cheats::slot_cheats_conflict); ticking a conflicting one switches. The status line
+    // says why one is not on or not off yet.
     void draw_cheats_slot() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::CheatSecSlot));
@@ -3490,13 +3501,23 @@ private:
         case builtin_cheats::SlotStatus::SuspendedRefused: status = Text::SlotCheatSuspendedTryLater; break;
         case builtin_cheats::SlotStatus::Idle: break;
         }
-        if (status != Text::Count) {
-            readout("%s", text(status));
+        const bool bottles_stuck = builtin_cheats::bottles_stuck();
+        const bool pair_stuck = builtin_cheats::pair_stuck();
+        if (status != Text::Count || bottles_stuck || pair_stuck) {
+            if (status != Text::Count) readout("%s", text(status));
+            if (bottles_stuck) readout("%s", text(Text::BottlesStuckOn));
+            if (pair_stuck) readout("%s", text(Text::ForcePairStuckOn));
             readouts_end();
         }
         option_grid({cell(Option::CheatAttackForce), cell(Option::CheatVehicleForce), cell(Option::CheatExplodingBalls),
             cell(Option::CheatExplodingBottles)});
-        help(text(Text::CheatSlotHint));
+        // The hint follows what can run together this session (either stack may have fallen back).
+        const bool forces = builtin_cheats::forces_stack();
+        const bool bottles = builtin_cheats::bottles_stacks();
+        help(text(forces && bottles ? Text::CheatSlotHint
+                  : forces          ? Text::CheatSlotHintForces
+                  : bottles         ? Text::CheatSlotHintBottles
+                                    : Text::CheatSlotHintOne));
     }
 
     // The three button-combo options are drawn only here (they used to be on the Progress page too).

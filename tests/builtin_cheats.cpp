@@ -511,6 +511,848 @@ int slot_cheat_tests() {
     return 0;
 }
 
+// Exploding Bottles beside the others (the +76 patch). Expected bytes and offsets are copied from
+// the report and the game file, not derived from the code under test.
+int bottles_stack_tests() {
+    using namespace builtin_cheats;
+
+    // ---- Encoding: ED is +72 (the slot), 79 is +76, and 79 is the only byte that means +76.
+    CHECK(decode_first_operand(0xED) == 72);
+    CHECK(decode_first_operand(0x79) == 76);
+    int seventy_six = 0;
+    for (int b = 0; b < 256; ++b)
+        if (decode_first_operand(static_cast<std::uint8_t>(b)) == 76) ++seventy_six;
+    CHECK(seventy_six == 1);
+    CHECK(kManagerSlotOffset == 0x50);
+    CHECK(kManagerBottlesFieldOffset == 0x54);
+    CHECK(kBottlesCheckOffset == 0x6762Fu);
+    CHECK(kBottlesPatchOffset == 0x67631u);
+    CHECK(kBottlesWindowOffset + kBottlesWindowPatchIndex == 0x67631u);
+    CHECK(kProgramCodeOffset == 0xE8 && kProgramCodeSizeOffset == 0xF8);
+    // The window holds the Bottles ID twice (push.i32 before f_042c5a and before the compare).
+    {
+        int ids = 0;
+        for (std::size_t i = 0; i + 6 <= kBottlesWindow.size(); ++i)
+            if (kBottlesWindow[i] == 0xF6 && kBottlesWindow[i + 1] == 0xC2 && kBottlesWindow[i + 2] == 0x50 &&
+                kBottlesWindow[i + 3] == 0x80 && kBottlesWindow[i + 4] == 0x45 && kBottlesWindow[i + 5] == 0xBF)
+                ++ids;
+        CHECK(ids == 2);
+    }
+
+    // ---- The instruction bytes.
+    CHECK(classify_patch_site(0x89, 0x82, 0xED) == PatchSite::Original);
+    CHECK(classify_patch_site(0x89, 0x82, 0x79) == PatchSite::Patched);
+    CHECK(classify_patch_site(0x89, 0x82, 0xEE) == PatchSite::Foreign);
+    CHECK(classify_patch_site(0x89, 0x82, 0x00) == PatchSite::Foreign);
+    CHECK(classify_patch_site(0x88, 0x82, 0xED) == PatchSite::Foreign);
+    CHECK(classify_patch_site(0x89, 0x83, 0x79) == PatchSite::Foreign);
+
+    // ---- The window around it.
+    {
+        auto w = kBottlesWindow;
+        CHECK(bottles_window_matches(w.data(), w.size()));
+        w[kBottlesWindowPatchIndex] = 0x79;
+        CHECK(bottles_window_matches(w.data(), w.size()));
+        w[kBottlesWindowPatchIndex] = 0xEE;
+        CHECK(!bottles_window_matches(w.data(), w.size()));
+        w = kBottlesWindow;
+        w[0] ^= 1;
+        CHECK(!bottles_window_matches(w.data(), w.size()));
+        w = kBottlesWindow;
+        w[kBottlesWindow.size() - 1] ^= 0x80;
+        CHECK(!bottles_window_matches(w.data(), w.size()));
+        w = kBottlesWindow;
+        w[kBottlesWindowPatchIndex - 1] = 0x83;  // opcode byte
+        CHECK(!bottles_window_matches(w.data(), w.size()));
+        CHECK(!bottles_window_matches(kBottlesWindow.data(), kBottlesWindow.size() - 1));
+        CHECK(!bottles_window_matches(nullptr, kBottlesWindow.size()));
+    }
+
+    // ---- Patch decision.
+    CHECK(patch_step(PatchSite::Original, true) == PatchStep::Apply);
+    CHECK(patch_step(PatchSite::Patched, true) == PatchStep::Keep);
+    CHECK(patch_step(PatchSite::Foreign, true) == PatchStep::Refuse);
+    CHECK(patch_step(PatchSite::Original, false) == PatchStep::Keep);
+    CHECK(patch_step(PatchSite::Patched, false) == PatchStep::Restore);
+    CHECK(patch_step(PatchSite::Foreign, false) == PatchStep::Refuse);
+
+    // ---- +76.
+    CHECK(bottles_field_usable(0));
+    CHECK(bottles_field_usable(0xD53A84B1u));
+    CHECK(!bottles_field_usable(1));
+    CHECK(!bottles_field_usable(0x32A32690u));
+    CHECK(!bottles_field_usable(0xFFFFFFFFu));
+    CHECK(bottles_field_target(true, true, false, true) == 0xD53A84B1u);
+    CHECK(bottles_field_target(false, true, false, true) == 0);
+    CHECK(bottles_field_target(true, false, false, true) == 0);
+    CHECK(bottles_field_target(true, true, true, true) == 0);
+    CHECK(bottles_field_target(true, true, false, false) == 0);
+    CHECK(cheats_suspended(0x22, false, 0));
+    CHECK(cheats_suspended(0x02, true, 1));
+    CHECK(!cheats_suspended(0x02, false, 1));  // an unresolved static says nothing
+    CHECK(!cheats_suspended(0x02, true, 0));
+
+    // ---- Page protection.
+    CHECK(code_protect_plan(0x1000, 0x04).plan == ProtectPlan::Direct);
+    CHECK(code_protect_plan(0x1000, 0x08).plan == ProtectPlan::Direct);
+    CHECK(code_protect_plan(0x1000, 0x40).plan == ProtectPlan::Direct);
+    CHECK(code_protect_plan(0x1000, 0x80).plan == ProtectPlan::Direct);
+    CHECK(code_protect_plan(0x1000, 0x02).plan == ProtectPlan::Change && code_protect_plan(0x1000, 0x02).temporary == 0x04);
+    CHECK(code_protect_plan(0x1000, 0x20).plan == ProtectPlan::Change && code_protect_plan(0x1000, 0x20).temporary == 0x40);
+    CHECK(code_protect_plan(0x1000, 0x01).plan == ProtectPlan::Refuse);
+    CHECK(code_protect_plan(0x1000, 0x10).plan == ProtectPlan::Refuse);
+    CHECK(code_protect_plan(0x1000, 0x104).plan == ProtectPlan::Refuse);  // guard page
+    CHECK(code_protect_plan(0x2000, 0x04).plan == ProtectPlan::Refuse);  // reserved, not committed
+    CHECK(code_protect_plan(0x10000, 0x04).plan == ProtectPlan::Refuse); // free
+
+    // ---- Refusals: which ones switch Bottles back to the slot for the session.
+    CHECK(!stack_refusal_permanent(StackRefusal::None));
+    CHECK(!stack_refusal_permanent(StackRefusal::NoManager));
+    CHECK(!stack_refusal_permanent(StackRefusal::Inactive));
+    CHECK(!stack_refusal_permanent(StackRefusal::Suspended));
+    CHECK(stack_refusal_permanent(StackRefusal::CodeUnreadable));
+    CHECK(stack_refusal_permanent(StackRefusal::ProgramMismatch));
+    CHECK(stack_refusal_permanent(StackRefusal::CodeMismatch));
+    CHECK(stack_refusal_permanent(StackRefusal::SiteForeign));
+    CHECK(stack_refusal_permanent(StackRefusal::FieldForeign));
+
+    // ---- One round.
+    StackInput base;
+    base.wanted = true;
+    base.first_on = true;
+    base.manager_valid = true;
+    base.flags = 0x02;
+    base.field = 0;
+    base.code_read = true;
+    base.program_hash = 0xC3607FD5u;
+    base.code_size = 0x9EF30u;
+    base.window = kBottlesWindow;
+    base.statics_ok = true;
+    base.static_suspended = 0;
+    auto patched = [](StackInput in) { in.window[kBottlesWindowPatchIndex] = 0x79; return in; };
+    {   // First on: +76 = ID, byte -> 79.
+        const auto p = plan_stack_round(base);
+        CHECK(p.refusal == StackRefusal::None && p.site == PatchSite::Original && p.patch == PatchStep::Apply);
+        CHECK(p.write_field && p.field_value == 0xD53A84B1u && p.writes());
+    }
+    {   // In place: nothing to do.
+        auto in = patched(base);
+        in.first_on = false;
+        in.field = 0xD53A84B1u;
+        const auto p = plan_stack_round(in);
+        CHECK(p.refusal == StackRefusal::None && p.patch == PatchStep::Keep && !p.write_field && !p.writes());
+    }
+    {   // "Already ours" at the first look: the byte reads 79 and +76 holds our ID.
+        auto in = patched(base);
+        in.field = 0xD53A84B1u;
+        const auto p = plan_stack_round(in);
+        CHECK(p.refusal == StackRefusal::None && p.site == PatchSite::Patched && !p.writes());
+    }
+    {   // Manager replaced (new session): +76 is 0 again.
+        auto in = patched(base);
+        in.first_on = false;
+        const auto p = plan_stack_round(in);
+        CHECK(p.patch == PatchStep::Keep && p.write_field && p.field_value == 0xD53A84B1u);
+    }
+    {   // Program reloaded: the byte reads ED again while +76 still holds the ID.
+        auto in = base;
+        in.first_on = false;
+        in.field = 0xD53A84B1u;
+        const auto p = plan_stack_round(in);
+        CHECK(p.patch == PatchStep::Apply && !p.write_field);
+    }
+    {   // Suspension (flag 0x20) while ours: +76 -> 0, the byte stays.
+        auto in = patched(base);
+        in.first_on = false;
+        in.field = 0xD53A84B1u;
+        in.flags = 0x22;
+        auto p = plan_stack_round(in);
+        CHECK(p.refusal == StackRefusal::None && p.suspended && p.patch == PatchStep::Keep);
+        CHECK(p.write_field && p.field_value == 0);
+        // Suspension from static 0x220 alone.
+        in.flags = 0x02;
+        in.static_suspended = 1;
+        p = plan_stack_round(in);
+        CHECK(p.suspended && p.write_field && p.field_value == 0);
+        // Still suspended, +76 already 0: nothing.
+        in.field = 0;
+        p = plan_stack_round(in);
+        CHECK(!p.writes());
+        // The suspension ended: the ID comes back.
+        in.static_suspended = 0;
+        p = plan_stack_round(in);
+        CHECK(!p.suspended && p.write_field && p.field_value == 0xD53A84B1u);
+    }
+    {   // Switching on during a suspension is refused, nothing is written.
+        auto in = base;
+        in.flags = 0x22;
+        const auto p = plan_stack_round(in);
+        CHECK(p.refusal == StackRefusal::Suspended && !p.writes());
+    }
+    {   // Cheat system not active: the caller activates it first.
+        auto in = base;
+        in.flags = 0;
+        const auto p = plan_stack_round(in);
+        CHECK(p.refusal == StackRefusal::Inactive && !p.writes());
+    }
+    {   // No manager.
+        auto in = base;
+        in.manager_valid = false;
+        const auto p = plan_stack_round(in);
+        CHECK(p.refusal == StackRefusal::NoManager && !p.writes());
+    }
+    {   // +76 holds something else: never touched, permanent.
+        for (const std::uint32_t value : {0x12345678u, 0x32A32690u, 1u}) {
+            auto in = base;
+            in.field = value;
+            const auto p = plan_stack_round(in);
+            CHECK(p.refusal == StackRefusal::FieldForeign && !p.writes());
+        }
+    }
+    {   // The code is not what we know: permanent, nothing written.
+        auto in = base;
+        in.window[kBottlesWindowPatchIndex] = 0xEE;
+        auto p = plan_stack_round(in);
+        CHECK(stack_refusal_permanent(p.refusal) && !p.writes());
+        in = base;
+        in.window[3] ^= 0x10;
+        p = plan_stack_round(in);
+        CHECK(p.refusal == StackRefusal::CodeMismatch && !p.writes());
+        in = base;
+        in.program_hash = 0x17CA1D94u;
+        p = plan_stack_round(in);
+        CHECK(p.refusal == StackRefusal::ProgramMismatch && !p.writes());
+        in = base;
+        in.code_read = false;
+        p = plan_stack_round(in);
+        CHECK(p.refusal == StackRefusal::CodeUnreadable && !p.writes());
+        in = base;
+        in.code_size = 0x67630u;  // the window would run past the code
+        p = plan_stack_round(in);
+        CHECK(p.refusal == StackRefusal::CodeMismatch && !p.writes());
+    }
+    // ---- Off (and the trainer's close).
+    StackInput off = patched(base);
+    off.wanted = false;
+    off.first_on = false;
+    off.field = 0xD53A84B1u;
+    {
+        auto p = plan_stack_round(off);
+        CHECK(p.refusal == StackRefusal::None && p.patch == PatchStep::Restore && p.write_field && p.field_value == 0);
+        auto in = base;
+        in.wanted = false;
+        p = plan_stack_round(in);
+        CHECK(!p.writes());
+        // Suspended: the same (0 is always safe).
+        in = off;
+        in.flags = 0x22;
+        p = plan_stack_round(in);
+        CHECK(p.patch == PatchStep::Restore && p.write_field && p.field_value == 0);
+        // Code changed: the byte is not touched, +76 still goes to 0.
+        in = off;
+        in.window[0] ^= 1;
+        p = plan_stack_round(in);
+        CHECK(p.refusal == StackRefusal::CodeMismatch && p.patch == PatchStep::Keep && p.write_field && p.field_value == 0);
+        // +76 foreign: the byte is put back, +76 is left alone.
+        in = off;
+        in.field = 0x12345678u;
+        p = plan_stack_round(in);
+        CHECK(p.refusal == StackRefusal::FieldForeign && p.patch == PatchStep::Restore && !p.write_field);
+        // No manager (lost, or closing): the byte is still put back.
+        in = off;
+        in.manager_valid = false;
+        p = plan_stack_round(in);
+        CHECK(p.patch == PatchStep::Restore && !p.write_field);
+        // Inactive cheat system: still cleaned.
+        in = off;
+        in.flags = 0;
+        p = plan_stack_round(in);
+        CHECK(p.patch == PatchStep::Restore && p.write_field);
+    }
+
+    // ---- The exclusion rule.
+    const SlotCheat all[4]{SlotCheat::AttackForce, SlotCheat::VehicleForce, SlotCheat::ExplodingBalls,
+                           SlotCheat::ExplodingBottles};
+    for (const auto a : all) {
+        CHECK(!slot_cheats_conflict(a, a, true) && !slot_cheats_conflict(a, a, false));
+        CHECK(!slot_cheats_conflict(a, SlotCheat::None, true) && !slot_cheats_conflict(SlotCheat::None, a, false));
+        for (const auto b : all) {
+            if (a == b) continue;
+            const bool bottles = a == SlotCheat::ExplodingBottles || b == SlotCheat::ExplodingBottles;
+            CHECK(slot_cheats_conflict(a, b, true) == !bottles);  // the patch: Bottles beside any one
+            CHECK(slot_cheats_conflict(a, b, false));              // fallback: all four exclude each other
+        }
+    }
+    CHECK(!slot_cheat_exclusive(SlotCheat::ExplodingBottles, true));
+    CHECK(slot_cheat_exclusive(SlotCheat::ExplodingBottles, false));
+    CHECK(!slot_cheat_exclusive(SlotCheat::None, false));
+
+    // ---- Autostart: Bottles starts together with the first of the other three; in the fallback
+    // it is one of the four again.
+    {
+        const SlotCheat favorites[4]{SlotCheat::ExplodingBottles, SlotCheat::VehicleForce, SlotCheat::AttackForce,
+                                     SlotCheat::None};
+        bool is_slot[4]{}, keep[4]{};
+        for (int i = 0; i < 4; ++i) is_slot[i] = slot_cheat_exclusive(favorites[i], true);
+        autostart_slot_filter(is_slot, keep, 4);
+        CHECK(keep[0] && keep[1] && !keep[2] && keep[3]);
+        for (int i = 0; i < 4; ++i) is_slot[i] = slot_cheat_exclusive(favorites[i], false);
+        autostart_slot_filter(is_slot, keep, 4);
+        CHECK(keep[0] && !keep[1] && !keep[2] && keep[3]);
+    }
+
+    // ---- Code writes off for the session (a protection restore failed).
+    {
+        auto in = base;
+        in.code_writes_allowed = false;
+        auto p = plan_stack_round(in);  // on needs the byte: refused, permanent, nothing written
+        CHECK(p.refusal == StackRefusal::CodeWritesOff && stack_refusal_permanent(p.refusal) && !p.writes());
+        in = patched(base);
+        in.code_writes_allowed = false;
+        p = plan_stack_round(in);       // already patched: +76 may still be managed
+        CHECK(p.refusal == StackRefusal::None && p.patch == PatchStep::Keep && p.write_field);
+        in = off;
+        in.code_writes_allowed = false;
+        p = plan_stack_round(in);       // off: the byte is left, +76 still goes to 0
+        CHECK(p.patch == PatchStep::Keep && p.write_field && p.field_value == 0);
+        CHECK(plan_stack_round(base).code_ok);
+        auto bad = base;
+        bad.window[5] ^= 1;
+        CHECK(!plan_stack_round(bad).code_ok);
+    }
+
+    // ---- When an off is done: only a read confirms it.
+    {
+        const std::uint32_t id = 0xD53A84B1u;
+        CHECK(bottles_off_confirmed({true, true, 0xED, true, 0}));
+        CHECK(bottles_off_confirmed({true, true, 0xED, false, 0}));        // byte back, +76 unread
+        CHECK(bottles_off_confirmed({true, true, 0xED, true, id}));        // byte back, +76 still ID: check reads the slot
+        CHECK(bottles_off_confirmed({true, true, 0x79, true, 0}));         // +76 cleared, byte left
+        CHECK(bottles_off_confirmed({false, false, 0, true, 0}));          // code unreadable, +76 cleared
+        CHECK(!bottles_off_confirmed({false, false, 0, false, 0}));        // nothing read: not done
+        CHECK(!bottles_off_confirmed({true, false, 0, false, 0}));
+        CHECK(!bottles_off_confirmed({true, true, 0x79, true, id}));       // still live
+        CHECK(!bottles_off_confirmed({true, true, 0x79, false, 0}));       // byte 79, +76 unread
+        CHECK(!bottles_off_confirmed({false, true, 0xED, false, 0}));      // ED in code that is not ours proves nothing
+        CHECK(bottles_off_done({true, true, 0xED, true, 0}, false, false));
+        CHECK(bottles_off_done({true, true, 0xED, true, 0}, true, true));
+        CHECK(!bottles_off_done({true, true, 0xED, true, 0}, true, false)); // protection not restored: not clean
+        CHECK(!bottles_off_done({false, false, 0, false, 0}, false, false));
+
+        // Live and stuck.
+        CHECK(bottles_effect_live({true, true, 0x79, true, id}));
+        CHECK(!bottles_effect_live({true, true, 0xED, true, id}));
+        CHECK(!bottles_effect_live({true, true, 0x79, true, 0}));
+        CHECK(!bottles_effect_live({true, true, 0x79, false, id}));       // +76 not validated: not known
+        CHECK(!bottles_effect_live({false, true, 0x79, true, id}));       // code not ours: not known
+        CHECK(bottles_cleanup_possible(true, true, true));
+        CHECK(bottles_cleanup_possible(true, false, true));
+        CHECK(bottles_cleanup_possible(true, true, false));
+        CHECK(!bottles_cleanup_possible(true, false, false));
+        CHECK(!bottles_cleanup_possible(false, true, true));
+        CHECK(bottles_shown_stuck({true, true, 0x79, true, id}, false));
+        CHECK(!bottles_shown_stuck({true, true, 0x79, true, id}, true));
+        CHECK(!bottles_shown_stuck({true, true, 0xED, true, 0}, false));
+        CHECK(!bottles_shown_stuck({false, false, 0, false, 0}, false)); // unknown is not shown as on
+    }
+
+    // ---- What a refusal leads to.
+    {
+        CHECK(bottles_fallback_action(StackRefusal::None, true, false) == FallbackAction::None);
+        for (const auto transient : {StackRefusal::NoManager, StackRefusal::Inactive, StackRefusal::Suspended}) {
+            CHECK(bottles_fallback_action(transient, false, false) == FallbackAction::None);
+            CHECK(bottles_fallback_action(transient, true, true) == FallbackAction::None);
+        }
+        for (const auto permanent : {StackRefusal::CodeUnreadable, StackRefusal::ProgramMismatch, StackRefusal::CodeMismatch,
+                                     StackRefusal::SiteForeign, StackRefusal::FieldForeign, StackRefusal::CodeWritesOff}) {
+            CHECK(bottles_fallback_action(permanent, false, false) == FallbackAction::RecheckLocked);  // outside: look again
+            CHECK(bottles_fallback_action(permanent, false, true) == FallbackAction::RecheckLocked);
+            CHECK(bottles_fallback_action(permanent, true, false) == FallbackAction::ToSlot);
+            CHECK(bottles_fallback_action(permanent, true, true) == FallbackAction::Untick);
+        }
+    }
+    return 0;
+}
+
+// Review fixes for the force pair: independent literals, the touched lifecycle, the cheap keep
+// check, unreadable code as a passing state, and the stuck readout.
+int force_pair_review_tests() {
+    using namespace builtin_cheats;
+
+    // ---- Independent literals (report section 9), not the header's own constants.
+    {
+        const std::uint8_t vf[4]{0x12, 0x8B, 0x69, 0x08};
+        const std::uint8_t af[4]{0x55, 0x6A, 0xE8, 0x0C};
+        const std::uint32_t push[3]{0x67A2B, 0x680A1, 0x68384};
+        const std::uint32_t window[3]{0x67A14, 0x6808A, 0x6836D};
+        const std::uint32_t operand[3]{0x67A2D, 0x680A3, 0x68386};
+        for (std::size_t i = 0; i < 4; ++i) CHECK(kForceOperandVf[i] == vf[i] && kForceOperandAf[i] == af[i]);
+        CHECK(decode_i32_operand(vf) == 0xE6B6334Bu);
+        CHECK(decode_i32_operand(af) == 0x32A32690u);
+        CHECK(kForceSiteCount == 3 && kForcePatchSize == 4);
+        for (std::size_t s = 0; s < 3; ++s) {
+            const auto& site = kForceSites[s];
+            CHECK(site.push_offset == push[s]);
+            CHECK(site.window_offset == window[s]);
+            CHECK(site.patch_index() == 25);
+            CHECK(site.patch_offset() == operand[s]);
+            CHECK(site.window_offset + 25 == operand[s]);
+            CHECK(site.window[23] == 0xF6 && site.window[24] == 0xC2);  // push.i32
+            for (std::size_t i = 0; i < 4; ++i) CHECK(site.window[25 + i] == vf[i]);
+            CHECK(classify_force_operand(site.window.data() + 25) == ForceOperand::Vf);
+        }
+        CHECK(classify_force_operand(af) == ForceOperand::Af);
+        const std::uint8_t other[4]{0x12, 0x8B, 0x69, 0x09};
+        CHECK(classify_force_operand(other) == ForceOperand::Other);
+        CHECK(classify_force_operand(nullptr) == ForceOperand::Other);
+    }
+
+    // ---- The touched lifecycle (pair_touched_after).
+    using Ops = std::array<ForceOperand, kForceSiteCount>;
+    constexpr auto V = ForceOperand::Vf;
+    constexpr auto A = ForceOperand::Af;
+    constexpr auto O = ForceOperand::Other;
+    auto residue = [](bool before, bool wrote, bool read, Ops ops, bool changed = false, bool vehicle = false) {
+        PairResidue r;
+        r.previously_touched = before;
+        r.wrote_code = wrote;
+        r.operands_read = read;
+        r.operands = ops;
+        r.program_changed = changed;
+        r.vehicle_pending = vehicle;
+        return r;
+    };
+    // Refused before any write: nothing is left, whatever the code reads (foreign code included),
+    // so Attack Force or Vehicle Force alone (and AF's resume) is not held back.
+    CHECK(!pair_touched_after(residue(false, false, true, Ops{V, V, V})));
+    CHECK(!pair_touched_after(residue(false, false, true, Ops{O, O, O})));
+    CHECK(!pair_touched_after(residue(false, false, true, Ops{V, O, V})));
+    CHECK(!pair_touched_after(residue(false, false, false, Ops{O, O, O})));  // unreadable, never written
+    CHECK(!pair_touched_after(residue(false, false, true, Ops{V, V, V}, false, true)));  // +180 is not ours
+    // An AF operand acts as the patch, whoever wrote it.
+    CHECK(pair_touched_after(residue(false, false, true, Ops{V, A, V})));
+    CHECK(pair_touched_after(residue(false, false, true, Ops{A, A, A}, true)));
+    // A partial write rolled back: all VF again -> nothing left; a rollback that failed -> kept.
+    CHECK(!pair_touched_after(residue(false, true, true, Ops{V, V, V})));
+    CHECK(pair_touched_after(residue(false, true, true, Ops{A, V, V})));
+    CHECK(pair_touched_after(residue(false, true, true, Ops{V, O, V})));  // a half write may be there
+    CHECK(pair_touched_after(residue(false, true, false, Ops{O, O, O})));  // could not read back
+    // Foreign or unreadable code after a successful patch: kept while the patch may still exist.
+    CHECK(pair_touched_after(residue(true, false, true, Ops{O, O, O})));
+    CHECK(pair_touched_after(residue(true, false, false, Ops{O, O, O})));
+    CHECK(pair_touched_after(residue(true, false, true, Ops{A, A, A})));
+    CHECK(!pair_touched_after(residue(true, false, true, Ops{V, V, V})));  // put back
+    CHECK(pair_touched_after(residue(true, false, true, Ops{V, V, V}, false, true)));  // +180 still set
+    // Program reloaded (program or code base changed): the patched code is gone.
+    CHECK(!pair_touched_after(residue(true, false, true, Ops{O, O, O}, true)));
+    CHECK(!pair_touched_after(residue(true, false, false, Ops{O, O, O}, true)));
+    CHECK(!pair_touched_after(residue(true, true, false, Ops{O, O, O}, true)));
+    CHECK(pair_touched_after(residue(true, false, true, Ops{O, O, O}, true, true)));  // +180 still ours
+    // The gate follows it: open when nothing is left, closed while something may be.
+    CHECK(!pair_blocks_slot_on(SlotCheat::AttackForce, pair_touched_after(residue(false, false, true, Ops{O, O, O})), false));
+    CHECK(!pair_blocks_slot_on(SlotCheat::VehicleForce, pair_touched_after(residue(false, false, true, Ops{O, O, O})), false));
+    CHECK(pair_blocks_slot_on(SlotCheat::AttackForce, pair_touched_after(residue(true, false, true, Ops{O, O, O})), false));
+    CHECK(!pair_blocks_slot_on(SlotCheat::AttackForce, pair_touched_after(residue(true, false, true, Ops{O, O, O}, true)), false));
+
+    // ---- The cheap keep check: same program and all three AF, else a locked round.
+    CHECK(pair_keep_ok(true, true, Ops{A, A, A}));
+    CHECK(!pair_keep_ok(false, true, Ops{A, A, A}));  // reloaded or moved
+    CHECK(!pair_keep_ok(true, false, Ops{A, A, A}));
+    CHECK(!pair_keep_ok(true, true, Ops{A, V, A}));
+    CHECK(!pair_keep_ok(true, true, Ops{A, A, O}));
+
+    // ---- Unreadable code passes unless it lasts.
+    CHECK(track_code_unreadable(0, true, 5000) == 0);
+    CHECK(track_code_unreadable(0, false, 5000) == 5000);
+    CHECK(track_code_unreadable(5000, false, 9000) == 5000);
+    CHECK(track_code_unreadable(5000, true, 9000) == 0);
+    CHECK(track_code_unreadable(0, false, 0) == 1);
+    CHECK(!code_unreadable_long(0, 1000000));
+    CHECK(!code_unreadable_long(5000, 5000 + kCodeUnreadablePermanentMs - 1));
+    CHECK(code_unreadable_long(5000, 5000 + kCodeUnreadablePermanentMs));
+    CHECK(!code_unreadable_long(5000, 4000));  // clock before the start: not long
+    CHECK(pair_fallback_action(PairRefusal::CodeUnreadable, true, false) == PairFallback::None);
+    CHECK(pair_fallback_action(PairRefusal::CodeUnreadable, true, true) == PairFallback::Untick);
+    CHECK(pair_fallback_action(PairRefusal::CodeMismatch, true, false) == PairFallback::Untick);  // readable mismatch
+    CHECK(pair_fallback_action(PairRefusal::ProgramMismatch, true, false) == PairFallback::Untick);
+    CHECK(bottles_fallback_action(StackRefusal::CodeUnreadable, true, false, false) == FallbackAction::None);
+    CHECK(bottles_fallback_action(StackRefusal::CodeUnreadable, true, false, true) == FallbackAction::ToSlot);
+    CHECK(bottles_fallback_action(StackRefusal::SiteForeign, true, true, false) == FallbackAction::Untick);
+
+    // ---- The stuck readout.
+    CHECK(pair_shown_stuck(true, true, false));
+    CHECK(!pair_shown_stuck(true, true, true));    // cleanup still possible: it is retried
+    CHECK(!pair_shown_stuck(false, true, false));  // no AF operand: Vehicle Force does not act
+    CHECK(!pair_shown_stuck(true, false, false));  // AF not in the slot: nothing acts
+    return 0;
+}
+
+// Attack Force and Vehicle Force together. Expected byte values are copied from the game files
+// (re-kit report section 9), not derived from the code under test.
+int force_pair_tests() {
+    using namespace builtin_cheats;
+
+    // ---- Encoding: the stored operands are the two IDs, and only the patch bytes differ.
+    CHECK(decode_i32_operand(kForceOperandVf.data()) == 0xE6B6334Bu);
+    CHECK(decode_i32_operand(kForceOperandAf.data()) == 0x32A32690u);
+    {
+        const std::uint8_t bottles_id[4]{0x50, 0x80, 0x45, 0xBF};  // from the Bottles window
+        CHECK(decode_i32_operand(bottles_id) == 0xD53A84B1u);
+    }
+    CHECK(kManagerVehicleOffset == 0xBC && kManagerVehicleSize == 16);
+    CHECK(kManagerVehicleOffset + kManagerVehicleSize <= 8 + 196);  // ends before AF's +196
+    CHECK(kManagerVehicleOffset >= kManagerBottlesFieldOffset + 4);
+    const std::uint32_t pushes[3]{0x67A2Bu, 0x680A1u, 0x68384u};
+    for (std::size_t s = 0; s < kForceSiteCount; ++s) {
+        const auto& site = kForceSites[s];
+        CHECK(site.push_offset == pushes[s]);
+        CHECK(site.patch_index() == 25);
+        CHECK(site.size <= kForceWindowMax);
+        const auto p = site.patch_index();
+        // push.i32 (F6 C2) with the VF operand, then ldthis.i32 +72 (89 82 ED).
+        CHECK(site.window[p - 2] == 0xF6 && site.window[p - 1] == 0xC2);
+        for (std::size_t i = 0; i < kForcePatchSize; ++i) CHECK(site.window[p + i] == kForceOperandVf[i]);
+        CHECK(site.window[p + 4] == 0x89 && site.window[p + 5] == 0x82 && site.window[p + 6] == 0xED);
+        CHECK(decode_first_operand(site.window[p + 6]) == 72);
+        // The first push (the argument of f_042c5a) is VF too, and it is not the patched one.
+        CHECK(site.window[0] == 0x7A && site.window[2] == 0xF6 && site.window[3] == 0xC2);
+        for (std::size_t i = 0; i < kForcePatchSize; ++i) CHECK(site.window[4 + i] == kForceOperandVf[i]);
+        CHECK(p != 4);
+        // Not the Bottles check, not the Balls check of f_0679fb at 0x67A61, nothing past the code.
+        CHECK(site.window_offset >= kBottlesWindowOffset + kBottlesWindow.size() ||
+              site.end() <= kBottlesWindowOffset);
+        CHECK(!(0x67A61u >= site.window_offset && 0x67A61u < site.end()));
+        CHECK(site.end() < 0x9EF30u);  // c3607fd5's code size
+    }
+    CHECK(force_sites_end() == 0x68395u);
+    for (std::size_t a = 0; a < kForceSiteCount; ++a)
+        for (std::size_t b = a + 1; b < kForceSiteCount; ++b)
+            CHECK(kForceSites[a].end() <= kForceSites[b].window_offset || kForceSites[b].end() <= kForceSites[a].window_offset);
+
+    // ---- Classifying a window.
+    for (const auto& site : kForceSites) {
+        auto w = site.window;
+        CHECK(classify_force_site(site, w.data(), site.size) == ForceSiteState::Original);
+        for (std::size_t i = 0; i < kForcePatchSize; ++i) w[site.patch_index() + i] = kForceOperandAf[i];
+        CHECK(classify_force_site(site, w.data(), site.size) == ForceSiteState::Patched);
+        w[site.patch_index() + 3] = kForceOperandVf[3];  // half and half
+        CHECK(classify_force_site(site, w.data(), site.size) == ForceSiteState::Foreign);
+        w = site.window;
+        w[0] ^= 1;
+        CHECK(classify_force_site(site, w.data(), site.size) == ForceSiteState::Foreign);
+        w = site.window;
+        w[site.size - 1] ^= 0x10;
+        CHECK(classify_force_site(site, w.data(), site.size) == ForceSiteState::Foreign);
+        w = site.window;
+        w[4] = kForceOperandAf[0];  // the f_042c5a argument changed: not our code
+        CHECK(classify_force_site(site, w.data(), site.size) == ForceSiteState::Foreign);
+        w = site.window;
+        CHECK(classify_force_site(site, w.data(), site.size - 1) == ForceSiteState::Foreign);
+        CHECK(classify_force_site(site, nullptr, site.size) == ForceSiteState::Foreign);
+    }
+    // The three windows are different code (the brfalse targets differ): never mixed up.
+    CHECK(classify_force_site(kForceSites[0], kForceSites[1].window.data(), kForceSites[0].size) == ForceSiteState::Foreign);
+    CHECK(classify_force_site(kForceSites[1], kForceSites[2].window.data(), kForceSites[1].size) == ForceSiteState::Foreign);
+    CHECK(classify_force_site(kForceSites[2], kForceSites[1].window.data(), kForceSites[2].size) == ForceSiteState::Foreign);
+
+    CHECK(force_patch_step(ForceSiteState::Original, true) == PatchStep::Apply);
+    CHECK(force_patch_step(ForceSiteState::Patched, true) == PatchStep::Keep);
+    CHECK(force_patch_step(ForceSiteState::Original, false) == PatchStep::Keep);
+    CHECK(force_patch_step(ForceSiteState::Patched, false) == PatchStep::Restore);
+    CHECK(force_patch_step(ForceSiteState::Foreign, true) == PatchStep::Refuse);
+    CHECK(force_patch_step(ForceSiteState::Foreign, false) == PatchStep::Refuse);
+
+    // ---- Planning a round.
+    PairInput base;
+    base.wanted = true;
+    base.manager_valid = true;
+    base.flags = kManagerActiveBit;
+    base.slot = kAttackForceId;
+    base.vehicle_read = true;
+    base.code_read = true;
+    base.program_hash = kCheatsProgramHash;
+    base.code_size = 0x9EF30u;
+    for (std::size_t s = 0; s < kForceSiteCount; ++s)
+        std::copy(kForceSites[s].window.begin(), kForceSites[s].window.end(), base.windows[s].begin());
+    base.statics_ok = true;
+    auto patch = [](PairInput in, std::size_t s) {
+        for (std::size_t i = 0; i < kForcePatchSize; ++i) in.windows[s][kForceSites[s].patch_index() + i] = kForceOperandAf[i];
+        return in;
+    };
+    auto all_patched = [&](PairInput in) { return patch(patch(patch(in, 0), 1), 2); };
+    auto steps_are = [](const PairPlan& p, PatchStep a, PatchStep b, PatchStep c) {
+        return p.steps[0] == a && p.steps[1] == b && p.steps[2] == c;
+    };
+    {
+        auto p = plan_pair_round(base);
+        CHECK(p.refusal == PairRefusal::None && p.code_ok && p.writes() && !p.clear_vehicle);
+        CHECK(steps_are(p, PatchStep::Apply, PatchStep::Apply, PatchStep::Apply));
+        p = plan_pair_round(all_patched(base));
+        CHECK(p.refusal == PairRefusal::None && !p.writes());
+        p = plan_pair_round(patch(base, 1));  // one left from an earlier round: only the others
+        CHECK(p.refusal == PairRefusal::None && steps_are(p, PatchStep::Apply, PatchStep::Keep, PatchStep::Apply));
+    }
+    {
+        // On is refused, with nothing written, for every failed check.
+        auto expect = [&](PairInput in, PairRefusal refusal) {
+            const auto p = plan_pair_round(in);
+            return p.refusal == refusal && !p.writes();
+        };
+        auto in = base;
+        in.manager_valid = false;
+        CHECK(expect(in, PairRefusal::NoManager));
+        in = base;
+        in.slot = 0;
+        CHECK(expect(in, PairRefusal::NotAttackForce));
+        in.slot = kVehicleForceId;
+        CHECK(expect(in, PairRefusal::NotAttackForce));
+        in.slot = kExplodingBallsId;
+        CHECK(expect(in, PairRefusal::NotAttackForce));
+        in = base;
+        in.flags = 0;
+        CHECK(expect(in, PairRefusal::Inactive));
+        in = base;
+        in.flags |= kManagerSuspendedBit;
+        CHECK(expect(in, PairRefusal::Suspended));
+        in = base;
+        in.static_suspended = 1;
+        CHECK(expect(in, PairRefusal::Suspended));
+        in.statics_ok = false;  // an unresolved static does not count
+        CHECK(plan_pair_round(in).refusal == PairRefusal::None);
+        in = base;
+        in.code_read = false;
+        CHECK(expect(in, PairRefusal::CodeUnreadable));
+        in = base;
+        in.program_hash = 0x17CA1D94u;
+        CHECK(expect(in, PairRefusal::ProgramMismatch));
+        in = base;
+        in.code_size = 0x68000u;
+        CHECK(expect(in, PairRefusal::CodeMismatch));
+        for (std::size_t s = 0; s < kForceSiteCount; ++s) {
+            in = base;
+            in.windows[s][10] ^= 1;
+            CHECK(expect(in, PairRefusal::CodeMismatch));
+            in = base;
+            in.windows[s][kForceSites[s].patch_index()] = 0;
+            CHECK(expect(in, PairRefusal::CodeMismatch));
+        }
+        in = base;
+        in.code_writes_allowed = false;
+        CHECK(expect(in, PairRefusal::CodeWritesOff));
+        CHECK(pair_refusal_permanent(PairRefusal::CodeWritesOff));
+        in = all_patched(base);
+        in.code_writes_allowed = false;  // already in place: nothing to write, still on
+        CHECK(plan_pair_round(in).refusal == PairRefusal::None);
+    }
+    {
+        // Off.
+        auto off = all_patched(base);
+        off.wanted = false;
+        off.vehicle_set = true;
+        auto p = plan_pair_round(off);
+        CHECK(p.refusal == PairRefusal::None && steps_are(p, PatchStep::Restore, PatchStep::Restore, PatchStep::Restore));
+        CHECK(p.clear_vehicle);                     // AF stays: +180 zeroed as Vehicle Force's off does
+        off.slot = 0;
+        CHECK(plan_pair_round(off).clear_vehicle);  // suspended or AF off
+        off.slot = kExplodingBallsId;
+        CHECK(plan_pair_round(off).clear_vehicle);
+        off.slot = kVehicleForceId;                 // Vehicle Force itself holds the slot: +180 is its own
+        CHECK(!plan_pair_round(off).clear_vehicle);
+        off.slot = kAttackForceId;
+        off.vehicle_set = false;                    // nothing to zero
+        CHECK(!plan_pair_round(off).clear_vehicle);
+        off.vehicle_set = true;
+        off.vehicle_read = false;
+        CHECK(!plan_pair_round(off).clear_vehicle);
+        // Off while suspended still puts everything back.
+        auto in = off;
+        in.vehicle_read = true;
+        in.flags |= kManagerSuspendedBit;
+        in.slot = 0;
+        p = plan_pair_round(in);
+        CHECK(p.refusal == PairRefusal::None && p.clear_vehicle && steps_are(p, PatchStep::Restore, PatchStep::Restore, PatchStep::Restore));
+        // Without a manager (lost, or the close): the code is still put back through the program.
+        in = off;
+        in.manager_valid = false;
+        p = plan_pair_round(in);
+        CHECK(!p.clear_vehicle && steps_are(p, PatchStep::Restore, PatchStep::Restore, PatchStep::Restore));
+        // One site already back: only the others.
+        in = patch(patch(base, 0), 2);
+        in.wanted = false;
+        p = plan_pair_round(in);
+        CHECK(steps_are(p, PatchStep::Restore, PatchStep::Keep, PatchStep::Restore));
+        // Code that is not ours: never written, +180 still zeroed.
+        in = off;
+        in.vehicle_read = true;
+        in.windows[1][0] ^= 1;
+        p = plan_pair_round(in);
+        CHECK(p.refusal == PairRefusal::CodeMismatch && p.clear_vehicle &&
+              steps_are(p, PatchStep::Keep, PatchStep::Keep, PatchStep::Keep));
+        in = off;
+        in.vehicle_read = true;
+        in.code_read = false;
+        p = plan_pair_round(in);
+        CHECK(p.refusal == PairRefusal::CodeUnreadable && p.clear_vehicle && steps_are(p, PatchStep::Keep, PatchStep::Keep, PatchStep::Keep));
+        // Code writes off: the code is left (refusal says why), +180 still zeroed.
+        in = off;
+        in.vehicle_read = true;
+        in.code_writes_allowed = false;
+        p = plan_pair_round(in);
+        CHECK(p.refusal == PairRefusal::CodeWritesOff && p.clear_vehicle &&
+              steps_are(p, PatchStep::Keep, PatchStep::Keep, PatchStep::Keep));
+        // Already off: nothing to write.
+        in = base;
+        in.wanted = false;
+        CHECK(!plan_pair_round(in).writes() && plan_pair_round(in).refusal == PairRefusal::None);
+    }
+
+    // ---- When a round is done: only reads count.
+    {
+        using S = ForceSiteState;
+        const PairEvidence on{true, {S::Patched, S::Patched, S::Patched}, true, false, true, kAttackForceId};
+        CHECK(pair_on_done(on, true));
+        CHECK(!pair_on_done(on, false));  // a protection was not restored
+        CHECK(!pair_on_done({true, {S::Patched, S::Original, S::Patched}, true, false, true, kAttackForceId}, true));
+        CHECK(!pair_on_done({false, {S::Patched, S::Patched, S::Patched}, true, false, true, kAttackForceId}, true));
+        const PairEvidence off{true, {S::Original, S::Original, S::Original}, true, false, true, kAttackForceId};
+        CHECK(pair_off_done(off, true));
+        CHECK(!pair_off_done(off, false));
+        CHECK(!pair_off_done({true, {S::Original, S::Patched, S::Original}, true, false, true, 0}, true));
+        CHECK(!pair_off_done({false, {S::Original, S::Original, S::Original}, true, false, true, 0}, true));  // unread code
+        CHECK(!pair_off_done({true, {S::Original, S::Original, S::Original}, true, true, true, kAttackForceId}, true));  // +180 left
+        CHECK(!pair_off_done({true, {S::Original, S::Original, S::Original}, true, true, true, 0}, true));
+        CHECK(pair_off_done({true, {S::Original, S::Original, S::Original}, true, true, true, kVehicleForceId}, true));
+        CHECK(pair_off_done({true, {S::Original, S::Original, S::Original}, false, false, false, 0}, true));  // no manager: code only
+        CHECK(!pair_off_done(on, true));
+    }
+
+    // ---- Refusals and fallback.
+    {
+        for (const auto transient : {PairRefusal::None, PairRefusal::NoManager, PairRefusal::Inactive, PairRefusal::Suspended,
+                                     PairRefusal::NotAttackForce}) {
+            CHECK(!pair_refusal_permanent(transient));
+            CHECK(pair_fallback_action(transient, false) == PairFallback::None);
+            CHECK(pair_fallback_action(transient, true) == PairFallback::None);
+        }
+        for (const auto permanent : {PairRefusal::CodeUnreadable, PairRefusal::ProgramMismatch, PairRefusal::CodeMismatch,
+                                     PairRefusal::CodeWritesOff}) {
+            CHECK(pair_refusal_permanent(permanent));
+            CHECK(pair_fallback_action(permanent, false) == PairFallback::RecheckLocked);
+            CHECK(pair_fallback_action(permanent, true) == PairFallback::Untick);
+        }
+    }
+
+    // ---- While the patch may be in place, neither force cheat goes on alone.
+    {
+        const SlotCheat all[5]{SlotCheat::None, SlotCheat::AttackForce, SlotCheat::VehicleForce, SlotCheat::ExplodingBalls,
+                               SlotCheat::ExplodingBottles};
+        for (const auto c : all) {
+            CHECK(!pair_blocks_slot_on(c, false, false));
+            CHECK(!pair_blocks_slot_on(c, false, true));
+        }
+        CHECK(pair_blocks_slot_on(SlotCheat::AttackForce, true, false));
+        CHECK(!pair_blocks_slot_on(SlotCheat::AttackForce, true, true));  // the pair itself
+        CHECK(pair_blocks_slot_on(SlotCheat::VehicleForce, true, false));
+        CHECK(pair_blocks_slot_on(SlotCheat::VehicleForce, true, true));
+        CHECK(!pair_blocks_slot_on(SlotCheat::ExplodingBalls, true, false));
+        CHECK(!pair_blocks_slot_on(SlotCheat::ExplodingBottles, true, false));
+    }
+    {
+        const auto af = SlotCheat::AttackForce, vf = SlotCheat::VehicleForce;
+        CHECK(pair_wanted(true, af, af, false));
+        CHECK(!pair_wanted(false, af, af, false));
+        CHECK(!pair_wanted(true, af, af, true));                  // suspended: put back
+        CHECK(!pair_wanted(true, af, SlotCheat::None, false));    // AF not ours (yet, or any more)
+        CHECK(!pair_wanted(true, vf, af, false));                 // switching away from AF
+        CHECK(!pair_wanted(true, SlotCheat::None, af, false));
+        CHECK(!pair_wanted(true, af, SlotCheat::ExplodingBalls, false));
+    }
+
+    // ---- The menu: the transition table.
+    {
+        const auto none = SlotCheat::None, af = SlotCheat::AttackForce, vf = SlotCheat::VehicleForce,
+                   balls = SlotCheat::ExplodingBalls, bottles = SlotCheat::ExplodingBottles;
+        const SlotWish idle{}, af_only{af, false}, vf_only{vf, false}, both{af, true}, balls_only{balls, false};
+        // Ticking.
+        CHECK((next_slot_wish(idle, af, true, true) == af_only));
+        CHECK((next_slot_wish(idle, vf, true, true) == vf_only));
+        CHECK((next_slot_wish(af_only, vf, true, true) == both));
+        CHECK((next_slot_wish(vf_only, af, true, true) == both));
+        CHECK((next_slot_wish(both, af, true, true) == both));
+        CHECK((next_slot_wish(both, vf, true, true) == both));
+        CHECK((next_slot_wish(af_only, af, true, true) == af_only));
+        CHECK((next_slot_wish(vf_only, vf, true, true) == vf_only));
+        CHECK((next_slot_wish(both, balls, true, true) == balls_only));  // Balls excludes both
+        CHECK((next_slot_wish(af_only, balls, true, true) == balls_only));
+        CHECK((next_slot_wish(balls_only, af, true, true) == af_only));
+        CHECK((next_slot_wish(balls_only, vf, true, true) == vf_only));
+        CHECK((next_slot_wish(idle, bottles, true, true) == SlotWish{bottles, false}));  // the fallback slot path
+        // Unticking.
+        CHECK((next_slot_wish(both, af, false, true) == vf_only));
+        CHECK((next_slot_wish(both, vf, false, true) == af_only));
+        CHECK((next_slot_wish(af_only, af, false, true) == idle));
+        CHECK((next_slot_wish(vf_only, vf, false, true) == idle));
+        CHECK((next_slot_wish(af_only, vf, false, true) == af_only));
+        CHECK((next_slot_wish(both, balls, false, true) == both));
+        CHECK((next_slot_wish(balls_only, balls, false, true) == idle));
+        // The fallback: the two exclude each other again.
+        CHECK((next_slot_wish(af_only, vf, true, false) == vf_only));
+        CHECK((next_slot_wish(vf_only, af, true, false) == af_only));
+        CHECK((next_slot_wish(both, af, false, false) == vf_only));  // a pair left from before still unwinds
+        // Shown ticked.
+        CHECK(slot_wish_shows(both, af) && slot_wish_shows(both, vf) && !slot_wish_shows(both, balls));
+        CHECK(slot_wish_shows(af_only, af) && !slot_wish_shows(af_only, vf));
+        CHECK(!slot_wish_shows(vf_only, af) && slot_wish_shows(vf_only, vf));
+        CHECK(!slot_wish_shows(SlotWish{vf, true}, af));             // pair only counts with AF
+        CHECK(!slot_wish_shows(idle, none) && !slot_wish_shows(both, none));
+        // Every reachable wish: pair only with AF, and Balls never with a force cheat.
+        const SlotCheat boxes[4]{af, vf, balls, bottles};
+        std::vector<SlotWish> todo{idle}, seen;
+        while (!todo.empty()) {
+            const auto w = todo.back();
+            todo.pop_back();
+            if (std::find(seen.begin(), seen.end(), w) != seen.end()) continue;
+            seen.push_back(w);
+            CHECK(!w.pair || w.cheat == af);
+            for (const auto box : boxes)
+                for (const bool value : {true, false})
+                    for (const bool stack : {true, false}) todo.push_back(next_slot_wish(w, box, value, stack));
+        }
+        CHECK(seen.size() == 6);  // idle, AF, VF, Balls, Bottles, AF + VF
+    }
+
+    // ---- Exclusion and autostart.
+    {
+        const auto af = SlotCheat::AttackForce, vf = SlotCheat::VehicleForce, balls = SlotCheat::ExplodingBalls,
+                   bottles = SlotCheat::ExplodingBottles;
+        CHECK(!slot_cheats_conflict(af, vf, true, true));
+        CHECK(!slot_cheats_conflict(vf, af, false, true));
+        CHECK(slot_cheats_conflict(af, vf, true, false));
+        CHECK(slot_cheats_conflict(af, vf, true));  // the default: no pair
+        CHECK(slot_cheats_conflict(af, balls, true, true) && slot_cheats_conflict(vf, balls, true, true));
+        CHECK(slot_cheats_conflict(balls, af, false, true));
+        CHECK(!slot_cheats_conflict(af, bottles, true, true) && !slot_cheats_conflict(balls, bottles, true, true));
+        CHECK(slot_cheats_conflict(af, bottles, false, true));
+        CHECK(!slot_cheats_conflict(af, af, true, true));
+        CHECK(!slot_cheats_conflict(SlotCheat::None, af, true, true));
+
+        const SlotCheat favorites[6]{vf, SlotCheat::None, balls, af, bottles, af};
+        bool keep[6]{};
+        autostart_slot_keep(favorites, keep, 6, true, true);
+        CHECK(keep[0] && keep[1] && !keep[2] && keep[3] && keep[4] && keep[5]);
+        autostart_slot_keep(favorites, keep, 6, true, false);   // no pair: AF conflicts with VF
+        CHECK(keep[0] && keep[1] && !keep[2] && !keep[3] && keep[4] && !keep[5]);
+        autostart_slot_keep(favorites, keep, 6, false, false);  // no patches: the first one only
+        CHECK(keep[0] && keep[1] && !keep[2] && !keep[3] && !keep[4] && !keep[5]);
+        const SlotCheat balls_first[3]{balls, af, vf};
+        bool keep3[3]{};
+        autostart_slot_keep(balls_first, keep3, 3, true, true);
+        CHECK(keep3[0] && !keep3[1] && !keep3[2]);
+        autostart_slot_keep(balls_first, keep3, 0, true, true);  // empty: nothing touched beyond count
+    }
+    return 0;
+}
+
 // Expected values are copied from the native-call spec, not derived from the code under test.
 int main() {
     using namespace builtin_cheats;
@@ -692,5 +1534,8 @@ int main() {
              kHandlerAllExplosives, kHandlerCycleWeather, kHandlerExplosiveShotgun})
         CHECK(handlers.count(other) == 0);
     CHECK_RUN(slot_cheat_tests());
+    CHECK_RUN(bottles_stack_tests());
+    CHECK_RUN(force_pair_tests());
+    CHECK_RUN(force_pair_review_tests());
     return 0;
 }
