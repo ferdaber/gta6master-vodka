@@ -11,6 +11,9 @@
 #include <cstddef>
 #include <cstdint>
 
+namespace native_invoker { struct scrGuid; }
+namespace i18n { enum class Text; }
+
 namespace builtin_cheats {
 
 // ---------------------------------------------------------------------------------------------
@@ -128,6 +131,10 @@ inline constexpr std::uint32_t kManagerActiveBit = 2;
 inline constexpr std::size_t kManagerSpawnRequestOffset = 8 + 24;     // pointer to the spawn request object
 inline constexpr std::size_t kManagerVariantOffset = 8 + 128;         // byte: handler variant
 inline constexpr std::size_t kSpawnRequestStateOffset = 8 + 104;      // int32 state; nonzero = a spawn is running
+inline constexpr std::size_t kSpawnRequestModelOffset = 8 + 16;       // u64 model key
+inline constexpr std::size_t kSpawnRequestVariantOffset = 8 + 24;     // u32 variant key; 0 = the plain model
+inline constexpr std::size_t kSpawnRequestVehicleOffset = 8 + 28;     // Entity (16 bytes): the created vehicle
+inline constexpr std::size_t kSpawnRequestEnteredOffset = 8 + 108;    // u8: the state's first pass has run
 
 [[nodiscard]] constexpr bool cheat_system_active(std::uint32_t flags) noexcept {
     return (flags & kManagerActiveBit) != 0;
@@ -165,6 +172,39 @@ inline constexpr std::array<VehicleCheat, 21> kVehicleCheats{{
     {"Truffade Thrax", 0x98616824B640027Aull, 0x09A48CU},
     {"Western Zombie Bobber", 0xABC6A0AF403D7B74ull, 0x09AEA3U},
 }};
+
+// ---------------------------------------------------------------------------------------------
+// The cheats' spawn placement for any model (Vehicle tab). All 21 handlers are the same code: they
+// fill the request with a model and a variant key and set state 1; the game's own script then does
+// the rest (f_0706d5: fade out, find a place, create, seat the player, fade in). So the Bulldozer's
+// handler, the only one with variant key 0, is run and the model replaced inside the same script VM
+// lock, before the state machine has seen the request.
+// ---------------------------------------------------------------------------------------------
+inline constexpr std::uint32_t kPlacementHandler = 0x09A936u;
+inline constexpr std::uint64_t kPlacementHandlerModel = 0xDB4399E43A1C19DEull;
+
+struct SpawnRequestView {
+    std::uint64_t model{};
+    std::uint32_t variant{};
+    std::int32_t state{};
+    std::uint8_t entered{};
+};
+// True only for the request exactly as the handler leaves it: the model may still be replaced.
+[[nodiscard]] constexpr bool placement_request_fresh(const SpawnRequestView& request) noexcept {
+    return request.state == 1 && request.entered == 0 && request.variant == 0 &&
+           request.model == kPlacementHandlerModel;
+}
+
+// The screen is black from state 1 to state 9, and states 6 to 8 wait for things the 21 cheat
+// vehicles always reach but another model may not (loading, the player being seated, the vehicle
+// being ready). Returns the state to move a stuck spawn to, or 0 to leave it alone. Seating goes
+// on to 8, which hands the vehicle back to the game; the others go to 9, which fades back in.
+[[nodiscard]] constexpr std::int32_t unstick_spawn_state(std::int32_t state, std::uint64_t ms_in_state) noexcept {
+    if (state == 6 && ms_in_state >= 30000) return 9;
+    if (state == 7 && ms_in_state >= 10000) return 8;
+    if (state == 8 && ms_in_state >= 15000) return 9;
+    return 0;
+}
 
 // ---------------------------------------------------------------------------------------------
 // Pure logic.
@@ -243,6 +283,13 @@ bool run_action(Action action);
 // Vehicle spawn cheat by index into kVehicleCheats: the game's handler spawns it.
 [[nodiscard]] bool vehicle_available() noexcept;
 bool spawn_vehicle(std::size_t index);
+
+// Any model through the cheats' spawn placement. Script thread only, one at a time. start returns
+// false with the reason in `status`. poll reports Finished or Lost once, then None; the vehicle is
+// invalid when the game ended the spawn without creating one (it found no place).
+enum class PlacedSpawn { None, Running, Finished, Lost };
+bool start_placed_spawn(std::uint64_t model, i18n::Text& status);
+PlacedSpawn poll_placed_spawn(native_invoker::scrGuid& vehicle);
 
 void tick();      // Game script thread only.
 void shutdown();  // Game script thread only: undoes every effect.
