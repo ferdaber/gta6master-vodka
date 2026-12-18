@@ -874,3 +874,5 @@ TRANSLATION(ControllerShortcutHelp, "De D-pad beweegt door het menu, A selecteer
 TRANSLATION(ScooterBrosCredits, "Onbeperkte Scooter Bros-credits")
 TRANSLATION(ScooterBrosCreditsHelp, "Ontgrendelt Scooter Bros Premium voor die opslag wanneer ingeschakeld")
 TRANSLATION(ScooterBrosPremiumUnlocked, "Scooter Bros Premium ontgrendeld.")
+TRANSLATION(TrayShowLoader, "Loader weergeven")
+TRANSLATION(TrayCloseLoader, "Loader sluiten (ontlaadt de trainer)")

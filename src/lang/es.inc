@@ -874,3 +874,5 @@ TRANSLATION(ControllerShortcutHelp, "La cruceta recorre el menú, A selecciona y
 TRANSLATION(ScooterBrosCredits, "Créditos de Scooter Bros ilimitados")
 TRANSLATION(ScooterBrosCreditsHelp, "Al activarlo, desbloquea Scooter Bros Premium para esa partida guardada")
 TRANSLATION(ScooterBrosPremiumUnlocked, "Scooter Bros Premium desbloqueado.")
+TRANSLATION(TrayShowLoader, "Mostrar el loader")
+TRANSLATION(TrayCloseLoader, "Cerrar el loader (descarga el trainer)")

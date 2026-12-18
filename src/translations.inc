@@ -910,3 +910,5 @@ MESSAGE(ControllerShortcutHelp, "The D-pad moves through the menu, A selects, B 
 MESSAGE(ScooterBrosCredits, "Unlimited Scooter Bros credits", "无限 Scooter Bros 额度")
 MESSAGE(ScooterBrosCreditsHelp, "Unlocks Scooter Bros Premium for that save file when enabled", "启用后为该存档解锁 Scooter Bros 高级会员")
 MESSAGE(ScooterBrosPremiumUnlocked, "Scooter Bros Premium unlocked.", "已解锁 Scooter Bros 高级会员。")
+MESSAGE(TrayShowLoader, "Show the loader", "显示加载器")
+MESSAGE(TrayCloseLoader, "Close the loader (unloads the trainer)", "关闭加载器（卸载修改器）")

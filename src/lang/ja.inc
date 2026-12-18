@@ -874,3 +874,5 @@ TRANSLATION(ControllerShortcutHelp, "十字キーでメニューを移動し、A
 TRANSLATION(ScooterBrosCredits, "Scooter Bros クレジット無制限")
 TRANSLATION(ScooterBrosCreditsHelp, "有効にすると、そのセーブデータで Scooter Bros プレミアムを解除します")
 TRANSLATION(ScooterBrosPremiumUnlocked, "Scooter Bros プレミアムを解除しました。")
+TRANSLATION(TrayShowLoader, "ローダーを表示")
+TRANSLATION(TrayCloseLoader, "ローダーを閉じる（トレーナーをアンロード）")
