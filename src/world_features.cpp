@@ -1,11 +1,13 @@
 #include "world_features.hpp"
 #include "game_speed_hook.hpp"
+#include "builtin_cheats.hpp"
 
 #include "fault_guard.hpp"
 #include "game_features.hpp"
 #include "logger.hpp"
 #include "native_invoker.hpp"
 #include "process_memory.hpp"
+#include "script_call.hpp"
 
 #include <Windows.h>
 
@@ -325,23 +327,43 @@ bool clock_object_getter_matches() noexcept {
 }
 
 bool pause_clock_native(bool paused) noexcept {
-    native_invoker::ScriptThreadScope script;
-    if (!script.active()) {
-        gta6master_log::write("PAUSE_CLOCK skipped: no game script thread is available to run it.");
+    // This repository has no native_invoker::ScriptThreadScope: a thread of the main story context
+    // is borrowed through script_call::invoke_scope, as trainer_features does for CREATE_PED.
+    if (!script_call::available()) {
+        gta6master_log::write("PAUSE_CLOCK skipped: script_call is not available, so no script thread can be borrowed.");
         return false;
     }
-    std::uintptr_t object{};
+    const auto selection = native_invoker::find_script_context_for_programs(
+        {builtin_cheats::kCheatsProgramHash, builtin_cheats::kGamemodesProgramHash});
+    if (!selection.context) {
+        gta6master_log::write("PAUSE_CLOCK skipped: the main story script context was not found.");
+        return false;
+    }
     const auto getter = native_invoker::game_image_base() + kClockObjectGetterRva;
-    if (!fault_guard::guarded([&] { object = reinterpret_cast<std::uintptr_t (*)()>(getter)(); }) || !object) {
-        gta6master_log::write("PAUSE_CLOCK skipped: script thread " + std::to_string(script.thread_id()) +
-            " has no clock object, so the game would fault.");
+    std::uintptr_t object{};
+    std::uint32_t fault{};
+    // No logging inside the scope: only plain reads and the one Native.
+    auto body = [&]() noexcept -> bool {
+        if (!fault_guard::guarded([&] { object = reinterpret_cast<std::uintptr_t (*)()>(getter)(); }) || !object)
+            return true;
+        native_invoker::invoke<void>(kPauseClock, paused);
+        fault = static_cast<std::uint32_t>(native_invoker::last_call_fault());
+        return fault == 0;
+    };
+    const auto result = script_call::invoke_scope(selection.context, "PAUSE_CLOCK", body);
+    if (result != script_call::Result::Ok && result != script_call::Result::BodyFaulted) {
+        gta6master_log::write(std::string("PAUSE_CLOCK skipped: the script scope was refused: ") +
+            script_call::describe(result));
         return false;
     }
-    native_invoker::invoke<void>(kPauseClock, paused);
-    if (const auto fault = native_invoker::last_call_fault()) {
+    if (!object) {
+        gta6master_log::write("PAUSE_CLOCK skipped: the borrowed script thread has no clock object, so the game would fault.");
+        return false;
+    }
+    if (fault || result == script_call::Result::BodyFaulted) {
         char details[96];
-        std::snprintf(details, sizeof(details), "PAUSE_CLOCK faulted (0x%08X) as script thread %u.",
-            static_cast<unsigned>(fault), static_cast<unsigned>(script.thread_id()));
+        std::snprintf(details, sizeof(details), "PAUSE_CLOCK faulted (0x%08X) in a borrowed story script thread.",
+            static_cast<unsigned>(fault));
         gta6master_log::write(details);
         return false;
     }
