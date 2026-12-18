@@ -75,6 +75,9 @@ Preference preference = Preference::System;
 Language language = Language::English;
 bool busy{};
 bool auto_attach_enabled = true;
+// GTA6MASTER_NO_AUTO_ATTACH=1 (set by tests/gui_smoke.ps1): never auto-inject in this run, so a test
+// never touches a game the user is playing. The saved preference is left as it is.
+bool auto_attach_blocked{};
 // Read by the DLL each time the trainer opens: press Esc in the game first so it pauses.
 bool auto_pause_enabled{};
 // Minimize the loader to the taskbar after each successful injection.
@@ -834,6 +837,7 @@ void update_options_menu() {
     CheckMenuItem(options_menu, ID_AUTO_PAUSE, MF_BYCOMMAND | (auto_pause_enabled ? MF_CHECKED : MF_UNCHECKED));
     set_menu_label(GetMenu(main_window), options_menu_position, true, Text::OptionsMenu);
     set_menu_label(options_menu, ID_AUTO_ATTACH, false, Text::AutoAttachVodka);
+    EnableMenuItem(options_menu, ID_AUTO_ATTACH, MF_BYCOMMAND | (auto_attach_blocked ? MF_GRAYED : MF_ENABLED));
     set_menu_label(options_menu, ID_AUTO_PAUSE, false, Text::AutoPauseGame);
     CheckMenuItem(options_menu, ID_AUTO_MINIMIZE, MF_BYCOMMAND | (auto_minimize_enabled ? MF_CHECKED : MF_UNCHECKED));
     set_menu_label(options_menu, ID_AUTO_MINIMIZE, false, Text::AutoMinimizeLoader);
@@ -1045,6 +1049,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
                     case ID_ATTACH: begin_operation(true); return 0;
                     case ID_DETACH: begin_operation(false); return 0;
                     case ID_AUTO_ATTACH:
+                        if (auto_attach_blocked) return 0;
                         auto_attach_enabled = !auto_attach_enabled;
                         save_flag(auto_attach_value, auto_attach_enabled);
                         update_options_menu();
@@ -1127,7 +1132,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
 
     preference = i18n::load_preference();
     language = i18n::resolve(preference);
-    auto_attach_enabled = load_flag(auto_attach_value, true);
+    wchar_t no_auto_attach[2]{};
+    auto_attach_blocked = GetEnvironmentVariableW(L"GTA6MASTER_NO_AUTO_ATTACH", no_auto_attach, 2) != 0;
+    auto_attach_enabled = !auto_attach_blocked && load_flag(auto_attach_value, true);
     auto_pause_enabled = load_flag(auto_pause_value, false);
     auto_minimize_enabled = load_flag(auto_minimize_value, true);
     auto_update_enabled = load_flag(auto_update_value, true);
