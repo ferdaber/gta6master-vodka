@@ -25,11 +25,13 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <iterator>
 #include <mutex>
 #include <thread>
 #include <string>
+#include <vector>
 
 namespace game_features {
 namespace {
@@ -276,53 +278,107 @@ constexpr ULONGLONG kAutoWaypointRetryDelay = 2000;
 // Covers the landing spot: street level up to 48 m, dry ground up to 96 m, and 80 m short of an
 // activity plus the street search there.
 constexpr float kAutoWaypointArrivedRadius = 150.0f;
-// Activities are cancelled by the game when the player appears on top of them, so teleports to
-// one land this far away and let the player walk or drive in.
+// Missions are cancelled by the game when the player appears on top of them, so teleports to one
+// land this far away and let the player walk or drive in. Other map icons (shops and so on) land
+// at the icon.
 constexpr float kActivityApproachDistance = 80.0f;
 // The waypoint state singleton (pointer at this RVA; IS_WAYPOINT_ACTIVE and the waypoint coordinate
 // handler read it) holds at +0x08 the blip the waypoint is drawn on. A waypoint placed on a map icon
-// (mission, activity, shop) reuses that icon's blip and stores the icon's hash at +0x30; one clicked
-// on the empty map uses its own blip and leaves +0x30 zero. Blip +0x04 looks like a category:
-// 0x12 for two missions, 0x13 for a shop, 0x0D for a plain waypoint (live reads, 2026-12-16).
+// (mission, shop) reuses that icon's blip and stores a non-zero hash at +0x30; one clicked on the
+// empty map uses its own blip and leaves +0x30 zero (live reads, 2026-12-16).
 constexpr std::uintptr_t kWaypointStateRva = 0x074FC268;
+// Blips are 0x150-byte records in one pool, with a self pointer at +0x50, the icon sprite hash at
+// +0x88 and a category hash at +0x110. The game overwrites +0x110 on the blip the waypoint is on,
+// so the category comes from the other blips that show the same sprite (live reads, 2026-12-17).
+constexpr std::size_t kBlipSize = 0x150;
+constexpr std::size_t kBlipSelfOffset = 0x50;
+constexpr std::size_t kBlipSpriteOffset = 0x88;
+constexpr std::size_t kBlipCategoryOffset = 0x110;
+// About 970 blips were live; the pool spanned under 0x150 * 1000 bytes on either side of any blip.
+constexpr std::size_t kBlipScanSpan = kBlipSize * 4000;
+// Categories whose blips are missions: generic mission markers and story missions with a character
+// icon (both confirmed in game), plus a third mission-like group of character icons.
+constexpr std::uint32_t kMissionBlipCategories[] = {0x59F93835, 0xD747071F, 0xA7BCE98F};
 struct WaypointIcon {
-    bool known{};         // The state could be read.
-    std::uint32_t hash{}; // Non-zero when the waypoint is on a map icon.
-    std::uint32_t kind{};
+    bool known{};            // The state could be read.
+    std::uint32_t hash{};    // Non-zero when the waypoint is on a map icon.
+    std::uint32_t sprite{};
+    std::uintptr_t blip{};
 };
 WaypointIcon read_waypoint_icon() noexcept {
     const auto base = native_invoker::game_image_base();
-    std::uintptr_t state{}, blip{};
+    std::uintptr_t state{};
     WaypointIcon icon{};
     if (!base || process_memory::read(base + kWaypointStateRva, {reinterpret_cast<char*>(&state), sizeof(state)}) ||
-        !state || process_memory::read(state + 0x08, {reinterpret_cast<char*>(&blip), sizeof(blip)}) || !blip ||
+        !state || process_memory::read(state + 0x08, {reinterpret_cast<char*>(&icon.blip), sizeof(icon.blip)}) ||
+        !icon.blip ||
         process_memory::read(state + 0x30, {reinterpret_cast<char*>(&icon.hash), sizeof(icon.hash)}) ||
-        process_memory::read(blip + 0x04, {reinterpret_cast<char*>(&icon.kind), sizeof(icon.kind)}))
+        process_memory::read(icon.blip + kBlipSpriteOffset, {reinterpret_cast<char*>(&icon.sprite), sizeof(icon.sprite)}))
         return {};
     icon.known = true;
     return icon;
+}
+struct SpriteCategories {
+    unsigned blips{};    // Other blips with the sprite and a category.
+    unsigned missions{}; // Of those, blips in a mission category.
+    std::uint32_t first{};
+};
+// Reads the categories of the other blips that show `sprite`, scanning the pool around `blip`.
+SpriteCategories sprite_categories(std::uintptr_t blip, std::uint32_t sprite) {
+    SpriteCategories result{};
+    const auto start = blip > kBlipScanSpan ? blip - kBlipScanSpan : 0;
+    const auto end = blip + kBlipScanSpan;
+    std::vector<char> chunk(process_memory::max_transfer_size);
+    const auto u32 = [&](std::size_t at) {
+        std::uint32_t value{};
+        std::memcpy(&value, chunk.data() + at, sizeof(value));
+        return value;
+    };
+    // Chunks overlap by one record so a record on a chunk boundary is seen whole.
+    const auto step = chunk.size() - kBlipSize;
+    for (auto address = start & ~std::uintptr_t{7}; address < end; address += step) {
+        if (process_memory::read(address, chunk)) continue;
+        for (std::size_t offset = 0; offset + kBlipSize <= chunk.size() && offset < step; offset += 8) {
+            std::uintptr_t self{};
+            std::memcpy(&self, chunk.data() + offset + kBlipSelfOffset, sizeof(self));
+            if (self != address + offset || self == blip || u32(offset + kBlipSpriteOffset) != sprite) continue;
+            const auto category = u32(offset + kBlipCategoryOffset);
+            if (!category) continue;
+            if (!result.blips++) result.first = category;
+            if (std::find(std::begin(kMissionBlipCategories), std::end(kMissionBlipCategories), category) !=
+                std::end(kMissionBlipCategories)) ++result.missions;
+        }
+    }
+    return result;
 }
 // Fallback when the state cannot be read: a waypoint on an icon often snaps to the icon's
 // whole-number height (3.00, 25.00), but not always (7.10 on a mission), so this misses some.
 bool waypoint_height_looks_like_icon(float z) noexcept {
     return std::isfinite(z) && z != 0.0f && std::abs(z - std::round(z)) < 0.005f;
 }
-bool waypoint_on_map_icon(float z) {
+// How far short of the waypoint to land: missions need the player to arrive, so they and any icon
+// that cannot be identified land kActivityApproachDistance away; other icons land at the icon.
+float waypoint_approach_distance(float z) {
     const auto icon = read_waypoint_icon();
-    char details[192];
-    if (icon.known) {
-        if (!icon.hash) return false;
+    char details[256];
+    if (!icon.known) {
+        const bool on_icon = waypoint_height_looks_like_icon(z);
         std::snprintf(details, sizeof(details),
-            "Waypoint is on a map icon (hash 0x%08X, blip kind 0x%X); landing short so the game keeps it.",
-            icon.hash, icon.kind);
+            "Waypoint state unreadable; height %.2f %s like a map icon.", z, on_icon ? "looks" : "does not look");
         gta6master_log::write(details);
-        return true;
+        return on_icon ? kActivityApproachDistance : 0.0f;
     }
-    const bool on_icon = waypoint_height_looks_like_icon(z);
+    if (!icon.hash) return 0.0f;
+    const auto categories = sprite_categories(icon.blip, icon.sprite);
+    // A sprite no other blip shows is usually a story character's mission icon.
+    const bool mission = !categories.blips || categories.missions;
     std::snprintf(details, sizeof(details),
-        "Waypoint state unreadable; height %.2f %s like a map icon.", z, on_icon ? "looks" : "does not look");
+        "Waypoint is on a map icon (hash 0x%08X, sprite 0x%08X; %u other blips, category 0x%08X, %u in a "
+        "mission category); %s.", icon.hash, icon.sprite, categories.blips, categories.first,
+        categories.missions, mission ? "treating it as a mission and landing short so the game keeps it"
+                                     : "not a mission, landing at the icon");
     gta6master_log::write(details);
-    return on_icon;
+    return mission ? kActivityApproachDistance : 0.0f;
 }
 std::atomic<bool> g_wanted_refresh_pending{};
 std::mutex g_wanted_level_mutex;
@@ -3515,7 +3571,7 @@ bool teleport_to_waypoint() {
         const auto entity = vehicle.IsValid() ? vehicle : ped;
         return trainer_features::begin_teleport(ped, entity, {waypoint.x, waypoint.y, waypoint.z},
             native_invoker::invoke<float>(kGetEntityHeading, entity), true,
-            waypoint_on_map_icon(waypoint.z) ? kActivityApproachDistance : 0.0f);
+            waypoint_approach_distance(waypoint.z));
     });
 }
 

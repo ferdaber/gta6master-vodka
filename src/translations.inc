@@ -905,3 +905,5 @@ MESSAGE(SpawnVehicleByGame, "Spawn vehicle###spawn_vehicle", "生成载具###spa
 MESSAGE(SpawnGamePlacementStarted, "The game is choosing a place for the vehicle.", "游戏正在为载具选择位置。")
 MESSAGE(SpawnGamePlacementDone, "The game placed the vehicle.", "游戏已放置载具。")
 MESSAGE(SpawnGamePlacementNoPlace, "The game found no suitable place for this vehicle here.", "游戏在附近找不到适合该载具的位置。")
+MESSAGE(ControllerShortcut, "Controller: hold RB and press D-pad Left to open or close the menu", "手柄：按住 RB 并按十字键左以打开或关闭菜单")
+MESSAGE(ControllerShortcutHelp, "The D-pad moves through the menu, A selects, B goes back or closes the menu. If the game also reacts to the controller while the menu is open, turn on \"Pause the game (Esc) before showing the trainer\" in the loader's Options menu.", "十字键在菜单中移动，A 选择，B 返回或关闭菜单。如果菜单打开时游戏仍响应手柄，请在加载器的“选项”菜单中开启“显示修改器前先暂停游戏（Esc）”。")

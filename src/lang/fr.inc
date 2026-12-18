@@ -869,3 +869,5 @@ TRANSLATION(SpawnVehicleByGame, "Faire apparaître le véhicule###spawn_vehicle"
 TRANSLATION(SpawnGamePlacementStarted, "Le jeu choisit un emplacement pour le véhicule.")
 TRANSLATION(SpawnGamePlacementDone, "Le jeu a placé le véhicule.")
 TRANSLATION(SpawnGamePlacementNoPlace, "Le jeu n'a trouvé aucun emplacement adapté à ce véhicule ici.")
+TRANSLATION(ControllerShortcut, "Manette : maintenir RB et appuyer sur la croix gauche pour ouvrir ou fermer le menu")
+TRANSLATION(ControllerShortcutHelp, "La croix directionnelle parcourt le menu, A sélectionne, B revient en arrière ou ferme le menu. Si le jeu réagit aussi à la manette quand le menu est ouvert, activez « Mettre le jeu en pause (Échap) avant d’afficher le trainer » dans le menu Options du lanceur.")

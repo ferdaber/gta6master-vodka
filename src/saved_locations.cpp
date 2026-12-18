@@ -56,7 +56,12 @@ bool read_file(const std::filesystem::path& path, std::vector<Location>& locatio
     std::ifstream stream(path, std::ios::binary);
     stream.imbue(std::locale::classic());
     std::string header;
-    if (!std::getline(stream, header) || header != "GTAVI_MASTER_LOCATIONS 1") return false;
+    if (!std::getline(stream, header)) return false;
+    // Accept files another editor saved with a UTF-8 BOM or Windows line endings; the entries
+    // below are whitespace separated, so only the header line needs this.
+    if (header.starts_with("\xEF\xBB\xBF")) header.erase(0, 3);
+    if (!header.empty() && header.back() == '\r') header.pop_back();
+    if (header != "GTAVI_MASTER_LOCATIONS 1") return false;
     std::vector<Location> loaded;
     while (stream >> std::ws && stream.peek() != std::char_traits<char>::eof()) {
         Location location;

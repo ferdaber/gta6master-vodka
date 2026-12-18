@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 namespace world_features {
@@ -74,6 +75,10 @@ bool set_game_paused(bool paused);
 [[nodiscard]] bool far_lights_disabled() noexcept;
 bool set_far_lights_disabled(bool disabled);
 i18n::Text weather_name(std::uint32_t hash) noexcept;
+// The game's own name for a weather type ("am_clear"), or nullptr when it is not a known one.
+const char* weather_internal_name(std::uint32_t hash) noexcept;
+// SET_WEATHER_TYPE's hash of a weather type name (lower-case joaat).
+std::uint32_t weather_hash_from_name(std::string_view name) noexcept;
 [[nodiscard]] bool random_world_feature_available(RandomWorldFeature feature) noexcept;
 [[nodiscard]] bool random_world_feature_enabled(RandomWorldFeature feature) noexcept;
 bool set_random_world_feature_enabled(RandomWorldFeature feature, bool enabled);

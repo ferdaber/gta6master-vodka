@@ -19,6 +19,8 @@ end)
 
 `gta6master.native.invoke(hash, signature, args, callback)` 接受 Lua 整数、十进制字符串或 `0x` 十六进制字符串作为 64 位 Native hash。签名由脚本指定，例如 `{ args = { "ped", "bool" }, returns = "void" }` 对应 `{ ped, true }`。支持 `bool`、`int8/uint8`、`int16/uint16`、`int32/uint32`、`int64/uint64`、`float`、`double`、`pointer`、`string`、`guid`、`ped`、`entity` 和 `vector3`。整数指针地址可用 Lua 整数或十六进制字符串传入。字符串参数按 NUL 结尾缓冲区地址传递，字符串返回签名按指针地址整数返回。GUID、Ped 和 Entity 的参数与回调结果均使用 `{ low, high }` 数组，下标 `1` 和 `2` 分别存放低位和高位的 64 位 Lua 整数。Vector3 使用含三个数字的数组表。每个调用最多占用 32 个 Native 参数槽。
 
+角度单位：在此版本中，`GET_ENTITY_HEADING`（`0x91D0AAF83DCF226A`）和 `GET_GAMEPLAY_CAM_ROT`（`0xA7D6A859FDAD2D4A`）返回弧度，`_CAM_SET_GAMEPLAY_WORLD_HEADING`（`0x224E1DBA852E7778`）也接受弧度，而修改器的 `set_heading` 操作使用角度。
+
 成功入队返回 `true, request_id`。参数、签名或运行时检查失败时返回 `nil, error`。异步执行后的回调收到 `true, result`、`true`（`void` 返回）或 `false, error`。完整示例见 `examples/native_invoke.lua`。脚本错误会写入日志并停用对应脚本。脚本以 Lua 5.4 源码加载。
 
 ### Lua 开关接口
@@ -59,7 +61,7 @@ trainer.run("acquire_weapon", trainer.catalog("weapons")[1], 100)
 | 武器 | `keep_weapons_on_death`、`auto_refill_ammo`、`infinite_ammo_clip`、`infinite_ammo` |
 | 世界 | `follow_system_clock`、`pause_clock`、`pause_game`、`blackout`、`random_peds_flee`、`game_speed`、`traffic_density`、`pedestrian_density`、`ambient_density`、`random_police`、`random_trains`、`random_boats`、`hold_clock`、`hold_weather` |
 
-`set("hold_clock", true, hour, minute)` 锁定指定时间，省略时间时锁定当前游戏时间。`set("hold_weather", true, weather)` 接受 `catalog("weather")` 中的名称或天气 hash。锁定开启时再次传入新参数即可修改锁定值。
+`set("hold_clock", true, hour, minute)` 锁定指定时间，省略时间时锁定当前游戏时间。`set("hold_weather", true, weather)` 和 `set_weather` 接受 `catalog("weather")` 中的游戏天气名称（如 `am_clear`、`am_highpressure`）、英文天气类别（如 `"Rain"`），或以整数或 `0x` 字符串表示的天气 hash。名称只匹配游戏已加载的天气类型；`catalog("weather")` 将未知类型显示为 hash。锁定开启时再次传入新参数即可修改锁定值。
 
 | 分类 | 操作 |
 | --- | --- |

@@ -1,6 +1,7 @@
 #include "world_features.hpp"
 #include "game_speed_hook.hpp"
 
+#include "fault_guard.hpp"
 #include "game_features.hpp"
 #include "logger.hpp"
 #include "native_invoker.hpp"
@@ -306,6 +307,47 @@ void tick_time_scale() noexcept {
     gta6master_log::write("Game speed re-applied after the game changed its value to " + format_scale(current) + "x.");
 }
 
+// PAUSE_CLOCK (handler RVA 0x3CD53C0) takes a game lock, then its worker (RVA 0x29974E0) writes
+// the global pause byte and bit 0x02 of +0x123 in an object that RVA 0xA54D90 finds through the
+// active script thread (TLS +0x1478, the same slot CREATE_PED needs). The UpdateAll hook runs
+// between scripts, where that slot is null: the object is null, the worker faults after the
+// global byte changed, and the skipped unlock later takes the game down. So run it as a script
+// thread, check the object first, and never call it when the object is missing.
+constexpr std::uintptr_t kClockObjectGetterRva = 0x00A54D90;
+constexpr std::array<std::uint8_t, 10> kClockObjectGetterBytes{
+    0x56, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8D, 0x74, 0x24, 0x2C};
+
+bool clock_object_getter_matches() noexcept {
+    const auto base = native_invoker::game_image_base();
+    std::array<std::uint8_t, kClockObjectGetterBytes.size()> bytes{};
+    return base && !process_memory::read(base + kClockObjectGetterRva,
+        {reinterpret_cast<char*>(bytes.data()), bytes.size()}) && bytes == kClockObjectGetterBytes;
+}
+
+bool pause_clock_native(bool paused) noexcept {
+    native_invoker::ScriptThreadScope script;
+    if (!script.active()) {
+        gta6master_log::write("PAUSE_CLOCK skipped: no game script thread is available to run it.");
+        return false;
+    }
+    std::uintptr_t object{};
+    const auto getter = native_invoker::game_image_base() + kClockObjectGetterRva;
+    if (!fault_guard::guarded([&] { object = reinterpret_cast<std::uintptr_t (*)()>(getter)(); }) || !object) {
+        gta6master_log::write("PAUSE_CLOCK skipped: script thread " + std::to_string(script.thread_id()) +
+            " has no clock object, so the game would fault.");
+        return false;
+    }
+    native_invoker::invoke<void>(kPauseClock, paused);
+    if (const auto fault = native_invoker::last_call_fault()) {
+        char details[96];
+        std::snprintf(details, sizeof(details), "PAUSE_CLOCK faulted (0x%08X) as script thread %u.",
+            static_cast<unsigned>(fault), static_cast<unsigned>(script.thread_id()));
+        gta6master_log::write(details);
+        return false;
+    }
+    return true;
+}
+
 bool restore_clock_pause_if_owned() noexcept {
     if (!g_original_clock_pause) return true;
     if (!clock_pause_available()) return false;
@@ -314,7 +356,7 @@ bool restore_clock_pause_if_owned() noexcept {
         g_original_clock_pause.reset();
         return true;
     }
-    native_invoker::invoke<void>(kPauseClock, *g_original_clock_pause);
+    if (!pause_clock_native(*g_original_clock_pause)) return false;
     if (native_invoker::invoke<bool>(kIsClockPaused) != *g_original_clock_pause) return false;
     g_original_clock_pause.reset();
     return true;
@@ -406,7 +448,7 @@ bool set_clock_sync_enabled(bool enabled) noexcept {
 
 bool clock_pause_available() noexcept {
     return native_invoker::ready() && native_invoker::find_handler(kPauseClock) &&
-        native_invoker::find_handler(kIsClockPaused);
+        native_invoker::find_handler(kIsClockPaused) && clock_object_getter_matches();
 }
 
 bool clock_pause_enabled() noexcept {
@@ -513,11 +555,14 @@ bool set_clock_paused(bool paused) {
         if (paused) {
             const bool current = native_invoker::invoke<bool>(kIsClockPaused);
             if (!g_original_clock_pause) g_original_clock_pause = current;
-            native_invoker::invoke<void>(kPauseClock, true);
+            if (!pause_clock_native(true)) {
+                g_original_clock_pause.reset();
+                g_clock_pause_requested.store(false, std::memory_order_release);
+                return Text::ClockPauseFailed;
+            }
             const bool confirmed = native_invoker::invoke<bool>(kIsClockPaused);
             if (!confirmed) {
-                if (g_original_clock_pause)
-                    native_invoker::invoke<void>(kPauseClock, *g_original_clock_pause);
+                if (g_original_clock_pause) pause_clock_native(*g_original_clock_pause);
                 g_original_clock_pause.reset();
                 g_clock_pause_requested.store(false, std::memory_order_release);
                 gta6master_log::write("Clock pause request failed Native readback.");
@@ -809,18 +854,69 @@ bool set_gravity_level(std::int32_t level) {
     });
 }
 
+namespace {
+struct KnownWeather {
+    const char* name;
+    Text kind;
+};
+// The main weather types of GTA VI 1.0.2.1 (data/levels/americas/weather.xml): the am_* list and
+// the older GTA-V-style types the game still loads. Seasonal and mission variants (am_*_w,
+// am_mission_* and so on) are not listed; they show as their hash.
+constexpr KnownWeather kKnownWeather[] = {
+    {"am_highpressure", Text::WeatherClear}, {"am_highpressure_cool", Text::WeatherClear},
+    {"am_clear", Text::WeatherClear}, {"am_clear_cool", Text::WeatherClear}, {"am_sunny", Text::WeatherClear},
+    {"am_scattered_clouds", Text::WeatherClouds}, {"am_clouds", Text::WeatherClouds},
+    {"am_mixed", Text::WeatherClouds}, {"am_mixed_heavy", Text::WeatherClouds},
+    {"am_overcast_light", Text::WeatherOvercast}, {"am_overcast_bright", Text::WeatherOvercast},
+    {"am_overcast", Text::WeatherOvercast},
+    {"am_haze", Text::WeatherFog}, {"am_haze_cool", Text::WeatherFog}, {"am_veryhaze", Text::WeatherFog},
+    {"am_misty", Text::WeatherFog}, {"am_patchymist", Text::WeatherFog}, {"am_fog", Text::WeatherFog},
+    {"am_veryfoggy", Text::WeatherFog}, {"am_seafog", Text::WeatherFog},
+    {"am_drizzle", Text::WeatherRain}, {"am_shower", Text::WeatherRain}, {"am_heavyshowera", Text::WeatherRain},
+    {"am_heavyshowerb", Text::WeatherRain}, {"am_rain", Text::WeatherRain}, {"am_heavyrain", Text::WeatherRain},
+    {"am_convection", Text::WeatherThunder}, {"am_thunder", Text::WeatherThunder},
+    {"am_thunder_lightning", Text::WeatherThunder}, {"am_thunder_storm", Text::WeatherThunder},
+    {"am_tropical_storm", Text::WeatherHurricane}, {"am_hurricane", Text::WeatherHurricane},
+    {"sandstorm", Text::WeatherOther},
+    {"highpressure", Text::WeatherClear}, {"sunny", Text::WeatherClear}, {"clear", Text::WeatherClear},
+    {"extrasunny", Text::WeatherClear}, {"misty", Text::WeatherFog}, {"fog", Text::WeatherFog},
+    {"foggy", Text::WeatherFog}, {"clouds", Text::WeatherClouds}, {"cloudy", Text::WeatherClouds},
+    {"overcast", Text::WeatherOvercast}, {"overcastdark", Text::WeatherOvercast},
+    {"drizzle", Text::WeatherRain}, {"rain", Text::WeatherRain}, {"shower", Text::WeatherRain},
+    {"thunder", Text::WeatherThunder}, {"thunderstorm", Text::WeatherThunder},
+    {"hurricane", Text::WeatherHurricane},
+    {"snow", Text::WeatherSnow}, {"snowlight", Text::WeatherSnow}, {"blizzard", Text::WeatherSnow},
+    {"xmas", Text::WeatherSnow},
+};
+
+const KnownWeather* known_weather(std::uint32_t hash) noexcept {
+    for (const auto& weather : kKnownWeather)
+        if (joaat(weather.name) == hash) return &weather;
+    return nullptr;
+}
+} // namespace
+
 Text weather_name(std::uint32_t hash) noexcept {
-    switch (hash) {
-        case joaat("sunny"): case joaat("clear"): case joaat("extrasunny"): return Text::WeatherClear;
-        case joaat("clouds"): case joaat("cloudy"): return Text::WeatherClouds;
-        case joaat("overcast"): return Text::WeatherOvercast;
-        case joaat("rain"): case joaat("drizzle"): return Text::WeatherRain;
-        case joaat("thunder"): case joaat("thunderstorm"): return Text::WeatherThunder;
-        case joaat("fog"): case joaat("foggy"): case joaat("misty"): return Text::WeatherFog;
-        case joaat("snow"): case joaat("snowlight"): case joaat("blizzard"): case joaat("xmas"): return Text::WeatherSnow;
-        case joaat("hurricane"): return Text::WeatherHurricane;
-        default: return Text::WeatherOther;
+    const auto* weather = known_weather(hash);
+    return weather ? weather->kind : Text::WeatherOther;
+}
+
+const char* weather_internal_name(std::uint32_t hash) noexcept {
+    const auto* weather = known_weather(hash);
+    return weather ? weather->name : nullptr;
+}
+
+std::uint32_t weather_hash_from_name(std::string_view name) noexcept {
+    std::uint32_t hash{};
+    for (const char c : name) {
+        hash += static_cast<unsigned char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+        hash += hash << 10;
+        hash ^= hash >> 6;
     }
+    hash += hash << 3;
+    hash ^= hash >> 11;
+    hash += hash << 15;
+    return hash;
 }
 
 bool random_world_feature_available(RandomWorldFeature feature) noexcept {
