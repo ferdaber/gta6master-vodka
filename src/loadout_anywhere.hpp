@@ -18,16 +18,17 @@
 // takes the request and the plain one declines it:
 //     f_00819c (T5819) code offset 0x0081FD: push 0 (op 33, raw DD 0B) -> push 1 (op 34, raw 1A 90)
 //     f_0d9219 (T797)  code offset 0x0D927A: the same
-// Set "outfits" (toggle "Loadout outfits"): T5819.v5 f_26d862 (activate) stores the outfit
-// view-model flag (+112) as `mode > 0` (unsigned), so the vehicle / on-foot mode 0 lists no outfits.
-//     code offset 0x26DE72: op 206 (unsigned >, raw 16 69) -> op 221 (signed >=, raw A9 28)
-// makes it `mode >= 0`. VM handlers [confirmed by disassembly]: op 206 at RVA 0x03DE45E0 compares the
-// two popped i32 and continues with `seta` (0x03DE6110); op 221 at 0x03DE504F with `setge`; both pop
-// two and push one, no operand bytes. Side effect: mode -1 (unsigned 0xFFFFFFFF) gave true before
-// and gives false now.
+// Set "outfits" (toggle "Loadout outfits"): the outfit view-model T4353 f_2d668e reads the flag
+// `[this+56] +112` (set as `mode > 0` by T5819 activate f_26d862, i.e. trunk/locker only) before it
+// lists outfits. The set changes only that read, not the flag (which a second reader uses for the
+// body-armor slot; patching the flag itself at 0x26DE72 removed the armor toggle in the game):
+//     code 0x2D67E5 `ldfld.u8 +112` (op 57, raw 95 71 B5) -> `ldfld.u8 +80` (95 71 15)
+// i.e. one operand byte at code offset 0x2D67E7: B5 -> 15. Operand byte 0 decodes as
+// ((raw ^ 0x85) * 0x6D) & 0xFF: B5 -> 112, 15 -> 80 (cross-check: f_2e1c43 at 0x2E1C4D is
+// `stfld.u8 +80` = 97 23 15). Which flag +80 is, is the analyst's choice; only the bytes are verified.
 //
-// Raw opcode = op * inverse(0x3315) mod 2^16, so each op has exactly one 2-byte encoding; every
-// patch swaps one 2-byte instruction for another, so no length or alignment changes.
+// Raw opcode = op * inverse(0x3315) mod 2^16, so each op has exactly one 2-byte encoding; no patch
+// changes an instruction's length, so alignment and branch targets stay as they are.
 //
 // Where the code lives [confirmed by disassembly]: the VM's call setup (RVA 0x03DE2390, called from
 // script_call 0x03DE1F10) stores the frame's instruction pointer as `code_offset + [program + 0xE8]`
@@ -37,8 +38,8 @@
 // Confirmed in the game for the weapons set on 2026-12-18 (bytes matched, writes stuck, reloads).
 //
 // Safety: nothing is written unless the program hash, the code size and two signature windows
-// around each site (taken from the cached script file) match, and each 2-byte site holds exactly
-// its original or its patched bytes. Within a set all sites change or none: a failed write reverts
+// around each site (taken from the cached script file) match, and each site (1 or 2 bytes) holds
+// exactly its original or its patched bytes. Within a set all sites change or none: a failed write reverts
 // the ones before it. A set never reads or writes another set's sites.
 //
 // Pure logic over a MemoryAccess, so it is tested on fake memory (tests/loadout_anywhere.cpp).
@@ -50,7 +51,7 @@ inline constexpr std::uintptr_t kProgramCodeOffset = 0xE8;           // u64: cod
 inline constexpr std::uintptr_t kProgramCodeSizeOffset = 0xF8;       // u32
 inline constexpr std::uint32_t kCodeSize = 0x002EDE2Du;              // gamemodes in build 1.0.2.1
 
-inline constexpr std::size_t kSiteBytes = 2;
+inline constexpr std::size_t kSiteBytes = 2;  // the most bytes a site may have; each site has its own length
 
 // Raw bytes of the cached script file (re-kit/cache/story000_scripts/947d998bd81f7ac1_17ca1d94.bin,
 // file offset = 0x180 + code offset). Windows contain no callnative, call or type-token operand, in
@@ -70,17 +71,16 @@ inline constexpr std::uint8_t kWheelContext[33]{
     0x69, 0x19, 0xAA, 0xDD, 0x0B, 0xD7, 0x32, 0x08, 0xDD, 0x0B, 0x2C, 0x95, 0x77, 0xF1, 0xA7, 0xB6, 0x7A,
     0x08, 0xF6, 0xC2, 0xD4, 0x05, 0x41, 0x8F, 0xB0, 0x17, 0xE0, 0x5E, 0x67, 0x67, 0x85, 0x94, 0x98};
 
-// --- Set "outfits" ---
-inline constexpr std::uint8_t kUnsignedGreater[kSiteBytes]{0x16, 0x69};  // op 206
-inline constexpr std::uint8_t kSignedGreaterEq[kSiteBytes]{0xA9, 0x28};  // op 221
-// f_26d862 entry: enter_ex args=1 locs=123; ldthis.i64 +96.
-inline constexpr std::uint8_t kActivatePrologue[9]{0xD6, 0x96, 0xE0, 0x13, 0xA7, 0xB6, 0x03, 0x8B, 0x65};
-// stloc.peek 1; brnull; ldloc.1; ldarg.0; op410 (address of this +272, the context mode);
-// ldind.i32 +0; push 0; [op 206 = the site, index 22]; stfld.u8 +112; ldthis.i64 +184; brnotnull.
-// Occurs exactly once in the code block.
-inline constexpr std::uint8_t kActivateContext[36]{
-    0xA0, 0x87, 0xE0, 0x5D, 0x2A, 0x2B, 0x94, 0xA7, 0xB6, 0x56, 0x3B, 0x7A, 0x08, 0xB2, 0xC9, 0xD5, 0xF1, 0x04,
-    0x64, 0x85, 0xDD, 0x0B, 0x16, 0x69, 0x97, 0x23, 0xB5, 0x03, 0x8B, 0x1D, 0x14, 0xB7, 0xEE, 0x94, 0xA7, 0xB6};
+// --- Set "outfits" (one-byte site) ---
+inline constexpr std::uint8_t kOperand112[1]{0xB5};  // ldfld.u8 operand +112
+inline constexpr std::uint8_t kOperand80[1]{0x15};   // ldfld.u8 operand +80
+// f_2d668e entry: enter_ex args=1 locs=122; ldthis.i64 +88.
+inline constexpr std::uint8_t kOutfitListPrologue[9]{0xD6, 0x96, 0xE0, 0xB6, 0xA7, 0xB6, 0x03, 0x8B, 0x3D};
+// push 3; bne; ldthis.i64 +56; ldfld.u8 [+112 = the site, index 13]; brtrue.s; ldthis.i64 +56;
+// ldloca 3 (up to the call). Occurs exactly once in the code block.
+inline constexpr std::uint8_t kOutfitListContext[23]{
+    0x94, 0x98, 0x45, 0x4C, 0x7C, 0x5E, 0xA7, 0xB6, 0x03, 0x8B, 0x9D, 0x95,
+    0x71, 0xB5, 0xD7, 0x32, 0x07, 0x03, 0x8B, 0x9D, 0x3E, 0x5D, 0xAA};
 
 struct Window {
     std::uint32_t start;  // code offset
@@ -91,8 +91,9 @@ struct Window {
 struct Site {
     const char* name;
     std::uint32_t code_offset;
-    const std::uint8_t* original;  // kSiteBytes
-    const std::uint8_t* patched;   // kSiteBytes
+    std::uint32_t length;          // 1 or 2 bytes
+    const std::uint8_t* original;  // `length` bytes
+    const std::uint8_t* patched;   // `length` bytes
     Window prologue;
     Window context;  // contains the site
 };
@@ -106,15 +107,15 @@ struct PatchSet {
 inline constexpr std::size_t kMaxSites = 4;
 
 inline constexpr Site kWeaponSites[]{
-    {"f_00819c+0x0081FD", 0x0081FDu, kPushZero, kPushOne, {0x00819Cu, kWheelPrologue, sizeof(kWheelPrologue)},
+    {"f_00819c+0x0081FD", 0x0081FDu, 2, kPushZero, kPushOne, {0x00819Cu, kWheelPrologue, sizeof(kWheelPrologue)},
         {0x0081F5u, kWheelContext, sizeof(kWheelContext)}},
-    {"f_0d9219+0x0D927A", 0x0D927Au, kPushZero, kPushOne, {0x0D9219u, kWheelPrologue, sizeof(kWheelPrologue)},
+    {"f_0d9219+0x0D927A", 0x0D927Au, 2, kPushZero, kPushOne, {0x0D9219u, kWheelPrologue, sizeof(kWheelPrologue)},
         {0x0D9272u, kWheelContext, sizeof(kWheelContext)}},
 };
 inline constexpr Site kOutfitSites[]{
-    {"f_26d862+0x26DE72", 0x26DE72u, kUnsignedGreater, kSignedGreaterEq,
-        {0x26D862u, kActivatePrologue, sizeof(kActivatePrologue)},
-        {0x26DE5Cu, kActivateContext, sizeof(kActivateContext)}},
+    {"f_2d668e+0x2D67E7", 0x2D67E7u, 1, kOperand112, kOperand80,
+        {0x2D668Eu, kOutfitListPrologue, sizeof(kOutfitListPrologue)},
+        {0x2D67DAu, kOutfitListContext, sizeof(kOutfitListContext)}},
 };
 
 inline constexpr PatchSet kWeaponSet{"weapons", kWeaponSites, sizeof(kWeaponSites) / sizeof(kWeaponSites[0])};
@@ -124,11 +125,16 @@ constexpr bool set_consistent(const PatchSet& set) noexcept {
     if (set.count == 0 || set.count > kMaxSites) return false;
     for (std::size_t i = 0; i < set.count; ++i) {
         const auto& site = set.sites[i];
-        if (site.code_offset < site.context.start || site.code_offset + kSiteBytes > site.context.start + site.context.size)
+        if (site.length == 0 || site.length > kSiteBytes) return false;
+        if (site.code_offset < site.context.start || site.code_offset + site.length > site.context.start + site.context.size)
             return false;
         const auto index = site.code_offset - site.context.start;
-        for (std::size_t b = 0; b < kSiteBytes; ++b)
-            if (site.context.bytes[index + b] != site.original[b] || site.original[b] == site.patched[b]) return false;
+        bool differs = false;
+        for (std::size_t b = 0; b < site.length; ++b) {
+            if (site.context.bytes[index + b] != site.original[b]) return false;
+            differs = differs || site.original[b] != site.patched[b];
+        }
+        if (!differs) return false;
         if (site.context.start + site.context.size > kCodeSize || site.prologue.start + site.prologue.size > kCodeSize)
             return false;
         if (site.prologue.start + site.prologue.size > site.context.start) return false;
@@ -140,7 +146,7 @@ constexpr bool sets_disjoint(const PatchSet& a, const PatchSet& b) noexcept {
     for (std::size_t i = 0; i < a.count; ++i)
         for (std::size_t j = 0; j < b.count; ++j) {
             const auto x = a.sites[i].code_offset, y = b.sites[j].code_offset;
-            if (x < y + kSiteBytes && y < x + kSiteBytes) return false;
+            if (x < y + b.sites[j].length && y < x + a.sites[i].length) return false;
         }
     return true;
 }
@@ -193,7 +199,8 @@ struct Code {
 enum class SiteState : std::uint8_t { Unknown, Original, Patched, Mismatch, Unreadable };
 
 struct SiteReport {
-    std::uintptr_t address{};       // runtime address of the 2 site bytes
+    std::uintptr_t address{};       // runtime address of the site bytes
+    std::uint32_t length{};         // number of site bytes (before/after hold that many)
     SiteState state{};
     std::uint8_t before[kSiteBytes]{};
     std::uint8_t after[kSiteBytes]{};
@@ -207,7 +214,7 @@ struct SiteReport {
 namespace detail {
 
 inline bool check_window(const script_context::MemoryReader& reader, std::uintptr_t base, const Window& window,
-                         std::uint32_t skip_offset, SiteReport& report) noexcept {
+                         std::uint32_t skip_offset, std::uint32_t skip_length, SiteReport& report) noexcept {
     std::uint8_t buffer[64]{};
     if (window.size > sizeof(buffer) || !reader.read(base + window.start, buffer, window.size)) {
         report.state = SiteState::Unreadable;
@@ -215,7 +222,7 @@ inline bool check_window(const script_context::MemoryReader& reader, std::uintpt
     }
     for (std::uint32_t i = 0; i < window.size; ++i) {
         const std::uint32_t offset = window.start + i;
-        if (offset >= skip_offset && offset < skip_offset + kSiteBytes) continue;  // the site, checked apart
+        if (offset >= skip_offset && offset < skip_offset + skip_length) continue;  // the site, checked apart
         if (buffer[i] != window.bytes[i]) {
             report.state = SiteState::Mismatch;
             report.mismatch_offset = offset;
@@ -234,18 +241,20 @@ inline bool check_window(const script_context::MemoryReader& reader, std::uintpt
                                        const Site& site, SiteReport& report) noexcept {
     report = {};
     report.address = base + site.code_offset;
-    if (!detail::check_window(reader, base, site.prologue, site.code_offset, report) ||
-        !detail::check_window(reader, base, site.context, site.code_offset, report))
+    report.length = site.length;
+    if (site.length == 0 || site.length > kSiteBytes) return report.state = SiteState::Mismatch;
+    if (!detail::check_window(reader, base, site.prologue, site.code_offset, site.length, report) ||
+        !detail::check_window(reader, base, site.context, site.code_offset, site.length, report))
         return report.state;
-    if (!reader.read(report.address, report.before, kSiteBytes)) return report.state = SiteState::Unreadable;
-    std::memcpy(report.after, report.before, kSiteBytes);
-    if (std::memcmp(report.before, site.original, kSiteBytes) == 0) return report.state = SiteState::Original;
-    if (std::memcmp(report.before, site.patched, kSiteBytes) == 0) return report.state = SiteState::Patched;
+    if (!reader.read(report.address, report.before, site.length)) return report.state = SiteState::Unreadable;
+    std::memcpy(report.after, report.before, site.length);
+    if (std::memcmp(report.before, site.original, site.length) == 0) return report.state = SiteState::Original;
+    if (std::memcmp(report.before, site.patched, site.length) == 0) return report.state = SiteState::Patched;
     report.state = SiteState::Mismatch;
     report.mismatch_offset = site.code_offset;
     report.expected = site.original[0];
     report.found = report.before[0];
-    if (report.before[0] == site.original[0] || report.before[0] == site.patched[0]) {
+    if (site.length > 1 && (report.before[0] == site.original[0] || report.before[0] == site.patched[0])) {
         report.mismatch_offset = site.code_offset + 1;
         report.expected = report.before[0] == site.original[0] ? site.original[1] : site.patched[1];
         report.found = report.before[1];
@@ -280,11 +289,12 @@ enum class WriteResult : std::uint8_t { Ok, NotAttempted, Failed };
 // nothing is written), then reads it back. Leaves `report.after` as read back.
 inline WriteResult write_site(const MemoryAccess& memory, SiteReport& report, const std::uint8_t* from,
                               const std::uint8_t* to) noexcept {
+    const std::size_t n = report.length;
     std::uint8_t now[kSiteBytes]{};
-    const bool readable = memory.read(report.address, now, kSiteBytes);
-    if (!readable || std::memcmp(now, from, kSiteBytes) != 0) {
+    const bool readable = n && n <= kSiteBytes && memory.read(report.address, now, n);
+    if (!readable || std::memcmp(now, from, n) != 0) {
         if (readable) {
-            std::memcpy(report.after, now, kSiteBytes);
+            std::memcpy(report.after, now, n);
             report.state = SiteState::Mismatch;  // the caller sets mismatch_offset
             report.expected = from[0];
             report.found = now[0];
@@ -293,27 +303,28 @@ inline WriteResult write_site(const MemoryAccess& memory, SiteReport& report, co
         }
         return WriteResult::NotAttempted;
     }
-    const bool written = memory.write(report.address, to, kSiteBytes);
-    if (!memory.read(report.address, report.after, kSiteBytes)) return WriteResult::Failed;
-    return written && std::memcmp(report.after, to, kSiteBytes) == 0 ? WriteResult::Ok : WriteResult::Failed;
+    const bool written = memory.write(report.address, to, n);
+    if (!memory.read(report.address, report.after, n)) return WriteResult::Failed;
+    return written && std::memcmp(report.after, to, n) == 0 ? WriteResult::Ok : WriteResult::Failed;
 }
 
 // Puts a site back to `from` after this call wrote `to` there (or a write left it torn).
 inline bool undo_site(const MemoryAccess& memory, SiteReport& report, const std::uint8_t* from,
                       const std::uint8_t* to) noexcept {
+    const std::size_t n = report.length;
     std::uint8_t now[kSiteBytes]{};
-    if (!memory.read(report.address, now, kSiteBytes)) return false;
-    if (std::memcmp(now, from, kSiteBytes) == 0) {
-        std::memcpy(report.after, now, kSiteBytes);
+    if (!n || n > kSiteBytes || !memory.read(report.address, now, n)) return false;
+    if (std::memcmp(now, from, n) == 0) {
+        std::memcpy(report.after, now, n);
         return true;
     }
     // Only bytes this call could have produced are overwritten: the target, or a torn mix of both.
-    for (std::size_t i = 0; i < kSiteBytes; ++i)
+    for (std::size_t i = 0; i < n; ++i)
         if (now[i] != from[i] && now[i] != to[i]) return false;
     // What counts is what the memory holds afterwards, whatever the write reported.
-    (void)memory.write(report.address, from, kSiteBytes);
-    if (!memory.read(report.address, report.after, kSiteBytes)) return false;
-    return std::memcmp(report.after, from, kSiteBytes) == 0;
+    (void)memory.write(report.address, from, n);
+    if (!memory.read(report.address, report.after, n)) return false;
+    return std::memcmp(report.after, from, n) == 0;
 }
 
 }  // namespace detail

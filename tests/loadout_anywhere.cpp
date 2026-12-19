@@ -326,15 +326,22 @@ int main() {
         CHECK(r.outcome == Outcome::Changed && both(m, kPatched));
     }
 
-    // 14. Outfits set: constants. op 206 is raw 16 69, op 221 raw A9 28 (VM handlers: seta / setge).
-    static_assert(kOutfitSites[0].code_offset == 0x26DE72 && kOutfitSet.count == 1);
-    static_assert(((0x6916u * 0x3315u) & 0xFFFFu) == 206 && ((0x28A9u * 0x3315u) & 0xFFFFu) == 221);
-    static_assert(kActivateContext[22] == 0x16 && kActivateContext[23] == 0x69 &&
-                  kActivateContext[20] == 0xDD && kActivateContext[21] == 0x0B);  // push 0; op 206
+    // 14. Outfits set: one ONE-BYTE site, the operand of `ldfld.u8 +112` (op 57 = raw 95 71) at 0x2D67E5.
+    static_assert(kOutfitSites[0].code_offset == 0x2D67E7 && kOutfitSites[0].length == 1 && kOutfitSet.count == 1);
+    static_assert(kWeaponSites[0].length == 2 && kWeaponSites[1].length == 2);
+    static_assert(((0x7195u * 0x3315u) & 0xFFFFu) == 57);
+    // Operand byte 0 decodes as ((raw ^ 0x85) * 0x6D) & 0xFF.
+    static_assert((((0xB5u ^ 0x85u) * 0x6Du) & 0xFFu) == 112 && (((0x15u ^ 0x85u) * 0x6Du) & 0xFFu) == 80);
+    static_assert(kOutfitListContext[11] == 0x95 && kOutfitListContext[12] == 0x71 && kOutfitListContext[13] == 0xB5);
     const auto outfit_site = kCode + kOutfitSites[0].code_offset;
-    auto outfit_is = [](const FakeMemory& m, const std::uint8_t (&value)[kSiteBytes]) {
-        return std::memcmp(m.data.data() + (kCode - kBase) + kOutfitSites[0].code_offset, value, kSiteBytes) == 0;
+    const std::uint8_t kOutfitOriginal[2]{0xB5, 0xD7};  // the site byte and the stock byte after it
+    const std::uint8_t kOutfitPatched[2]{0x15, 0xD7};
+    auto outfit_is = [](const FakeMemory& m, const std::uint8_t (&value)[2]) {
+        return std::memcmp(m.data.data() + (kCode - kBase) + kOutfitSites[0].code_offset, value, 2) == 0;
     };
+    // Shorthands kept from the two-byte version of the outfits site.
+    const auto& kUnsignedGreater = kOutfitOriginal;
+    const auto& kSignedGreaterEq = kOutfitPatched;
 
     // 15. Outfits happy path, and it never touches the weapons sites.
     {
@@ -342,9 +349,10 @@ int main() {
         auto r = set_patch_in_context(m, kContext, kOutfitSet, true);
         CHECK(r.outcome == Outcome::Changed && r.sites[0].address == outfit_site && r.sites[0].wrote);
         CHECK(outfit_is(m, kSignedGreaterEq) && both(m, kOriginal) && m.writes == 1);
+        CHECK(r.sites[0].length == 1 && r.sites[0].before[0] == 0xB5 && r.sites[0].after[0] == 0x15);
         CHECK(r.sites[1].state == SiteState::Unknown);  // a one-site set reads nothing more
         auto expected = make_game();
-        expected.put_bytes(outfit_site, kSignedGreaterEq, kSiteBytes);
+        expected.put_bytes(outfit_site, kOperand80, 1);  // exactly one byte differs
         CHECK(m.data == expected.data);
         CHECK(set_patch_in_context(m, kContext, kOutfitSet, true).outcome == Outcome::AlreadyInState);
         r = set_patch_in_context(m, kContext, kOutfitSet, false);
@@ -355,21 +363,30 @@ int main() {
     // 16. Outfits mismatch (site bytes, context window, prologue): nothing written.
     {
         auto m = make_game();
-        m.put_bytes(outfit_site, kPushZero, kSiteBytes);
+        const std::uint8_t other = 0x16;
+        m.put_bytes(outfit_site, &other, 1);
         auto before = m.data;
         auto r = set_patch_in_context(m, kContext, kOutfitSet, true);
-        CHECK(r.outcome == Outcome::Mismatch && r.sites[0].mismatch_offset == 0x26DE72);
+        CHECK(r.outcome == Outcome::Mismatch && r.sites[0].mismatch_offset == 0x2D67E7);
+        CHECK(r.sites[0].expected == 0xB5 && r.sites[0].found == 0x16);
         CHECK(m.writes == 0 && m.data == before);
 
         m = make_game();
-        m.data[(kCode - kBase) + 0x26DE5C + 30] ^= 0x10;
+        m.data[(kCode - kBase) + 0x2D67E8] ^= 0x10;  // the byte right after the one-byte site
         before = m.data;
         r = set_patch_in_context(m, kContext, kOutfitSet, true);
-        CHECK(r.outcome == Outcome::Mismatch && r.sites[0].mismatch_offset == 0x26DE5C + 30);
+        CHECK(r.outcome == Outcome::Mismatch && r.sites[0].mismatch_offset == 0x2D67E8);
         CHECK(m.writes == 0 && m.data == before);
 
         m = make_game();
-        m.data[(kCode - kBase) + 0x26D862 + 3] ^= 0x01;
+        m.data[(kCode - kBase) + 0x2D67DA + 20] ^= 0x10;
+        before = m.data;
+        r = set_patch_in_context(m, kContext, kOutfitSet, true);
+        CHECK(r.outcome == Outcome::Mismatch && r.sites[0].mismatch_offset == 0x2D67DA + 20);
+        CHECK(m.writes == 0 && m.data == before);
+
+        m = make_game();
+        m.data[(kCode - kBase) + 0x2D668E + 3] ^= 0x01;
         before = m.data;
         CHECK(set_patch_in_context(m, kContext, kOutfitSet, true).outcome == Outcome::Mismatch);
         CHECK(m.writes == 0 && m.data == before);
@@ -400,7 +417,7 @@ int main() {
         CHECK(set_patch_in_context(m, kContext, kWeaponSet, true).outcome == Outcome::Mismatch);
         CHECK(set_patch_in_context(m, kContext, kOutfitSet, true).outcome == Outcome::Changed);
         m = make_game();
-        m.data[(kCode - kBase) + 0x26DE5C] ^= 0x01;
+        m.data[(kCode - kBase) + 0x2D67DA] ^= 0x01;
         CHECK(set_patch_in_context(m, kContext, kOutfitSet, true).outcome == Outcome::Mismatch);
         CHECK(set_patch_in_context(m, kContext, kWeaponSet, true).outcome == Outcome::Changed);
     }
@@ -419,6 +436,26 @@ int main() {
         CHECK(set_patch_in_context(m, kContext, kWeaponSet, false).outcome == Outcome::AlreadyInState && m.writes == 0);
         CHECK(set_patch_in_context(m, kContext, kOutfitSet, false).outcome == Outcome::Changed);
         CHECK(m.data == make_game().data);
+    }
+
+    // 19. The previous outfits site (0x26DE72, 16 69 -> A9 28) is none of this build's business:
+    // stale patched bytes there are never read or written by either set.
+    {
+        auto m = make_game();
+        const std::uint8_t old_patched[2]{0xA9, 0x28};
+        m.put_bytes(kCode + 0x26DE72, old_patched, 2);
+        const auto with_old = m.data;
+        for (const auto* set : {&kOutfitSet, &kWeaponSet}) {
+            CHECK(set_patch_in_context(m, kContext, *set, true).outcome == Outcome::Changed);
+            CHECK(set_patch_in_context(m, kContext, *set, false).outcome == Outcome::Changed);
+        }
+        CHECK(m.data == with_old);
+        for (const auto* set : {&kOutfitSet, &kWeaponSet})
+            for (std::size_t i = 0; i < set->count; ++i) {
+                const auto& site = set->sites[i];
+                CHECK(!(site.context.start <= 0x26DE73 && 0x26DE72 < site.context.start + site.context.size));
+                CHECK(!(site.prologue.start <= 0x26DE73 && 0x26DE72 < site.prologue.start + site.prologue.size));
+            }
     }
 
     std::puts("loadout_anywhere: all checks passed");

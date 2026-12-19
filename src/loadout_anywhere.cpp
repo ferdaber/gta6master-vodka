@@ -65,10 +65,14 @@ std::string hex(std::uintptr_t value) {
     return text;
 }
 
-std::string bytes(const std::uint8_t (&value)[kSiteBytes]) {
-    char text[8];
-    std::snprintf(text, sizeof(text), "%02X %02X", value[0], value[1]);
-    return text;
+std::string bytes(const std::uint8_t (&value)[kSiteBytes], std::uint32_t length) {
+    std::string out;
+    for (std::uint32_t i = 0; i < length && i < kSiteBytes; ++i) {
+        char text[4];
+        std::snprintf(text, sizeof(text), i ? " %02X" : "%02X", value[i]);
+        out += text;
+    }
+    return out;
 }
 
 std::string describe_report(const Report& report) {
@@ -91,7 +95,7 @@ std::string describe_report(const Report& report) {
             line += detail;
         }
         if (site.state != SiteState::Unreadable)
-            line += ", bytes " + bytes(site.before) + " -> " + bytes(site.after) + (site.wrote ? " (written)" : "");
+            line += ", bytes " + bytes(site.before, site.length) + " -> " + bytes(site.after, site.length) + (site.wrote ? " (written)" : "");
     }
     return line + ".";
 }
