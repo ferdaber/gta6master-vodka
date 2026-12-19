@@ -416,7 +416,7 @@ constexpr OptionSpec option_specs[]{
     {Option::ScooterBrosCredits, "scooter_bros_credits", Text::ScooterBrosCredits,
         [] { return scooter_bros::available(); }, [] { return scooter_bros::enabled(); },
         [](bool value) { return scooter_bros::set_enabled(value); }},
-    // Experimental: patches gamemodes bytecode in memory (src/loadout_anywhere.hpp).
+    // Patches gamemodes bytecode in memory (src/loadout_anywhere.hpp).
     {Option::LoadoutAnywhere, "loadout_anywhere", Text::LoadoutAnywhere,
         [] { return loadout_anywhere::available(); },
         [] { return loadout_anywhere::enabled(loadout_anywhere::Toggle::Weapons); },
@@ -447,7 +447,7 @@ static_assert(option_specs_ordered(), "option_specs must list every Option in en
 // To exempt another option, add it here.
 constexpr Option autostart_excluded_options[]{
     Option::GameSpeed,
-    Option::LoadoutAnywhere,  // experimental code patches: only ever switched on by hand
+    Option::LoadoutAnywhere,  // code patches: only ever switched on by hand
     Option::LoadoutOutfits,
 };
 
@@ -2376,6 +2376,13 @@ private:
             game_features::set_move_rate_multiplier(move_rate_);
     }
 
+    void draw_player_loadout() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        section(text(Text::PlayerLoadoutSection));
+        option_grid({cell(Option::LoadoutAnywhere, Text::LoadoutAnywhereHelp),
+            cell(Option::LoadoutOutfits, Text::LoadoutOutfitsHelp)});
+    }
+
     void draw_player_abilities() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::PlayerAbilitiesAppearanceSection));
@@ -2493,6 +2500,7 @@ private:
         draw_player_health();
         draw_player_wanted();
         draw_player_movement();
+        draw_player_loadout();
         draw_player_abilities();
         draw_player_people();
         draw_player_tuning();
@@ -3371,8 +3379,7 @@ private:
     void draw_weapons_combat() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::WeaponModifiersSection));
-        option_grid({cell(Option::OneShotKill), cell(Option::TeleportGun), cell(Option::LoadoutAnywhere),
-            cell(Option::LoadoutOutfits)});
+        option_grid({cell(Option::OneShotKill), cell(Option::TeleportGun)});
         group_gap();
         ImGui::BeginDisabled(!game_features::player_accuracy_available());
         if (ImGui::SliderInt(text(Text::PlayerAccuracy), &player_accuracy_, 0, 100))

@@ -1,6 +1,6 @@
 #pragma once
 
-// Runtime side of the experimental Loadout switches (Weapons tab). The bytecode patches and their
+// Runtime side of the Loadout switches (Player tab). The bytecode patches and their
 // checks are pure logic in loadout_anywhere.hpp; this part runs them on the game script thread
 // inside script_call::invoke_scope (story domain + VM lock) and keeps each switch's state. The two
 // switches are independent: each owns one patch set and never touches the other's sites.

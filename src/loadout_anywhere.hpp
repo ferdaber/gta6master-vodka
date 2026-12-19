@@ -7,11 +7,11 @@
 #include <cstdint>
 #include <cstring>
 
-// Loadout anywhere (EXPERIMENTAL, Weapons tab): patches of the LIVE BYTECODE of the script program
+// Change loadout anywhere (Player tab): patches of the LIVE BYTECODE of the script program
 // gamemodes (947d998bd81f7ac1_17ca1d94), in named patch sets that are switched independently.
 // Spec: re-kit/reports/loadout-swap-anywhere.md, "RESULT".
 //
-// Set "weapons" (toggle "Loadout anywhere"): the game has two weapon-wheel controllers, the plain
+// Set "weapons" (toggle "Change loadout anywhere"): the game has two weapon-wheel controllers, the plain
 // wheel (T797) and the loadout wheel (T5819, R2/L2 cycle through every owned weapon in a slot).
 // Complementary predicates decide which one takes the wheel-open request; the loadout one only does
 // in an owned vehicle. The set patches the "no vehicle" branch of both, so on foot the loadout wheel
