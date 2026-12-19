@@ -13,6 +13,7 @@
 #include "builtin_cheats.hpp"
 #include "ride_skip.hpp"
 #include "scooter_bros.hpp"
+#include "loadout_anywhere_runtime.hpp"
 #include "cheat_features.hpp"
 #include "host_input.hpp"
 #include "key_state.hpp"
@@ -341,6 +342,7 @@ enum class Option {
     CheatFilter07, CheatFilter08, CheatFilter09, CheatFilter10, CheatFilter11, CheatFilter12, CheatFilter13,
     CheatFilter14, CheatFilter15,
     CheatAttackForce, CheatVehicleForce, CheatExplodingBalls, CheatExplodingBottles, AutoSkipJourney, ScooterBrosCredits,
+    LoadoutAnywhere, LoadoutOutfits,
     Count
 };
 
@@ -546,6 +548,15 @@ constexpr OptionSpec option_specs[]{
     {Option::ScooterBrosCredits, "scooter_bros_credits", Text::ScooterBrosCredits,
         [] { return scooter_bros::available(); }, [] { return scooter_bros::enabled(); },
         [](bool value) { return scooter_bros::set_enabled(value); }},
+    // Patches gamemodes bytecode in memory (src/loadout_anywhere.hpp).
+    {Option::LoadoutAnywhere, "loadout_anywhere", Text::LoadoutAnywhere,
+        [] { return loadout_anywhere::available(); },
+        [] { return loadout_anywhere::enabled(loadout_anywhere::Toggle::Weapons); },
+        [](bool value) { return loadout_anywhere::set_enabled(loadout_anywhere::Toggle::Weapons, value); }},
+    {Option::LoadoutOutfits, "loadout_outfits", Text::LoadoutOutfits,
+        [] { return loadout_anywhere::available(); },
+        [] { return loadout_anywhere::enabled(loadout_anywhere::Toggle::Outfits); },
+        [](bool value) { return loadout_anywhere::set_enabled(loadout_anywhere::Toggle::Outfits, value); }},
 };
 
 #undef TRAINER_TOGGLE
@@ -568,6 +579,8 @@ static_assert(option_specs_ordered(), "option_specs must list every Option in en
 // To exempt another option, add it here.
 constexpr Option autostart_excluded_options[]{
     Option::GameSpeed,
+    Option::LoadoutAnywhere,  // code patches: only ever switched on by hand
+    Option::LoadoutOutfits,
 };
 
 constexpr bool autostart_allowed(Option option) {
@@ -575,6 +588,7 @@ constexpr bool autostart_allowed(Option option) {
         std::end(autostart_excluded_options);
 }
 static_assert(!autostart_allowed(Option::GameSpeed));
+static_assert(!autostart_allowed(Option::LoadoutAnywhere) && !autostart_allowed(Option::LoadoutOutfits));
 
 // The four slot cheats exclude each other: autostart turns on only the first of them in the
 // favorites order, so it never switches between them.
@@ -2506,6 +2520,13 @@ private:
             game_features::set_move_rate_multiplier(move_rate_);
     }
 
+    void draw_player_loadout() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        section(text(Text::PlayerLoadoutSection));
+        option_grid({cell(Option::LoadoutAnywhere, Text::LoadoutAnywhereHelp),
+            cell(Option::LoadoutOutfits, Text::LoadoutOutfitsHelp)});
+    }
+
     void draw_player_abilities() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::PlayerAbilitiesAppearanceSection));
@@ -2624,6 +2645,7 @@ private:
         draw_player_health();
         draw_player_wanted();
         draw_player_movement();
+        draw_player_loadout();
         draw_player_abilities();
         draw_player_people();
         draw_player_tuning();

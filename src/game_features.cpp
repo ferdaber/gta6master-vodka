@@ -15,6 +15,7 @@
 #include "builtin_cheats.hpp"
 #include "ride_skip.hpp"
 #include "scooter_bros.hpp"
+#include "loadout_anywhere_runtime.hpp"
 #include "group_members.hpp"
 #include "script_call.hpp"
 
@@ -1150,6 +1151,7 @@ void tick() {
     builtin_cheats::tick();
     ride_skip::tick();
     scooter_bros::tick();
+    loadout_anywhere::tick();
     trainer_features::tick();
     tick_shooting_modifiers();
     tick_auto_waypoint();
@@ -1580,6 +1582,7 @@ bool shutdown() {
         cheat_features::shutdown();
         ride_skip::shutdown();
         scooter_bros::shutdown();
+        loadout_anywhere::shutdown();
         g_weapon_acquisition.reset();
         g_weapon_acquisition_pending.store(false, std::memory_order_release);
         g_weapon_collection_scan = {};
