@@ -209,7 +209,7 @@ enum class Option {
     CheatFilter07, CheatFilter08, CheatFilter09, CheatFilter10, CheatFilter11, CheatFilter12, CheatFilter13,
     CheatFilter14, CheatFilter15,
     CheatAttackForce, CheatVehicleForce, CheatExplodingBalls, CheatExplodingBottles, AutoSkipJourney, ScooterBrosCredits,
-    LoadoutAnywhere,
+    LoadoutAnywhere, LoadoutOutfits,
     Count
 };
 
@@ -418,8 +418,13 @@ constexpr OptionSpec option_specs[]{
         [](bool value) { return scooter_bros::set_enabled(value); }},
     // Experimental: patches gamemodes bytecode in memory (src/loadout_anywhere.hpp).
     {Option::LoadoutAnywhere, "loadout_anywhere", Text::LoadoutAnywhere,
-        [] { return loadout_anywhere::available(); }, [] { return loadout_anywhere::enabled(); },
-        [](bool value) { return loadout_anywhere::set_enabled(value); }},
+        [] { return loadout_anywhere::available(); },
+        [] { return loadout_anywhere::enabled(loadout_anywhere::Toggle::Weapons); },
+        [](bool value) { return loadout_anywhere::set_enabled(loadout_anywhere::Toggle::Weapons, value); }},
+    {Option::LoadoutOutfits, "loadout_outfits", Text::LoadoutOutfits,
+        [] { return loadout_anywhere::available(); },
+        [] { return loadout_anywhere::enabled(loadout_anywhere::Toggle::Outfits); },
+        [](bool value) { return loadout_anywhere::set_enabled(loadout_anywhere::Toggle::Outfits, value); }},
 };
 
 #undef TRAINER_TOGGLE
@@ -442,7 +447,8 @@ static_assert(option_specs_ordered(), "option_specs must list every Option in en
 // To exempt another option, add it here.
 constexpr Option autostart_excluded_options[]{
     Option::GameSpeed,
-    Option::LoadoutAnywhere,  // experimental code patch: only ever switched on by hand
+    Option::LoadoutAnywhere,  // experimental code patches: only ever switched on by hand
+    Option::LoadoutOutfits,
 };
 
 constexpr bool autostart_allowed(Option option) {
@@ -450,6 +456,7 @@ constexpr bool autostart_allowed(Option option) {
         std::end(autostart_excluded_options);
 }
 static_assert(!autostart_allowed(Option::GameSpeed));
+static_assert(!autostart_allowed(Option::LoadoutAnywhere) && !autostart_allowed(Option::LoadoutOutfits));
 
 // The four slot cheats exclude each other: autostart turns on only the first of them in the
 // favorites order, so it never switches between them.
@@ -3364,7 +3371,8 @@ private:
     void draw_weapons_combat() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::WeaponModifiersSection));
-        option_grid({cell(Option::OneShotKill), cell(Option::TeleportGun), cell(Option::LoadoutAnywhere)});
+        option_grid({cell(Option::OneShotKill), cell(Option::TeleportGun), cell(Option::LoadoutAnywhere),
+            cell(Option::LoadoutOutfits)});
         group_gap();
         ImGui::BeginDisabled(!game_features::player_accuracy_available());
         if (ImGui::SliderInt(text(Text::PlayerAccuracy), &player_accuracy_, 0, 100))

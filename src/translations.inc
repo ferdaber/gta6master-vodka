@@ -920,3 +920,8 @@ MESSAGE(LoadoutAnywhereOn, "Loadout anywhere is on: open the weapon wheel on foo
 MESSAGE(LoadoutAnywhereOff, "Loadout anywhere is off; the game's code is restored.", "随处更换配装已关闭，游戏代码已恢复。")
 MESSAGE(LoadoutAnywhereWaiting, "Loadout anywhere: waiting for the story scripts to load.", "随处更换配装：正在等待剧情脚本加载。")
 MESSAGE(LoadoutAnywhereFailed, "Loadout anywhere was not switched on: the game's code did not match (see the log).", "随处更换配装未开启：游戏代码不匹配（请查看日志）。")
+MESSAGE(LoadoutOutfits, "Loadout outfits (experimental)", "配装服装（实验性）")
+MESSAGE(LoadoutOutfitsOn, "Loadout outfits is on: the loadout wheel lists your outfits too.", "配装服装已开启：配装轮盘也会列出你的服装。")
+MESSAGE(LoadoutOutfitsOff, "Loadout outfits is off; the game's code is restored.", "配装服装已关闭，游戏代码已恢复。")
+MESSAGE(LoadoutOutfitsWaiting, "Loadout outfits: waiting for the story scripts to load.", "配装服装：正在等待剧情脚本加载。")
+MESSAGE(LoadoutOutfitsFailed, "Loadout outfits was not switched on: the game's code did not match (see the log).", "配装服装未开启：游戏代码不匹配（请查看日志）。")

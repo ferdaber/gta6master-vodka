@@ -11,6 +11,11 @@ using namespace loadout_anywhere;
 
 namespace {
 
+// The weapons set's sites and bytes under short names; the outfits set has its own below.
+const auto& kSites = kWeaponSites;
+const auto& kOriginal = kPushZero;
+const auto& kPatched = kPushOne;
+
 // One flat block of fake memory at a fake address: a script context, the root program with its
 // import table, the gamemodes program object and its whole code block (filled like bytecode).
 constexpr std::uintptr_t kBase = 0x10000000;
@@ -71,10 +76,12 @@ FakeMemory make_game() {
         m.data[(kCode - kBase) + i] = 0xDD;
         if (i + 1 < kCodeSize) m.data[(kCode - kBase) + i + 1] = 0x0B;
     }
-    for (const auto& site : kSites) {
-        m.put_bytes(kCode + site.prologue.start, site.prologue.bytes, site.prologue.size);
-        m.put_bytes(kCode + site.context.start, site.context.bytes, site.context.size);
-    }
+    for (const auto* set : {&kWeaponSet, &kOutfitSet})
+        for (std::size_t i = 0; i < set->count; ++i) {
+            const auto& site = set->sites[i];
+            m.put_bytes(kCode + site.prologue.start, site.prologue.bytes, site.prologue.size);
+            m.put_bytes(kCode + site.context.start, site.context.bytes, site.context.size);
+        }
     m.put<std::uint32_t>(kContext + script_context::kIdOffset, 7);
     m.put<std::uint8_t>(kContext + script_context::kStatusOffset, 3);
     m.put<std::uint64_t>(kContext + script_context::kRootProgramOffset, kRoot);
@@ -100,8 +107,8 @@ bool both(const FakeMemory& m, const std::uint8_t (&value)[kSiteBytes]) {
 
 int main() {
     // 1. The constants are what the cached script file and the VM say (see the header).
-    static_assert(kSites[0].code_offset == 0x0081FD && kSites[1].code_offset == 0x0D927A);
-    static_assert(kOriginal[0] == 0xDD && kOriginal[1] == 0x0B && kPatched[0] == 0x1A && kPatched[1] == 0x90);
+    static_assert(kWeaponSites[0].code_offset == 0x0081FD && kWeaponSites[1].code_offset == 0x0D927A);
+    static_assert(kPushZero[0] == 0xDD && kPushZero[1] == 0x0B && kPushOne[0] == 0x1A && kPushOne[1] == 0x90);
     // op = raw * 0x3315 mod 2^16: push 0 is op 33, push 1 is op 34.
     static_assert(((0x0BDDu * 0x3315u) & 0xFFFFu) == 33 && ((0x901Au * 0x3315u) & 0xFFFFu) == 34);
     static_assert(kProgramCodeOffset == 0xE8 && kProgramCodeSizeOffset == 0xF8 && kCodeSize == 0x2EDE2D);
@@ -109,7 +116,7 @@ int main() {
     // 2. Happy path: enable patches both sites, disable restores both.
     {
         auto m = make_game();
-        auto r = set_patch_in_context(m, kContext, true);
+        auto r = set_patch_in_context(m, kContext, kWeaponSet, true);
         CHECK(r.outcome == Outcome::Changed);
         CHECK(both(m, kPatched));
         CHECK(r.code.program == kProgram && r.code.base == kCode && r.code.size == kCodeSize);
@@ -123,7 +130,7 @@ int main() {
         expected.site(1, kPatched);
         CHECK(m.data == expected.data);
 
-        r = set_patch_in_context(m, kContext, false);
+        r = set_patch_in_context(m, kContext, kWeaponSet, false);
         CHECK(r.outcome == Outcome::Changed);
         CHECK(both(m, kOriginal));
         CHECK(m.data == make_game().data);
@@ -132,9 +139,9 @@ int main() {
     // 3. Double enable: the second call writes nothing.
     {
         auto m = make_game();
-        CHECK(set_patch_in_context(m, kContext, true).outcome == Outcome::Changed);
+        CHECK(set_patch_in_context(m, kContext, kWeaponSet, true).outcome == Outcome::Changed);
         m.writes = 0;
-        const auto r = set_patch_in_context(m, kContext, true);
+        const auto r = set_patch_in_context(m, kContext, kWeaponSet, true);
         CHECK(r.outcome == Outcome::AlreadyInState);
         CHECK(m.writes == 0 && both(m, kPatched));
         CHECK(r.sites[0].state == SiteState::Patched && r.sites[1].state == SiteState::Patched);
@@ -143,7 +150,7 @@ int main() {
     // 4. Disable when not applied: nothing written.
     {
         auto m = make_game();
-        const auto r = set_patch_in_context(m, kContext, false);
+        const auto r = set_patch_in_context(m, kContext, kWeaponSet, false);
         CHECK(r.outcome == Outcome::AlreadyInState);
         CHECK(m.writes == 0 && m.data == make_game().data);
     }
@@ -154,7 +161,7 @@ int main() {
         auto m = make_game();
         m.site(0, other);
         auto before = m.data;
-        auto r = set_patch_in_context(m, kContext, true);
+        auto r = set_patch_in_context(m, kContext, kWeaponSet, true);
         CHECK(r.outcome == Outcome::Mismatch && r.failed_site == 0);
         CHECK(r.sites[0].state == SiteState::Mismatch && r.sites[0].mismatch_offset == 0x0081FE);
         CHECK(m.writes == 0 && m.data == before);
@@ -162,15 +169,15 @@ int main() {
         m = make_game();
         m.data[(kCode - kBase) + 0x0081F5 + 20] ^= 0xFF;  // inside the context window
         before = m.data;
-        r = set_patch_in_context(m, kContext, true);
+        r = set_patch_in_context(m, kContext, kWeaponSet, true);
         CHECK(r.outcome == Outcome::Mismatch && r.sites[0].mismatch_offset == 0x0081F5 + 20);
-        CHECK(r.sites[0].expected == kContextWindow[20] && r.sites[0].found == static_cast<std::uint8_t>(kContextWindow[20] ^ 0xFF));
+        CHECK(r.sites[0].expected == kWheelContext[20] && r.sites[0].found == static_cast<std::uint8_t>(kWheelContext[20] ^ 0xFF));
         CHECK(m.writes == 0 && m.data == before);
 
         m = make_game();
         m.data[(kCode - kBase) + 0x00819C] ^= 0x01;  // function entry
         before = m.data;
-        r = set_patch_in_context(m, kContext, true);
+        r = set_patch_in_context(m, kContext, kWeaponSet, true);
         CHECK(r.outcome == Outcome::Mismatch && r.sites[0].mismatch_offset == 0x00819C);
         CHECK(m.writes == 0 && m.data == before);
 
@@ -179,7 +186,7 @@ int main() {
         m.site(1, kPatched);
         m.data[(kCode - kBase) + 0x0081F5] ^= 0x01;
         before = m.data;
-        r = set_patch_in_context(m, kContext, false);
+        r = set_patch_in_context(m, kContext, kWeaponSet, false);
         CHECK(r.outcome == Outcome::Mismatch && m.writes == 0 && m.data == before);
     }
 
@@ -188,7 +195,7 @@ int main() {
         auto m = make_game();
         m.data[(kCode - kBase) + 0x0D9272 + 30] ^= 0x40;
         const auto before = m.data;
-        const auto r = set_patch_in_context(m, kContext, true);
+        const auto r = set_patch_in_context(m, kContext, kWeaponSet, true);
         CHECK(r.outcome == Outcome::Mismatch && r.failed_site == 1);
         CHECK(r.sites[0].state == SiteState::Original && !r.sites[0].wrote);
         CHECK(m.writes == 0 && m.data == before);
@@ -201,7 +208,7 @@ int main() {
         m.after_write = [&m, &other](std::uintptr_t address) {
             if (address == kCode + kSites[0].code_offset) m.site(1, other);
         };
-        const auto r = set_patch_in_context(m, kContext, true);
+        const auto r = set_patch_in_context(m, kContext, kWeaponSet, true);
         CHECK(r.outcome == Outcome::WriteFailed && r.failed_site == 1);
         CHECK(m.site_is(0, kOriginal) && m.site_is(1, other));
         CHECK(!r.sites[0].wrote && !r.sites[1].wrote);
@@ -212,7 +219,7 @@ int main() {
     {
         auto m = make_game();
         m.fail_write_at = kCode + kSites[1].code_offset;
-        const auto r = set_patch_in_context(m, kContext, true);
+        const auto r = set_patch_in_context(m, kContext, kWeaponSet, true);
         CHECK(r.outcome == Outcome::WriteFailed && r.failed_site == 1);
         CHECK(m.data == make_game().data);
     }
@@ -221,7 +228,7 @@ int main() {
     {
         auto m = make_game();
         m.torn_write_at = kCode + kSites[1].code_offset;
-        const auto r = set_patch_in_context(m, kContext, true);
+        const auto r = set_patch_in_context(m, kContext, kWeaponSet, true);
         // The undo of site 2 tears too, but its first byte is the only one that differed, so the
         // memory holds the original again; judged by what is read back.
         CHECK(r.outcome == Outcome::WriteFailed && r.failed_site == 1);
@@ -246,7 +253,7 @@ int main() {
             }
         } gate;
         gate.m = &m; gate.site2 = site2; gate.calls = &calls;
-        const auto r = set_patch_in_context(gate, kContext, true);
+        const auto r = set_patch_in_context(gate, kContext, kWeaponSet, true);
         CHECK(r.outcome == Outcome::RevertFailed && r.failed_site == 1);
         CHECK(m.site_is(0, kOriginal));
         CHECK(m.data[site2 - kBase] == 0x1A && m.data[site2 - kBase + 1] == 0x0B);
@@ -256,7 +263,7 @@ int main() {
     {
         auto m = make_game();
         m.fail_write_at = kCode + kSites[0].code_offset;
-        const auto r = set_patch_in_context(m, kContext, true);
+        const auto r = set_patch_in_context(m, kContext, kWeaponSet, true);
         CHECK(r.outcome == Outcome::WriteFailed && r.failed_site == 0);
         CHECK(m.data == make_game().data);
     }
@@ -264,34 +271,34 @@ int main() {
     // 11. Program not found / not gamemodes: nothing written, no site read.
     {
         auto m = make_game();
-        CHECK(set_patch_in_context(m, 0, true).outcome == Outcome::NotLoaded);
+        CHECK(set_patch_in_context(m, 0, kWeaponSet, true).outcome == Outcome::NotLoaded);
         m.put<std::uint32_t>(kProgram + kProgramHashOffset, 0x12345678u);  // no import names gamemodes
-        auto r = set_patch_in_context(m, kContext, true);
+        auto r = set_patch_in_context(m, kContext, kWeaponSet, true);
         CHECK(r.outcome == Outcome::NotLoaded && r.code.failure != nullptr);
         CHECK(m.writes == 0);
 
         m = make_game();
         m.put<std::uint64_t>(kContext + script_context::kRootProgramOffset, 0);  // context lost its root
-        CHECK(set_patch_in_context(m, kContext, true).outcome == Outcome::NotLoaded);
+        CHECK(set_patch_in_context(m, kContext, kWeaponSet, true).outcome == Outcome::NotLoaded);
 
         // Two import records naming gamemodes: ambiguous, refused.
         m = make_game();
         m.put<std::uint64_t>(kImports + 24, kProgram);
-        CHECK(set_patch_in_context(m, kContext, true).outcome == Outcome::NotLoaded);
+        CHECK(set_patch_in_context(m, kContext, kWeaponSet, true).outcome == Outcome::NotLoaded);
         CHECK(m.writes == 0);
 
         // Wrong code size (another build) or a bad code pointer: refused before any site is read.
         m = make_game();
         m.put<std::uint32_t>(kProgram + kProgramCodeSizeOffset, kCodeSize + 4);
-        r = set_patch(m, kProgram, true);
+        r = set_patch(m, kProgram, kWeaponSet, true);
         CHECK(r.outcome == Outcome::BadProgram && r.sites[0].state == SiteState::Unknown && m.writes == 0);
         m = make_game();
         m.put<std::uint64_t>(kProgram + kProgramCodeOffset, 0x1000);
-        CHECK(set_patch(m, kProgram, true).outcome == Outcome::BadProgram && m.writes == 0);
+        CHECK(set_patch(m, kProgram, kWeaponSet, true).outcome == Outcome::BadProgram && m.writes == 0);
         // Code pointer into unreadable memory: Unreadable, nothing written.
         m = make_game();
         m.put<std::uint64_t>(kProgram + kProgramCodeOffset, 0x7FFF00000000ull);
-        CHECK(set_patch(m, kProgram, true).outcome == Outcome::Unreadable && m.writes == 0);
+        CHECK(set_patch(m, kProgram, kWeaponSet, true).outcome == Outcome::Unreadable && m.writes == 0);
     }
 
     // 12. Mixed state (one site patched, one original), e.g. after an earlier failure: enable writes
@@ -299,24 +306,119 @@ int main() {
     {
         auto m = make_game();
         m.site(0, kPatched);
-        auto r = set_patch_in_context(m, kContext, true);
+        auto r = set_patch_in_context(m, kContext, kWeaponSet, true);
         CHECK(r.outcome == Outcome::Changed && both(m, kPatched) && m.writes == 1);
         CHECK(!r.sites[0].wrote && r.sites[1].wrote);
         m = make_game();
         m.site(1, kPatched);
         m.writes = 0;
-        r = set_patch_in_context(m, kContext, false);
+        r = set_patch_in_context(m, kContext, kWeaponSet, false);
         CHECK(r.outcome == Outcome::Changed && both(m, kOriginal) && m.writes == 1);
     }
 
     // 13. A reloaded program (new address, original bytes) is patched only after its own checks.
     {
         auto m = make_game();
-        CHECK(set_patch_in_context(m, kContext, true).outcome == Outcome::Changed);
+        CHECK(set_patch_in_context(m, kContext, kWeaponSet, true).outcome == Outcome::Changed);
         m.site(0, kOriginal);
         m.site(1, kOriginal);  // as a fresh copy would be
-        const auto r = set_patch_in_context(m, kContext, true);
+        const auto r = set_patch_in_context(m, kContext, kWeaponSet, true);
         CHECK(r.outcome == Outcome::Changed && both(m, kPatched));
+    }
+
+    // 14. Outfits set: constants. op 206 is raw 16 69, op 221 raw A9 28 (VM handlers: seta / setge).
+    static_assert(kOutfitSites[0].code_offset == 0x26DE72 && kOutfitSet.count == 1);
+    static_assert(((0x6916u * 0x3315u) & 0xFFFFu) == 206 && ((0x28A9u * 0x3315u) & 0xFFFFu) == 221);
+    static_assert(kActivateContext[22] == 0x16 && kActivateContext[23] == 0x69 &&
+                  kActivateContext[20] == 0xDD && kActivateContext[21] == 0x0B);  // push 0; op 206
+    const auto outfit_site = kCode + kOutfitSites[0].code_offset;
+    auto outfit_is = [](const FakeMemory& m, const std::uint8_t (&value)[kSiteBytes]) {
+        return std::memcmp(m.data.data() + (kCode - kBase) + kOutfitSites[0].code_offset, value, kSiteBytes) == 0;
+    };
+
+    // 15. Outfits happy path, and it never touches the weapons sites.
+    {
+        auto m = make_game();
+        auto r = set_patch_in_context(m, kContext, kOutfitSet, true);
+        CHECK(r.outcome == Outcome::Changed && r.sites[0].address == outfit_site && r.sites[0].wrote);
+        CHECK(outfit_is(m, kSignedGreaterEq) && both(m, kOriginal) && m.writes == 1);
+        CHECK(r.sites[1].state == SiteState::Unknown);  // a one-site set reads nothing more
+        auto expected = make_game();
+        expected.put_bytes(outfit_site, kSignedGreaterEq, kSiteBytes);
+        CHECK(m.data == expected.data);
+        CHECK(set_patch_in_context(m, kContext, kOutfitSet, true).outcome == Outcome::AlreadyInState);
+        r = set_patch_in_context(m, kContext, kOutfitSet, false);
+        CHECK(r.outcome == Outcome::Changed && m.data == make_game().data);
+        CHECK(set_patch_in_context(m, kContext, kOutfitSet, false).outcome == Outcome::AlreadyInState);
+    }
+
+    // 16. Outfits mismatch (site bytes, context window, prologue): nothing written.
+    {
+        auto m = make_game();
+        m.put_bytes(outfit_site, kPushZero, kSiteBytes);
+        auto before = m.data;
+        auto r = set_patch_in_context(m, kContext, kOutfitSet, true);
+        CHECK(r.outcome == Outcome::Mismatch && r.sites[0].mismatch_offset == 0x26DE72);
+        CHECK(m.writes == 0 && m.data == before);
+
+        m = make_game();
+        m.data[(kCode - kBase) + 0x26DE5C + 30] ^= 0x10;
+        before = m.data;
+        r = set_patch_in_context(m, kContext, kOutfitSet, true);
+        CHECK(r.outcome == Outcome::Mismatch && r.sites[0].mismatch_offset == 0x26DE5C + 30);
+        CHECK(m.writes == 0 && m.data == before);
+
+        m = make_game();
+        m.data[(kCode - kBase) + 0x26D862 + 3] ^= 0x01;
+        before = m.data;
+        CHECK(set_patch_in_context(m, kContext, kOutfitSet, true).outcome == Outcome::Mismatch);
+        CHECK(m.writes == 0 && m.data == before);
+
+        // A failed write leaves the original.
+        m = make_game();
+        m.fail_write_at = outfit_site;
+        CHECK(set_patch_in_context(m, kContext, kOutfitSet, true).outcome == Outcome::WriteFailed);
+        CHECK(m.data == make_game().data);
+    }
+
+    // 17. Independence: either set on alone, both on, and switching one off leaves the other on.
+    {
+        auto m = make_game();
+        CHECK(set_patch_in_context(m, kContext, kWeaponSet, true).outcome == Outcome::Changed);
+        CHECK(both(m, kPatched) && outfit_is(m, kUnsignedGreater));
+        CHECK(set_patch_in_context(m, kContext, kOutfitSet, true).outcome == Outcome::Changed);
+        CHECK(both(m, kPatched) && outfit_is(m, kSignedGreaterEq));
+        CHECK(set_patch_in_context(m, kContext, kWeaponSet, false).outcome == Outcome::Changed);
+        CHECK(both(m, kOriginal) && outfit_is(m, kSignedGreaterEq));
+        CHECK(set_patch_in_context(m, kContext, kWeaponSet, true).outcome == Outcome::Changed);
+        CHECK(set_patch_in_context(m, kContext, kOutfitSet, false).outcome == Outcome::Changed);
+        CHECK(both(m, kPatched) && outfit_is(m, kUnsignedGreater));
+
+        // A broken weapons signature does not stop the outfits set, and the reverse.
+        m = make_game();
+        m.data[(kCode - kBase) + 0x0081F5 + 1] ^= 0x01;
+        CHECK(set_patch_in_context(m, kContext, kWeaponSet, true).outcome == Outcome::Mismatch);
+        CHECK(set_patch_in_context(m, kContext, kOutfitSet, true).outcome == Outcome::Changed);
+        m = make_game();
+        m.data[(kCode - kBase) + 0x26DE5C] ^= 0x01;
+        CHECK(set_patch_in_context(m, kContext, kOutfitSet, true).outcome == Outcome::Mismatch);
+        CHECK(set_patch_in_context(m, kContext, kWeaponSet, true).outcome == Outcome::Changed);
+    }
+
+    // 18. Shutdown with both on: restoring each set brings back the untouched code.
+    {
+        auto m = make_game();
+        CHECK(set_patch_in_context(m, kContext, kWeaponSet, true).outcome == Outcome::Changed);
+        CHECK(set_patch_in_context(m, kContext, kOutfitSet, true).outcome == Outcome::Changed);
+        for (const auto* set : {&kWeaponSet, &kOutfitSet})
+            CHECK(set_patch_in_context(m, kContext, *set, false).outcome == Outcome::Changed);
+        CHECK(m.data == make_game().data);
+        // Only one of them on: the other's restore writes nothing.
+        CHECK(set_patch_in_context(m, kContext, kOutfitSet, true).outcome == Outcome::Changed);
+        m.writes = 0;
+        CHECK(set_patch_in_context(m, kContext, kWeaponSet, false).outcome == Outcome::AlreadyInState && m.writes == 0);
+        CHECK(set_patch_in_context(m, kContext, kOutfitSet, false).outcome == Outcome::Changed);
+        CHECK(m.data == make_game().data);
     }
 
     std::puts("loadout_anywhere: all checks passed");
