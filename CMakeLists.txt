@@ -194,7 +194,7 @@ if(BUILD_TESTING)
         src/game_features.cpp src/logger.cpp src/lua_scripts.cpp src/process_memory.cpp src/saved_locations.cpp
         src/world_features.cpp src/trainer_features.cpp src/player_progress.cpp src/vehicle_spawn.cpp
         src/vehicle_paint.cpp src/fitness_features.cpp src/cheat_features.cpp src/builtin_cheats.cpp src/ride_skip.cpp src/scooter_bros.cpp src/loadout_anywhere.cpp src/script_heap.cpp src/script_call.cpp
-        src/game_speed_hook.cpp src/fault_guard.cpp src/host_input.cpp src/hotkeys.cpp
+        src/game_speed_hook.cpp src/fault_guard.cpp src/host_input.cpp src/hotkeys.cpp src/pad_filter.cpp
         "${imgui_SOURCE_DIR}/imgui.cpp"
         "${imgui_SOURCE_DIR}/imgui_draw.cpp"
         "${imgui_SOURCE_DIR}/imgui_tables.cpp"
