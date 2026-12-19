@@ -301,6 +301,10 @@ constexpr std::size_t kBlipScanSpan = kBlipSize * 4000;
 // Categories whose blips are missions: generic mission markers and story missions with a character
 // icon (both confirmed in game), plus a third mission-like group of character icons.
 constexpr std::uint32_t kMissionBlipCategories[] = {0x59F93835, 0xD747071F, 0xA7BCE98F};
+// Sprites seen only on blips in those categories (logs, 2026-12-18). A waypoint on the only blip
+// that shows a sprite cannot borrow a category from another blip; it is a mission only when its
+// sprite is one of these. Bars, shops and other one-off places land at their icon.
+constexpr std::uint32_t kMissionBlipSprites[] = {0x567F3AC3, 0xFA79D23F, 0x50A12A3A};
 struct WaypointIcon {
     bool known{};            // The state could be read.
     std::uint32_t hash{};    // Non-zero when the waypoint is on a map icon.
@@ -372,8 +376,9 @@ float waypoint_approach_distance(float z) {
     }
     if (!icon.hash) return 0.0f;
     const auto categories = sprite_categories(icon.blip, icon.sprite);
-    // A sprite no other blip shows is usually a story character's mission icon.
-    const bool mission = !categories.blips || categories.missions;
+    const bool known_mission_sprite = std::find(std::begin(kMissionBlipSprites), std::end(kMissionBlipSprites),
+        icon.sprite) != std::end(kMissionBlipSprites);
+    const bool mission = categories.missions || (!categories.blips && known_mission_sprite);
     std::snprintf(details, sizeof(details),
         "Waypoint is on a map icon (hash 0x%08X, sprite 0x%08X; %u other blips, category 0x%08X, %u in a "
         "mission category); %s.", icon.hash, icon.sprite, categories.blips, categories.first,

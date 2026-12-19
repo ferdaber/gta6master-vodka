@@ -15,11 +15,12 @@
 #include "scooter_bros.hpp"
 #include "cheat_features.hpp"
 #include "host_input.hpp"
+#include "key_state.hpp"
+#include "pad_filter.hpp"
 #include "menu_search.hpp"
 #include "hotkeys.hpp"
 #include "ui_style.hpp"
 #include "process_windows.hpp"
-#include "playstation_pad.hpp"
 
 #include <d3d11.h>
 #include <xinput.h>
@@ -37,6 +38,7 @@
 #include <functional>
 #include <initializer_list>
 #include <iterator>
+#include <utility>
 #include <memory>
 #include <string>
 #include <vector>
@@ -57,57 +59,173 @@ namespace {
 using Microsoft::WRL::ComPtr;
 using i18n::Text;
 
-// Controller shortcut: hold RB and press D-pad Left to open or close the menu, B closes it.
+// Controller shortcut: hold RT (R2) and press D-pad Left to open or close the menu (RB + D-pad
+// Left is the Kerosene mod's), B closes it, LB and RB switch tabs.
 // D-pad Left does nothing on foot in the game. XInput is loaded on demand (like the ImGui
 // backend), and a slot that reported no controller is only asked again every 2 s, because
-// XInputGetState on an empty slot is slow. PlayStation controllers are not XInput devices, so
-// they are read from HID (playstation_pad) and mapped onto the same buttons: R1 + D-pad Left
-// toggles, Circle closes, and draw() feeds them to ImGui's gamepad navigation.
+// XInputGetState on an empty slot is slow. A PlayStation controller the runner reads over HID has
+// no XInput device; the menu gets it from the game's own pad reading (pad_filter).
 class Controller {
 public:
     struct Buttons {
-        bool toggle{};   // RB + D-pad Left went down this poll.
+        bool toggle{};   // RT + D-pad Left went down this poll.
         bool back{};     // B went down this poll.
+        int tab_step{};  // -1 or 1: LB or RB was tapped (released without another button).
         bool connected{};
+        bool activity{};  // A button went down or the left stick moved this poll.
     };
 
     Buttons poll() {
         Buttons result;
-        const auto now = GetTickCount64();
-        WORD buttons{};
-        const bool xinput = load();
-        for (DWORD user = 0; xinput && user < XUSER_MAX_COUNT; ++user) {
-            auto& slot = slots_[user];
-            if (!slot.connected && now < slot.next_probe) continue;
-            XINPUT_STATE state{};
-            if (get_state_(user, &state) != ERROR_SUCCESS) {
-                if (slot.connected) gta6master_log::write("Controller " + std::to_string(user) + " disconnected.");
-                slot.connected = false;
-                slot.next_probe = now + 2000;
-                continue;
+        pad_ = XINPUT_GAMEPAD{};
+        if (load()) {
+            const auto now = GetTickCount64();
+            for (DWORD user = 0; user < XUSER_MAX_COUNT; ++user) {
+                auto& slot = slots_[user];
+                if (!slot.connected && now < slot.next_probe) continue;
+                XINPUT_STATE state{};
+                if (get_state_(user, &state) != ERROR_SUCCESS) {
+                    if (slot.connected) gta6master_log::write("Controller " + std::to_string(user) + " disconnected.");
+                    slot.connected = false;
+                    slot.next_probe = now + 2000;
+                    continue;
+                }
+                if (!slot.connected) gta6master_log::write("Controller " + std::to_string(user) + " connected.");
+                slot.connected = true;
+                merge(state.Gamepad);
             }
-            if (!slot.connected) gta6master_log::write("Controller " + std::to_string(user) + " connected.");
-            slot.connected = true;
-            buttons |= state.Gamepad.wButtons;
         }
-        playstation_state_ = playstation_.poll();
-        if (playstation_state_) buttons |= playstation_state_->wButtons;
-        result.connected = playstation_state_.has_value() ||
+        // The pad the game reads (pad_filter): the runner may read a PlayStation pad itself, and
+        // then no XInput controller exists for it.
+        XINPUT_GAMEPAD game_pad{};
+        const bool game_connected = pad_filter::latest(game_pad);
+        if (game_connected) merge(game_pad);
+        if (game_connected != game_pad_connected_) {
+            gta6master_log::write(game_connected ? "Controller: the game's pad (GameInput) is available to the menu."
+                                                 : "Controller: the game stopped reading a pad.");
+            game_pad_connected_ = game_connected;
+        }
+        const WORD buttons = pad_.wButtons;
+        result.connected = game_connected ||
             std::any_of(std::begin(slots_), std::end(slots_), [](const Slot& slot) { return slot.connected; });
-        const bool toggle = (buttons & XINPUT_GAMEPAD_RIGHT_SHOULDER) && (buttons & XINPUT_GAMEPAD_DPAD_LEFT);
+        connected_ = result.connected;
+        const bool toggle = pad_.bRightTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD && (buttons & XINPUT_GAMEPAD_DPAD_LEFT);
         const bool back = (buttons & XINPUT_GAMEPAD_B) != 0;
         result.toggle = toggle && !previous_toggle_;
         result.back = back && !previous_back_;
         previous_toggle_ = toggle;
         previous_back_ = back;
+        if (bumper_released(lb_, buttons, XINPUT_GAMEPAD_LEFT_SHOULDER)) result.tab_step = -1;
+        if (bumper_released(rb_, buttons, XINPUT_GAMEPAD_RIGHT_SHOULDER)) result.tab_step = 1;
+        result.activity = (buttons & ~previous_buttons_) != 0 ||
+            std::abs(static_cast<int>(pad_.sThumbLX)) > XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE ||
+            std::abs(static_cast<int>(pad_.sThumbLY)) > XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE;
+        // The D-pad repeats at a pad-friendly pace: ImGui's own repeat (after 0.2 s, 25 steps a
+        // second) ran through the list too fast. ImGui only ever sees single presses. Up and Down
+        // (moving through a list) repeat faster than Left and Right (adjusting a slider).
+        const auto now = GetTickCount64();
+        for (std::size_t i = 0; i < std::size(kDpad); ++i) {
+            const WORD mask = kDpad[i].second;
+            if (!(buttons & mask)) continue;
+            const bool vertical = (mask & (XINPUT_GAMEPAD_DPAD_UP | XINPUT_GAMEPAD_DPAD_DOWN)) != 0;
+            if (!(previous_buttons_ & mask)) {
+                dpad_pulses_ |= mask;
+                dpad_next_[i] = now + (vertical ? kDpadVerticalDelayMs : kDpadRepeatDelayMs);
+            } else if (now >= dpad_next_[i]) {
+                dpad_pulses_ |= mask;
+                dpad_next_[i] = now + (vertical ? kDpadVerticalIntervalMs : kDpadRepeatIntervalMs);
+            }
+        }
+        previous_buttons_ = buttons;
         return result;
     }
 
-    // The PlayStation pads' state from the last poll(), for ImGui's gamepad navigation (the
-    // ImGui Win32 backend only reads XInput).
-    const std::optional<XINPUT_GAMEPAD>& playstation_state() const { return playstation_state_; }
+    // Drops D-pad presses not yet given to ImGui (the open combo's D-pad Left is not a move).
+    void discard_navigation() noexcept { dpad_pulses_ = 0; }
+
+    [[nodiscard]] bool connected() const noexcept { return connected_; }
+
+    // Feeds the merged pad of the last poll to ImGui. The Win32 backend's own gamepad code is
+    // compiled out (IMGUI_IMPL_WIN32_DISABLE_GAMEPAD): it only reads XInput slot 0, and two
+    // sources for the same keys would fight. Call between the backend's NewFrame and ImGui's.
+    void feed_imgui(ImGuiIO& io, bool active) {
+        const WORD pulses = std::exchange(dpad_pulses_, WORD{});
+        if (!connected_) {
+            io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
+            return;
+        }
+        io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+        const XINPUT_GAMEPAD pad = active ? pad_ : XINPUT_GAMEPAD{};  // Inactive: release every key.
+        const auto button = [&](ImGuiKey key, WORD mask) { io.AddKeyEvent(key, (pad.wButtons & mask) != 0); };
+        const auto analog = [&](ImGuiKey key, float value, float dead, float full) {
+            const float normalized = std::clamp((value - dead) / (full - dead), 0.0f, 1.0f);
+            io.AddKeyAnalogEvent(key, normalized > 0.10f, normalized);
+        };
+        button(ImGuiKey_GamepadStart, XINPUT_GAMEPAD_START);
+        button(ImGuiKey_GamepadBack, XINPUT_GAMEPAD_BACK);
+        button(ImGuiKey_GamepadFaceLeft, XINPUT_GAMEPAD_X);
+        button(ImGuiKey_GamepadFaceRight, XINPUT_GAMEPAD_B);
+        button(ImGuiKey_GamepadFaceUp, XINPUT_GAMEPAD_Y);
+        button(ImGuiKey_GamepadFaceDown, XINPUT_GAMEPAD_A);
+        // A press and its release in one frame: ImGui's input queue spreads them over two frames.
+        for (const auto& [key, mask] : kDpad) {
+            if (!active || !(pulses & mask)) continue;
+            io.AddKeyEvent(key, true);
+            io.AddKeyEvent(key, false);
+        }
+        button(ImGuiKey_GamepadL1, XINPUT_GAMEPAD_LEFT_SHOULDER);
+        button(ImGuiKey_GamepadR1, XINPUT_GAMEPAD_RIGHT_SHOULDER);
+        button(ImGuiKey_GamepadL3, XINPUT_GAMEPAD_LEFT_THUMB);
+        button(ImGuiKey_GamepadR3, XINPUT_GAMEPAD_RIGHT_THUMB);
+        constexpr float trigger_dead = XINPUT_GAMEPAD_TRIGGER_THRESHOLD;
+        analog(ImGuiKey_GamepadL2, pad.bLeftTrigger, trigger_dead, 255.0f);
+        analog(ImGuiKey_GamepadR2, pad.bRightTrigger, trigger_dead, 255.0f);
+        constexpr float dead = XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE;
+        analog(ImGuiKey_GamepadLStickLeft, -static_cast<float>(pad.sThumbLX), dead, 32768.0f);
+        analog(ImGuiKey_GamepadLStickRight, pad.sThumbLX, dead, 32767.0f);
+        analog(ImGuiKey_GamepadLStickUp, pad.sThumbLY, dead, 32767.0f);
+        analog(ImGuiKey_GamepadLStickDown, -static_cast<float>(pad.sThumbLY), dead, 32768.0f);
+        analog(ImGuiKey_GamepadRStickLeft, -static_cast<float>(pad.sThumbRX), dead, 32768.0f);
+        analog(ImGuiKey_GamepadRStickRight, pad.sThumbRX, dead, 32767.0f);
+        analog(ImGuiKey_GamepadRStickUp, pad.sThumbRY, dead, 32767.0f);
+        analog(ImGuiKey_GamepadRStickDown, -static_cast<float>(pad.sThumbRY), dead, 32768.0f);
+    }
 
 private:
+    void merge(const XINPUT_GAMEPAD& pad) {
+        const auto keep_larger = [](SHORT& merged, SHORT value) {
+            if (std::abs(static_cast<int>(value)) > std::abs(static_cast<int>(merged))) merged = value;
+        };
+        pad_.wButtons |= pad.wButtons;
+        pad_.bLeftTrigger = std::max(pad_.bLeftTrigger, pad.bLeftTrigger);
+        pad_.bRightTrigger = std::max(pad_.bRightTrigger, pad.bRightTrigger);
+        keep_larger(pad_.sThumbLX, pad.sThumbLX);
+        keep_larger(pad_.sThumbLY, pad.sThumbLY);
+        keep_larger(pad_.sThumbRX, pad.sThumbRX);
+        keep_larger(pad_.sThumbRY, pad.sThumbRY);
+    }
+
+    // A bumper switches tabs when it is released, and only when no other button went down while
+    // it was held: ImGui uses both bumpers as slower/faster modifiers while a slider is adjusted
+    // with the D-pad.
+    struct Bumper {
+        bool held{true};   // Held while the trainer loads: not a press.
+        bool chord{true};
+    };
+
+    bool bumper_released(Bumper& bumper, WORD buttons, WORD mask) {
+        const bool down = (buttons & mask) != 0;
+        const bool others_pressed = (buttons & ~previous_buttons_ & ~mask) != 0;
+        bool released = false;
+        if (down) {
+            bumper.chord = bumper.held ? (bumper.chord || others_pressed) : others_pressed;
+        } else if (bumper.held) {
+            released = !bumper.chord;
+        }
+        bumper.held = down;
+        return released;
+    }
+
     using GetStateFn = DWORD(WINAPI*)(DWORD, XINPUT_STATE*);
     struct Slot {
         bool connected{};
@@ -125,7 +243,7 @@ private:
             }
         }
         load_failed_ = true;
-        gta6master_log::write("XInput is not available; only PlayStation controllers work with the controller shortcut.");
+        gta6master_log::write("XInput is not available; the controller shortcut only sees the pad the game reads.");
         return false;
     }
 
@@ -134,8 +252,21 @@ private:
     Slot slots_[XUSER_MAX_COUNT]{};
     bool previous_toggle_{true};  // A combo held while the trainer loads is not a press.
     bool previous_back_{true};
-    playstation_pad::Reader playstation_;
-    std::optional<XINPUT_GAMEPAD> playstation_state_;
+    WORD previous_buttons_{};
+    static constexpr std::pair<ImGuiKey, WORD> kDpad[]{
+        {ImGuiKey_GamepadDpadLeft, XINPUT_GAMEPAD_DPAD_LEFT}, {ImGuiKey_GamepadDpadRight, XINPUT_GAMEPAD_DPAD_RIGHT},
+        {ImGuiKey_GamepadDpadUp, XINPUT_GAMEPAD_DPAD_UP}, {ImGuiKey_GamepadDpadDown, XINPUT_GAMEPAD_DPAD_DOWN}};
+    static constexpr ULONGLONG kDpadRepeatDelayMs = 350;
+    static constexpr ULONGLONG kDpadRepeatIntervalMs = 100;
+    static constexpr ULONGLONG kDpadVerticalDelayMs = 250;
+    static constexpr ULONGLONG kDpadVerticalIntervalMs = 60;
+    ULONGLONG dpad_next_[std::size(kDpad)]{};
+    WORD dpad_pulses_{};
+    XINPUT_GAMEPAD pad_{};  // Merged state of the last poll.
+    bool connected_{};
+    bool game_pad_connected_{};
+    Bumper lb_;
+    Bumper rb_;
 };
 
 struct WeaponPreset {
@@ -169,6 +300,8 @@ constexpr Text hotkey_labels[]{Text::MenuHotkeyPrimary, Text::MenuHotkeySecondar
     Text::GameSpeedHotkey, Text::ClearWantedHotkey, Text::BringSecondCharacterHotkey,
     Text::CopyCoordinatesHotkey, Text::GoToCoordinatesHotkey};
 static_assert(std::size(hotkey_labels) == hotkeys::kActionCount);
+// Issue #9: noclip lives in the Kerosene mod; the Player tab links to it.
+constexpr const char* kKeroseneUrl = "https://github.com/ACDevkit/Kerosene";
 
 std::string utf8(const std::wstring& text) {
     if (text.empty()) return {};
@@ -194,7 +327,7 @@ std::wstring wide_text(std::string_view text) {
 enum class Option {
     GodMode, KeepVitals, DisableSpecialAbility, OneShotKill, TeleportGun, AutoWalk, DrunkEffect,
     FirstPerson, InfiniteFocus, FastRun, NoGravity, EntityNoGravity, NoRagdoll, Invisible,
-    InfiniteBreath, Noclip, AutoHeal, NoDamage, FreezePosition, NoCollision, OnlyPlayerDamage,
+    InfiniteBreath, AutoHeal, NoDamage, FreezePosition, NoCollision, OnlyPlayerDamage,
     InfiniteStamina, NeverWanted, DisableWantedSystem, EveryoneIgnore, PoliceIgnore,
     AutoRepair, InfiniteFuel, AutoUpright, VehicleNoGravity, VehicleInvisible, BulletproofTyres,
     VehicleInvincible, Nitro, InfiniteAmmoAllWeapons, KeepWeaponsOnDeath, AutoRefillAmmo,
@@ -284,7 +417,6 @@ constexpr OptionSpec option_specs[]{
     TRAINER_TOGGLE(Option::NoRagdoll, "no_ragdoll", Text::NoRagdoll, Toggle::NoRagdoll),
     TRAINER_TOGGLE(Option::Invisible, "invisible", Text::Invisible, Toggle::Invisible),
     TRAINER_TOGGLE(Option::InfiniteBreath, "infinite_breath", Text::InfiniteBreath, Toggle::InfiniteBreath),
-    TRAINER_TOGGLE(Option::Noclip, "noclip", Text::Noclip, Toggle::Noclip),
     TRAINER_TOGGLE(Option::AutoHeal, "auto_heal", Text::AutoHeal, Toggle::AutoHeal),
     TRAINER_TOGGLE(Option::NoDamage, "no_damage", Text::NoDamage, Toggle::NoDamage),
     TRAINER_TOGGLE(Option::FreezePosition, "freeze_position", Text::FreezePosition, Toggle::FreezePosition),
@@ -493,6 +625,17 @@ std::optional<Option> option_from_label(Text label) {
     return std::nullopt;
 }
 
+// Set while a frame is drawn when the focused item can be a favorite (for the footer's hints).
+bool pad_favorite_focused = false;
+
+// Controller: Y (Triangle) on the item the D-pad is on adds it to or removes it from the
+// favorites. ImGui gives Y no meaning on checkboxes, list rows and buttons.
+bool pad_favorite_pressed() {
+    if (!ImGui::IsItemFocused()) return false;
+    pad_favorite_focused = true;
+    return ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false);
+}
+
 // Window and child outlines stay quiet: the strong border colour is for control frames, and pushing
 // the soft one only around the Begin call keeps it from reaching the contents.
 bool begin_child(const char* id, const ImVec2& size, ImGuiChildFlags child_flags, ImGuiWindowFlags flags = 0) {
@@ -659,10 +802,12 @@ public:
         height_ = std::min(static_cast<int>(780 * dpi_scale_),
             static_cast<int>(GetSystemMetrics(SM_CYSCREEN) * 0.84f));
         load_preferences();
-        window_ = CreateWindowExW(WS_EX_TOOLWINDOW, gta6master_window_class,
+        // Layered for the menu opacity setting (whole-window alpha; works with the blt-model swap chain).
+        window_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED, gta6master_window_class,
             i18n::wide(language_, Text::AppTitle),
             WS_POPUP, 0, 0, width_, height_, game, nullptr, instance_, nullptr);
         if (!window_) return false;
+        apply_opacity();
 
         DXGI_SWAP_CHAIN_DESC desc{};
         desc.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -819,6 +964,8 @@ public:
             cheat_features::apply_hook_request();
             apply_autostart();
             poll_coordinate_copy();
+            // Probes every 2 s until the game has a gamepad reading to hook.
+            if (native_invoker::ready()) pad_filter::install(native_invoker::game_image_base());
             const auto foreground = GetForegroundWindow();
             std::array<bool, hotkeys::kActionCount> pressed{};
             for (std::size_t i = 0; i < hotkeys::kActionCount; ++i) {
@@ -826,13 +973,18 @@ public:
                 pressed[i] = down && !previous_down[i];
                 previous_down[i] = down;
             }
-            const bool escape = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+            const bool escape = ::key_down(VK_ESCAPE);
             const auto pad = controller_shortcut_ ? controller_.poll() : Controller::Buttons{};
             const bool menu_pressed = pressed[static_cast<std::size_t>(HotkeyAction::MenuPrimary)] ||
                 pressed[static_cast<std::size_t>(HotkeyAction::MenuSecondary)] || pad.toggle;
+            if (pad.toggle) controller_.discard_navigation();
+            if (pad.activity) pad_hints_ = true;
             // B backs out of popups and text fields first, like Esc clears the search first.
             const bool pad_back = pad.back && foreground == window_ && !ImGui::IsAnyItemActive() &&
                 !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
+            // LB / RB switch tabs on the next draw, under the same conditions as B.
+            pad_tab_step_ = foreground == window_ && !ImGui::IsAnyItemActive() &&
+                !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) ? pad.tab_step : 0;
             const bool escape_pressed = escape && !previous_escape;
             previous_escape = escape;
 
@@ -880,8 +1032,12 @@ public:
                         if (pressed[i]) run_hotkey_action(static_cast<HotkeyAction>(i));
                 }
             }
+            // The game reads a neutral pad while the menu has focus (pad_filter).
+            pad_filter::set_blocked(IsWindowVisible(window_) && !overlay_active_ &&
+                GetForegroundWindow() == window_);
         }
         close(game, false);
+        pad_filter::set_blocked(false);
     }
 
 private:
@@ -889,7 +1045,7 @@ private:
 
     // A key of None (0) is never down.
     static bool key_down(hotkeys::Key key) {
-        return key != hotkeys::kNone && (GetAsyncKeyState(static_cast<int>(key)) & 0x8000) != 0;
+        return key != hotkeys::kNone && ::key_down(static_cast<int>(key));
     }
 
     // Menu thread, with the game in front and the menu closed. Menu keys are handled in run().
@@ -1086,6 +1242,12 @@ private:
             controller_shortcut_ = value != 0;
         value = 0;
         size = sizeof(value);
+        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", L"MenuOpacity",
+                RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS &&
+                value >= static_cast<DWORD>(kMinOpacity) && value <= 100)
+            menu_opacity_ = static_cast<int>(value);
+        value = 0;
+        size = sizeof(value);
         if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", L"GameSpeed",
                 RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS && value >= 10 && value <= 200)
             world_features::set_time_scale_target(static_cast<float>(value) / 100.0f);
@@ -1147,11 +1309,30 @@ private:
         save_preference(L"GameSpeed", static_cast<DWORD>(std::lround(world_features::time_scale_target() * 100.0f)));
     }
 
+    // A new installation (no Favorites value yet) starts with these favorites. Autostart stays
+    // off by default, so they are only listed, not switched on.
+    static constexpr const char* default_favorites[]{"auto_repair", "infinite_ammo_all", "infinite_ammo_clip",
+        "infinite_ammo", "never_wanted", "nitro", "vehicle_invincible", "bulletproof_tyres", "infinite_fuel",
+        "game_speed", "no_random_police", "fast_run", "keep_vitals", "auto_waypoint", "god_mode"};
+
     void load_favorites() {
         favorites_.clear();
         DWORD size{};
-        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", L"Favorites",
-                RRF_RT_REG_SZ, nullptr, nullptr, &size) == ERROR_SUCCESS && size > sizeof(wchar_t)) {
+        const auto status = RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", L"Favorites",
+            RRF_RT_REG_SZ, nullptr, nullptr, &size);
+        if (status == ERROR_FILE_NOT_FOUND) {
+            for (const auto* id : default_favorites) {
+                const auto option = option_from_id(id);
+                if (!option) {
+                    gta6master_log::write(std::string("Default favorite ") + id + " is not a known option.");
+                } else if (!is_favorite(*option)) {
+                    favorites_.push_back(*option);
+                }
+            }
+            save_favorites();
+            gta6master_log::write("Favorites: new installation, added " + std::to_string(favorites_.size()) +
+                " default favorite(s).");
+        } else if (status == ERROR_SUCCESS && size > sizeof(wchar_t)) {
             std::wstring stored(size / sizeof(wchar_t), L'\0');
             if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", L"Favorites",
                     RRF_RT_REG_SZ, nullptr, stored.data(), &size) == ERROR_SUCCESS) {
@@ -1268,6 +1449,7 @@ private:
         ImGui::BeginDisabled(!spec.available());
         const bool clicked = ui_style::checkbox(text(spec.label), &value);
         if (clicked) spec.set(value);
+        if (pad_favorite_pressed()) toggle_favorite(option);
         ImGui::EndDisabled();
         ImGui::PopID();
         return clicked;
@@ -1729,50 +1911,6 @@ private:
         else io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
     }
 
-    // ImGui's Win32 backend reads only XInput controller 0. When it found none, a PlayStation
-    // controller drives the menu instead, with the backend's own mapping. Its keys are released
-    // once when it stops (unplugged, menu closed, shortcut switched off).
-    void feed_playstation_navigation() {
-        auto& io = ImGui::GetIO();
-        const auto& pad = controller_.playstation_state();
-        const bool use = pad && controller_shortcut_ && (io.ConfigFlags & ImGuiConfigFlags_NavEnableGamepad) &&
-            !(io.BackendFlags & ImGuiBackendFlags_HasGamepad);
-        if (!use && !playstation_navigation_) return;
-        playstation_navigation_ = use;
-        const XINPUT_GAMEPAD gamepad = use ? *pad : XINPUT_GAMEPAD{};
-        if (use) io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
-        const auto button = [&](ImGuiKey key, WORD bit) { io.AddKeyEvent(key, (gamepad.wButtons & bit) != 0); };
-        const auto analog = [&](ImGuiKey key, int value, int v0, int v1) {
-            const float amount = static_cast<float>(value - v0) / static_cast<float>(v1 - v0);
-            io.AddKeyAnalogEvent(key, amount > 0.10f, std::clamp(amount, 0.0f, 1.0f));
-        };
-        button(ImGuiKey_GamepadStart, XINPUT_GAMEPAD_START);
-        button(ImGuiKey_GamepadBack, XINPUT_GAMEPAD_BACK);
-        button(ImGuiKey_GamepadFaceLeft, XINPUT_GAMEPAD_X);
-        button(ImGuiKey_GamepadFaceRight, XINPUT_GAMEPAD_B);
-        button(ImGuiKey_GamepadFaceUp, XINPUT_GAMEPAD_Y);
-        button(ImGuiKey_GamepadFaceDown, XINPUT_GAMEPAD_A);
-        button(ImGuiKey_GamepadDpadLeft, XINPUT_GAMEPAD_DPAD_LEFT);
-        button(ImGuiKey_GamepadDpadRight, XINPUT_GAMEPAD_DPAD_RIGHT);
-        button(ImGuiKey_GamepadDpadUp, XINPUT_GAMEPAD_DPAD_UP);
-        button(ImGuiKey_GamepadDpadDown, XINPUT_GAMEPAD_DPAD_DOWN);
-        button(ImGuiKey_GamepadL1, XINPUT_GAMEPAD_LEFT_SHOULDER);
-        button(ImGuiKey_GamepadR1, XINPUT_GAMEPAD_RIGHT_SHOULDER);
-        button(ImGuiKey_GamepadL3, XINPUT_GAMEPAD_LEFT_THUMB);
-        button(ImGuiKey_GamepadR3, XINPUT_GAMEPAD_RIGHT_THUMB);
-        analog(ImGuiKey_GamepadL2, gamepad.bLeftTrigger, XINPUT_GAMEPAD_TRIGGER_THRESHOLD, 255);
-        analog(ImGuiKey_GamepadR2, gamepad.bRightTrigger, XINPUT_GAMEPAD_TRIGGER_THRESHOLD, 255);
-        constexpr int dead = XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE;
-        analog(ImGuiKey_GamepadLStickLeft, gamepad.sThumbLX, -dead, -32768);
-        analog(ImGuiKey_GamepadLStickRight, gamepad.sThumbLX, dead, 32767);
-        analog(ImGuiKey_GamepadLStickUp, gamepad.sThumbLY, dead, 32767);
-        analog(ImGuiKey_GamepadLStickDown, gamepad.sThumbLY, -dead, -32768);
-        analog(ImGuiKey_GamepadRStickLeft, gamepad.sThumbRX, -dead, -32768);
-        analog(ImGuiKey_GamepadRStickRight, gamepad.sThumbRX, dead, 32767);
-        analog(ImGuiKey_GamepadRStickUp, gamepad.sThumbRY, dead, 32767);
-        analog(ImGuiKey_GamepadRStickDown, gamepad.sThumbRY, -dead, -32768);
-    }
-
     void close(HWND game, bool allow_overlay = true) {
         set_gamepad_navigation(false);
         const bool was_open = IsWindowVisible(window_) && !overlay_active_;
@@ -1781,7 +1919,7 @@ private:
         // Closed with Esc: wait (briefly) for the key to be released before the game gets focus
         // back, so the game does not read it as a press of its own.
         if (was_open && had_focus)
-            for (int i = 0; i < 50 && (GetAsyncKeyState(VK_ESCAPE) & 0x8000); ++i) Sleep(10);
+            for (int i = 0; i < 50 && key_down(VK_ESCAPE); ++i) Sleep(10);
         if (allow_overlay && overlay_enabled_ && IsWindow(game) && !IsIconic(game)) {
             show_speedometer_overlay(game);
             if (had_focus) SetForegroundWindow(game);
@@ -1791,6 +1929,13 @@ private:
             ShowWindow(window_, SW_HIDE);
         }
         if (was_open) resume_game_after_menu(game);
+    }
+
+    // Menu and overlay opacity (Settings tab, HKCU\Software\gta6master\MenuOpacity, percent).
+    static constexpr int kMinOpacity = 40;
+    void apply_opacity() {
+        const int percent = std::clamp(menu_opacity_, kMinOpacity, 100);
+        SetLayeredWindowAttributes(window_, 0, static_cast<BYTE>(percent * 255 / 100), LWA_ALPHA);
     }
 
     void set_window_interactive(bool interactive) {
@@ -1982,6 +2127,7 @@ private:
             game_features::remove_saved_location(selected_location_);
         group_gap();
         ImGui::InputText(text(Text::LocationName), location_name_, sizeof(location_name_));
+        note_text_field();
         if (value_button(text(Text::SaveCurrentLocation), game_features::location_controls_available(), false))
             game_features::save_current_location(location_name_);
     }
@@ -2348,15 +2494,13 @@ private:
         if (flow_button(text(Text::GetUnstuck), game_features::get_unstuck_available())) game_features::get_unstuck();
         help(text(Text::GetUnstuckHelp));
         group_gap();
-        // Noclip is the last option: its speed slider and help appear right under it.
         option_grid({cell(Option::FastRun), cell(Option::NoGravity), cell(Option::EntityNoGravity),
             cell(Option::FreezePosition), cell(Option::NoCollision), cell(Option::NoRagdoll),
-            cell(Option::InfiniteBreath), cell(Option::AutoWalk), cell(Option::Noclip)});
-        if (trainer_features::enabled(trainer_features::Toggle::Noclip)) {
-            if (ImGui::SliderFloat(text(Text::NoclipSpeed), &noclip_speed_, 1.0f, 100.0f, "%.1f"))
-                trainer_features::set_noclip_speed(noclip_speed_);
-            help(text(Text::NoclipHelp));
-        }
+            cell(Option::InfiniteBreath), cell(Option::AutoWalk)});
+        // Issue #9: moving the character every frame from outside a game script crashed the game in
+        // the vodka runner, so noclip was removed; Kerosene's runs inside a script thread.
+        help(text(Text::NoclipKerosene));
+        ImGui::TextLinkOpenURL(kKeroseneUrl);
         group_gap();
         if (ImGui::SliderFloat(text(Text::MoveRate), &move_rate_, 0.2f, 5.0f, "%.1fx"))
             game_features::set_move_rate_multiplier(move_rate_);
@@ -2411,6 +2555,7 @@ private:
             group_gap();
         }
         ImGui::InputText(text(Text::PedModelName), ped_model_name_, sizeof(ped_model_name_));
+        note_text_field();
         if (value_button(text(Text::PedSpawnButton), trainer_features::ped_spawn_available() &&
                 !trainer_features::ped_spawn_pending() && !trainer_features::ped_spawn_blocked() &&
                 ped_model_name_[0] != '\0', false))
@@ -2768,6 +2913,7 @@ private:
             const auto name = vehicle_name(row.model, row.preset);
             ImGui::PushID(reinterpret_cast<const void*>(static_cast<std::uintptr_t>(row.model)));
             if (flow_button(name.c_str(), can_spawn)) spawn_vehicle_model(row.model);
+            if (pad_favorite_pressed()) toggle_vehicle_favorite(row.model);
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("%s\n%s", row.preset ? vehicle_spawn::preset_internal_name(row.preset) : name.c_str(),
                     text(Text::FavoriteVehicleTooltip));
@@ -2975,6 +3121,7 @@ private:
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         const auto& style = ImGui::GetStyle();
         const bool search_changed = ImGui::InputText(text(Text::SpawnSearch), spawn_search_, sizeof(spawn_search_));
+        note_text_field();
         const auto model_count = vehicle_spawn::preset_count();
         const auto category_count = vehicle_spawn::category_count();
         std::vector<unsigned> category_matches(category_count);
@@ -3092,6 +3239,7 @@ private:
                         spawn_model_ = row.model;
                         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) spawn_vehicle_model(row.model);
                     }
+                    if (pad_favorite_pressed()) toggle_vehicle_favorite(row.model);
                     if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
                         ImGui::SetTooltip("%s\n%s", row.preset ? vehicle_spawn::preset_internal_name(row.preset) :
                             name.c_str(), text(Text::SpawnDoubleClickTooltip));
@@ -3585,6 +3733,7 @@ private:
             set_gamepad_navigation(controller_shortcut_);
         }
         hint(text(Text::ControllerShortcutHelp));
+        draw_controller_buttons();
     }
 
     void draw_settings_display() {
@@ -3605,6 +3754,10 @@ private:
             }
             ImGui::EndCombo();
         }
+        if (ImGui::SliderInt(text(Text::MenuOpacity), &menu_opacity_, kMinOpacity, 100, "%d%%",
+                ImGuiSliderFlags_AlwaysClamp)) apply_opacity();
+        if (ImGui::IsItemDeactivatedAfterEdit())
+            save_preference(L"MenuOpacity", static_cast<DWORD>(menu_opacity_));
     }
 
     void draw_settings_about() {
@@ -3649,6 +3802,157 @@ private:
         draw_settings_display();
         draw_settings_about();
         draw_settings_log();
+    }
+
+    // Call right after an InputText: the footer's hints treat a focused text field apart from
+    // sliders (both are Inputable items).
+    void note_text_field() {
+        if (ImGui::IsItemFocused()) text_field_focused_ = true;
+    }
+
+    // Settings tab: what each controller button does, with the Xbox and PlayStation names. Plain
+    // text only, so the D-pad passes over the table.
+    void draw_controller_buttons() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        const std::string dpad_left = text(Text::ControllerDpadLeft);
+        const std::string dpad_left_right = text(Text::ControllerDpadLeftRight);
+        const auto ps = [&](const char* symbol, Text name) { return std::string(symbol) + " " + text(name); };
+        struct Row {
+            Text action;
+            std::string xbox;
+            std::string playstation;
+        };
+        const Row table[]{
+            {Text::ControllerOpenMenu, "RT + " + dpad_left, "R2 + " + dpad_left},
+            {Text::ControllerMove, text(Text::ControllerDpad), text(Text::ControllerDpad)},
+            {Text::ControllerSelect, "A", ps("\xC3\x97", Text::ControllerCross)},            // ×
+            {Text::ControllerBack, "B", ps("\xE2\x97\x8B", Text::ControllerCircle)},        // ○
+            {Text::ControllerSwitchTabs, "LB / RB", "L1 / R1"},
+            {Text::ControllerFavorite, "Y", ps("\xE2\x96\xB3", Text::ControllerTriangle)},  // △
+            {Text::ControllerAdjust, dpad_left_right, dpad_left_right},
+        };
+        constexpr ImGuiTableFlags flags = ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp |
+            ImGuiTableFlags_PadOuterX | ImGuiTableFlags_NoSavedSettings;
+        if (!ImGui::BeginTable("##controller_buttons", 3, flags)) return;
+        ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+        for (const char* header : {text(Text::ControllerAction), "Xbox", "PlayStation"}) {
+            ImGui::TableNextColumn();
+            ImGui::TextDisabled("%s", header);
+        }
+        for (const auto& row : table) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextWrapped("%s", text(row.action));
+            ImGui::TableNextColumn();
+            ImGui::TextWrapped("%s", row.xbox.c_str());
+            ImGui::TableNextColumn();
+            ImGui::TextWrapped("%s", row.playstation.c_str());
+        }
+        ImGui::EndTable();
+    }
+
+    // Footer: the status message, and while the controller drives the menu, small dimmed button
+    // hints on the right (Xbox and PlayStation names). The hints are painted, not laid out as
+    // items, so the footer keeps its size and the D-pad never lands on them. They hide again on
+    // mouse or keyboard input, and when the window is too narrow for them.
+    void draw_status_line() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        const auto& io = ImGui::GetIO();
+        bool keyboard = false;
+        for (int key = ImGuiKey_NamedKey_BEGIN; key < ImGuiKey_GamepadStart && !keyboard; ++key)
+            keyboard = ImGui::IsKeyPressed(static_cast<ImGuiKey>(key), false);
+        if (keyboard || io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f || ImGui::IsAnyMouseDown() ||
+            io.MouseWheel != 0.0f)
+            pad_hints_ = false;
+
+        struct Hint {
+            std::vector<const char*> chips;
+            const char* label;
+        };
+        std::vector<Hint> hints;
+        if (pad_hints_ && controller_shortcut_ && controller_.connected()) {
+            if (menu_search::focused_item_inputable() && !text_field_focused_)
+                hints.push_back({{"\xE2\x86\x90 \xE2\x86\x92"}, text(Text::PadHintAdjust)});  // ← →
+            if (pad_favorite_focused) hints.push_back({{"Y \xE2\x96\xB3"}, text(Text::PadHintFavorite)});  // △
+            hints.push_back({{"A \xC3\x97"}, text(Text::ControllerSelect)});                       // ×
+            hints.push_back({{"B \xE2\x97\x8B"}, text(Text::PadHintBack)});                       // ○
+            hints.push_back({{"LB/L1", "RB/R1"}, text(Text::PadHintTabs)});
+        }
+
+        ImGui::PushFont(nullptr, 13.0f);
+        const float pad_x = 5.0f * dpi_scale_;
+        const float pad_y = 1.0f * dpi_scale_;
+        const float chip_gap = 4.0f * dpi_scale_;
+        const float label_gap = 5.0f * dpi_scale_;
+        const float hint_gap = 14.0f * dpi_scale_;
+        const auto chip_width = [&](const char* chip) { return ImGui::CalcTextSize(chip).x + pad_x * 2.0f; };
+        float hints_width = 0.0f;
+        for (const auto& hint : hints) {
+            if (hints_width > 0.0f) hints_width += hint_gap;
+            for (const auto* chip : hint.chips) hints_width += chip_width(chip) + chip_gap;
+            hints_width += label_gap - chip_gap + ImGui::CalcTextSize(hint.label).x;
+        }
+        const float small_height = ImGui::GetFontSize();
+        ImGui::PopFont();
+
+        const float available = ImGui::GetContentRegionAvail().x;
+        if (hints_width > available * 0.7f) hints.clear();  // Too narrow: the status comes first.
+        const ImVec2 line = ImGui::GetCursorScreenPos();
+        const float line_height = ImGui::GetTextLineHeight();
+        if (hints.empty()) {
+            ImGui::TextWrapped("%s", text(game_features::status()));
+            return;
+        }
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + available - hints_width - hint_gap);
+        ImGui::TextUnformatted(text(game_features::status()));
+        ImGui::PopTextWrapPos();
+
+        ImGui::PushFont(nullptr, 13.0f);
+        auto* draw = ImGui::GetWindowDrawList();
+        const ImU32 chip_fill = ImGui::GetColorU32(ImGuiCol_FrameBg, 0.8f);
+        const ImU32 chip_border = ImGui::GetColorU32(ImGuiCol_TextDisabled, 0.45f);
+        const ImU32 chip_text = ImGui::GetColorU32(ImGuiCol_Text, 0.75f);
+        const ImU32 label_text = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+        const float chip_height = small_height + pad_y * 2.0f;
+        const float top = line.y + (line_height - chip_height) * 0.5f;
+        float x = line.x + available - hints_width;
+        for (const auto& hint : hints) {
+            for (const auto* chip : hint.chips) {
+                const float width = chip_width(chip);
+                draw->AddRectFilled(ImVec2(x, top), ImVec2(x + width, top + chip_height), chip_fill, 3.0f * dpi_scale_);
+                draw->AddRect(ImVec2(x, top), ImVec2(x + width, top + chip_height), chip_border, 3.0f * dpi_scale_);
+                draw->AddText(ImVec2(x + pad_x, top + pad_y), chip_text, chip);
+                x += width + chip_gap;
+            }
+            x += label_gap - chip_gap;
+            draw->AddText(ImVec2(x, top + pad_y), label_text, hint.label);
+            x += ImGui::CalcTextSize(hint.label).x + hint_gap;
+        }
+        ImGui::PopFont();
+    }
+
+    // Controller LB (-1) / RB (1): opens the previous or next sidebar category, wrapping around
+    // and skipping a hidden Favorites, and closes a search the same way a click on the sidebar does.
+    // The page's first item gets the gamepad cursor on the next frame (ImGui's default).
+    void step_tab(int step) {
+        pad_tab_step_ = 0;
+        if (step == 0) return;
+        std::vector<MenuTab> tabs;
+        for (int i = 0; i < static_cast<int>(MenuTab::Count); ++i) {
+            const auto tab = static_cast<MenuTab>(i);
+            if (tab != MenuTab::Favorites || favorites_tab_visible()) tabs.push_back(tab);
+        }
+        if (tabs.size() < 2) return;
+        const auto current = std::find(tabs.begin(), tabs.end(), current_tab_);
+        const int count = static_cast<int>(tabs.size());
+        const int index = current == tabs.end() ? 0 : static_cast<int>(current - tabs.begin());
+        current_tab_ = tabs[static_cast<std::size_t>(((index + step) % count + count) % count)];
+        if (search_query_[0] != '\0' || search_view_hold_ || search_box_active_) {
+            search_query_[0] = '\0';
+            search_clear_request_ = true;
+            search_view_hold_ = false;
+        }
+        ImGui::SetNavCursorVisible(true);
     }
 
     void draw_tab_contents(MenuTab tab) {
@@ -3753,6 +4057,7 @@ private:
             sizeof(search_query_), ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackHistory,
             &Menu::search_box_callback, this);
         search_box_active_ = ImGui::IsItemActive();
+        note_text_field();
         if (ImGui::IsItemActivated()) search_index_dirty_ = true;
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) && !search_box_active_)
             ImGui::SetTooltip("%s", text(Text::SearchTooltip));
@@ -3868,6 +4173,8 @@ private:
             if (!entry.section.empty()) crumb += "  /  " + entry.section;
             if (entry.option) {
                 const auto& spec = option_spec(*entry.option);
+                // enabled() changes once the game thread applies the request, so log the request.
+                const bool was_enabled = spec.enabled();
                 bool toggled = option_checkbox(*entry.option);
                 if (current && search_enter_ && spec.available()) {
                     spec.set(!spec.enabled());
@@ -3878,7 +4185,7 @@ private:
                 if (toggled) {
                     remember_search();
                     gta6master_log::write(std::string("Menu search: switched ") + spec.id +
-                        (spec.enabled() ? " on." : " off."));
+                        (was_enabled ? " off." : " on."));
                 }
             } else {
                 if (list_row(entry.label.c_str(), current, 0, ImGui::GetFrameHeight(), crumb.c_str()) ||
@@ -3995,8 +4302,11 @@ private:
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
-        feed_playstation_navigation();
+        // The pad drives the menu only while it has focus: the game gets the pad otherwise.
+        controller_.feed_imgui(ImGui::GetIO(), controller_shortcut_ && GetForegroundWindow() == window_);
         ImGui::NewFrame();
+        pad_favorite_focused = false;
+        text_field_focused_ = false;
         if (overlay_active_) {
             ImGui::SetNextWindowPos(ImVec2(0, 0));
             ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
@@ -4090,6 +4400,7 @@ private:
         // Opens on Favorites when it is shown, else on Player; falls back there when Favorites goes away.
         if (current_tab_ == MenuTab::Count || (current_tab_ == MenuTab::Favorites && !favorites_tab_visible()))
             current_tab_ = favorites_tab_visible() ? MenuTab::Favorites : MenuTab::Player;
+        step_tab(pad_tab_step_);
         draw_sidebar(height);
         ImGui::SameLine();
         if (search_view_shown_) {
@@ -4116,7 +4427,7 @@ private:
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(style.WindowPadding.x, footer_padding_y));
         begin_child("MenuStatus", ImVec2(0.0f, footer_height), ImGuiChildFlags_Borders,
             ImGuiWindowFlags_NoScrollbar);
-        ImGui::TextWrapped("%s", status);
+        draw_status_line();
         if (ImGui::GetCursorPosY() > footer_padding_y + ImGui::GetTextLineHeight() * 1.5f &&
             ImGui::IsWindowHovered()) ImGui::SetTooltip("%s", status);
         ImGui::EndChild();
@@ -4163,6 +4474,7 @@ private:
     int search_row_count_{};
     MenuTab select_tab_{MenuTab::Count}; // Tab to open on the next frame after a jump.
     MenuTab current_tab_{MenuTab::Count}; // The open category; Count until first drawn.
+    int pad_tab_step_{};                 // Controller LB (-1) / RB (1) tap for this frame.
     bool favorites_autostart_{};
     std::vector<AutostartEntry> autostart_pending_;
     ULONGLONG autostart_ready_since_{};
@@ -4205,7 +4517,6 @@ private:
     float traffic_density_{1.0f};
     float pedestrian_density_{1.0f};
     float stamina_depletion_{1.0f};
-    float noclip_speed_{10.0f};
     int progress_character_{};
     int attribute_ranks_[2][4]{{100, 100, 100, 100}, {100, 100, 100, 100}};
     int criminal_record_[2]{};
@@ -4231,8 +4542,8 @@ private:
     float vehicle_power_increase_{1.0f};
     float vehicle_max_speed_{80.0f};
     float vehicle_steer_bias_{};
-    bool spawn_enter_vehicle_{};
-    bool spawn_unlocked_{};
+    bool spawn_enter_vehicle_{true};  // Spawn options start on: the usual way to use a spawn.
+    bool spawn_unlocked_{true};
     bool spawn_game_placement_{};
     bool spawn_seated_by_game_{true}; // What the greyed-out "enter" and "unlocked" boxes show with the game's placement.
     int speed_unit_{1};
@@ -4240,8 +4551,10 @@ private:
     bool close_requested_{}; // Set by the X button in draw(), handled by run().
     bool paused_by_menu_{};  // The menu sent Esc to pause the game when it opened.
     bool controller_shortcut_{true};
+    int menu_opacity_{85};
+    bool pad_hints_{};           // The controller was used last (not the mouse or keyboard).
+    bool text_field_focused_{};  // This frame: the focused item is a text field.
     Controller controller_;
-    bool playstation_navigation_{};  // feed_playstation_navigation() sent the pad's keys last frame.
     const WeaponPreset* selected_weapon_{};
     int weapon_category_{-1};
     int weapon_ammo_amount_{30};
@@ -4317,11 +4630,12 @@ DWORD run_menu(HINSTANCE instance, HWND game, HANDLE stop, const std::function<v
     menu.run(game, stop);
     runtime_stop.store(true);
     const bool host_input_restored = host_input::uninstall();
+    const bool pad_filter_restored = pad_filter::uninstall();
     lua_scripts::shutdown();
     if (runtime_thread.joinable()) runtime_thread.join();
     if (!game_features::shutdown()) gta6master_log::write("Timed out restoring temporary trainer settings before unload.");
     gta6master_log::write("gta6master menu session is stopping.");
-    const bool stopped = native_invoker::shutdown() && host_input_restored;
+    const bool stopped = native_invoker::shutdown() && host_input_restored && pad_filter_restored;
     if (!stopped) gta6master_log::write("Hook shutdown failed; the DLL remains pinned.");
     gta6master_log::set_game_image(0, 0);
     gta6master_log::remove_exception_reporter();

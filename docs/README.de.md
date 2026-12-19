@@ -28,7 +28,7 @@ Injiziere in `vodka.exe`, nicht in `vodka-launcher.exe`. Solange das Menü geöf
 - **Pause, solange das Menü offen ist.** Schalte im Loader **Optionen > Spiel vor dem Anzeigen des Trainers pausieren (Esc)** ein. Beim Öffnen des Trainers per Hotkey wird im Spiel zuerst Esc gedrückt und beim Schließen des Menüs erneut, damit das Spiel weiterläuft. Nutze das nur, wenn das Spiel nicht schon pausiert ist, sonst setzt Esc es fort.
 - **Nach dem Injizieren aus dem Weg.** Der Loader verschwindet in den Infobereich (die Symbole neben der Uhr), sobald der Trainer injiziert ist. Klicke auf sein Symbol, um ihn wieder zu öffnen, oder klicke mit der rechten Maustaste darauf, um den Loader zu schließen. Schalte das mit **Optionen > Loader nach dem Injizieren minimieren** aus.
 - **Start aus dem Mods-Ordner von vodka.** Aktiviere im Loader **Optionen > Kopie im Mods-Ordner von vodka behalten**, dann startet der Trainer mit dem Spiel, ohne `gta6master.exe`. Der Loader findet ein laufendes vodka selbst oder fragt nach dem Ordner. Er aktualisiert die Kopie bei jedem Start, also öffne ihn ab und zu, um neue Versionen zu bekommen. Ein in vodka deaktivierter Trainer bleibt deaktiviert. Schalte die Option aus, um die Kopie zu entfernen.
-- **Controller.** Halte **RB** gedrückt und drücke **Steuerkreuz links**, um das Menü zu öffnen oder zu schließen. Mit dem Steuerkreuz bewegst du dich durch das Menü, **A** wählt aus, **B** geht zurück oder schließt das Menü. Auf einem PlayStation-Controller (DualSense oder DualShock 4, USB oder Bluetooth) gelten **R1**, **Kreuz** und **Kreis**. Die Tastenkombination lässt sich unter **Einstellungen** abschalten.
+- **Controller.** Halte **RT (R2)** gedrückt und drücke **Steuerkreuz links**, um das Menü zu öffnen oder zu schließen. Mit dem Steuerkreuz bewegst du dich durch das Menü, **A (×)** wählt aus, **B (○)** geht zurück oder schließt das Menü, **LB / RB (L1 / R1)** wechseln den Tab, **Y (△)** fügt das markierte Element den Favoriten hinzu oder entfernt es. Auf einem Schieberegler ändert Steuerkreuz links / rechts den Wert. Die Tastenkombination lässt sich unter **Einstellungen** abschalten.
 - **Automatische Updates.** Der Loader sucht beim Start auf GitHub nach einer neuen Version, zeigt die Neuerungen und fragt vor der Installation nach. Er prüft den Download, entlädt den Trainer, ersetzt seine Dateien und startet neu. Abschalten kannst du das mit **Optionen > Beim Start nach Updates suchen**, manuell prüfen mit **Optionen > Jetzt nach Updates suchen**. Eine abgelehnte Version wird beim Start nicht erneut angeboten.
 - **Mehr Sprachen.** Englisch, vereinfachtes Chinesisch, Deutsch, Französisch, Spanisch, Italienisch, brasilianisches Portugiesisch, Niederländisch, Japanisch und Arabisch.
 - **Entladen beim Schließen.** Das Schließen von `gta6master.exe` entlädt den Trainer aus den Spielen, in die er injiziert hat.
@@ -40,7 +40,7 @@ Injiziere in `vodka.exe`, nicht in `vodka-launcher.exe`. Solange das Menü geöf
 
 | Tab | Highlights |
 | --- | --- |
-| Spieler | Gottmodus, Gesundheit und Panzerung, unbegrenzte Ausdauer, Fahndungslevel und nie gesucht, Noclip, schnelles Laufen, Unsichtbarkeit, kein Ragdoll, One-Shot-Kill, Teleport-Waffe |
+| Spieler | Gottmodus, Gesundheit und Panzerung, unbegrenzte Ausdauer, Fahndungslevel und nie gesucht, schnelles Laufen, Unsichtbarkeit, kein Ragdoll, One-Shot-Kill, Teleport-Waffe |
 | Fahrzeug | Spawnen aus 329 Modellen nach Kategorie, mit Favoriten und zuletzt erzeugten, Lackierung (Primär- und Sekundärfarbe), Reparatur und Auto-Reparatur, Boost, Nitro, kugelsichere Reifen, unbegrenzter Treibstoff, Türen, Lichter, Extras |
 | Waffen | Waffen erhalten und ausrüsten, Waffensammlungen, Munition auffüllen und unbegrenzte Munition |
 | Spiel-Cheats | Die eigenen Cheats des Spiels, frei kombinierbar: kein Fallschaden, Brandmunition, Explosiv-Schrotflinte, Bildschirmfilter, Geld, Panzerung, Fallschirm, Zeit und Wetter, Cheat-Fahrzeuge |
@@ -49,6 +49,8 @@ Injiziere in `vodka.exe`, nicht in `vodka-launcher.exe`. Solange das Menü geöf
 | Fortschritt | Charakterränge, kriminelles Profil, Beziehungen und Geld |
 | Skripte | Eigene Lua-Tabs und Automatisierungen |
 | Einstellungen | Sprache, Menütasten und Wegpunkt-Taste, Tacho-Overlay und Geschwindigkeitseinheit, Log |
+
+Noclip ist nicht enthalten: Im vodka-Runner brachte es das Spiel zum Absturz ([#9](https://github.com/dliedke/gta6master-vodka/issues/9)). Nutze stattdessen das Noclip der [Kerosene](https://github.com/ACDevkit/Kerosene)-Mod.
 
 Die Oberfläche gibt es auf Englisch, vereinfachtem Chinesisch, Deutsch, Französisch, Spanisch, Italienisch, brasilianischem Portugiesisch, Niederländisch, Japanisch und Arabisch. Standardmäßig folgt sie der Anzeigesprache von Windows und fällt sonst auf Englisch zurück. Eine andere Sprache wählst du im Loader unter **Sprache**. Deine Auswahl, Favoriten und Einstellungen werden für dein Windows-Konto gespeichert.
 

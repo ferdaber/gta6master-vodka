@@ -28,7 +28,7 @@ Inject into `vodka.exe`, not `vodka-launcher.exe`. While the menu is open, the g
 - **Pause while the menu is open.** Turn on **Options > Pause the game (Esc) before showing the trainer** in the loader. Opening the trainer with its hotkey presses Esc in the game first, and closing the menu presses Esc again to resume. Use it only when the game is not already paused, or the Esc resumes it.
 - **Out of the way after injecting.** The loader hides in the notification area (the icons by the clock) once the trainer is injected. Click its icon to bring it back, or right-click it to close the loader. Turn this off with **Options > Minimize the loader after injecting**.
 - **Start from vodka's mods folder.** Turn on **Options > Keep a copy in vodka's mods folder** in the loader, and the trainer starts with the game, without `gta6master.exe`. The loader finds a running vodka by itself, or asks for its folder. It updates the copy each time it starts, so open it now and then to get new versions. A trainer you disabled in vodka stays disabled. Turn the option off to remove the copy.
-- **Controller.** Hold **RB** and press **D-pad Left** to open or close the menu. The D-pad moves through the menu, **A** selects and **B** goes back or closes it. On a PlayStation controller (DualSense or DualShock 4, USB or Bluetooth) use **R1**, **Cross** and **Circle**. Turn the shortcut off in **Settings**.
+- **Controller.** Hold **RT (R2)** and press **D-pad Left** to open or close the menu. The D-pad moves through the menu, **A (×)** selects, **B (○)** goes back or closes it, **LB / RB (L1 / R1)** switch tabs, and **Y (△)** adds or removes the highlighted item from favorites. On a slider, D-pad Left / Right change the value. Turn the shortcut off in **Settings**.
 - **Automatic updates.** The loader checks GitHub for a new release when it starts. If one is available it shows what's new and asks before installing. It checks the download, unloads the trainer, replaces its files and restarts. Turn this off with **Options > Check for updates at startup**, or check by hand with **Options > Check for updates now**. If you decline a version, it is not offered again at startup.
 - **More languages.** English, Simplified Chinese, German, French, Spanish, Italian, Brazilian Portuguese, Dutch, Japanese and Arabic.
 - **Unload on close.** Closing `gta6master.exe` unloads the trainer from the games it injected.
@@ -40,7 +40,7 @@ Inject into `vodka.exe`, not `vodka-launcher.exe`. While the menu is open, the g
 
 | Tab | Highlights |
 | --- | --- |
-| Player | God mode, health and armour, unlimited stamina, wanted level and never wanted, noclip, fast run, invisibility, no ragdoll, one-shot kill, teleport gun |
+| Player | God mode, health and armour, unlimited stamina, wanted level and never wanted, fast run, invisibility, no ragdoll, one-shot kill, teleport gun |
 | Vehicle | Spawn from 329 models by category, with favorites and recent, paint (primary and secondary colour), repair and auto-repair, boost, nitro, bulletproof tyres, infinite fuel, doors, lights, extras |
 | Weapons | Get and equip weapons, weapon collections, ammo refill and infinite ammo |
 | In-Game Cheats | The game's own cheats, combinable: no fall damage, incendiary ammo, explosive shotgun, screen filters, cash, armour, parachute, time and weather, cheat vehicle spawns |
@@ -49,6 +49,8 @@ Inject into `vodka.exe`, not `vodka-launcher.exe`. While the menu is open, the g
 | Progress | Character ranks, criminal profile, relationships and cash |
 | Scripts | Your own Lua tabs and automations |
 | Settings | Language, menu keys and the waypoint key, speedometer overlay and speed unit, the log |
+
+Noclip is not included: in the vodka runner it crashed the game ([#9](https://github.com/dliedke/gta6master-vodka/issues/9)). Use the noclip of the [Kerosene](https://github.com/ACDevkit/Kerosene) mod instead.
 
 The interface is available in English, Simplified Chinese, German, French, Spanish, Italian, Brazilian Portuguese, Dutch, Japanese and Arabic. By default it follows your Windows display language and falls back to English. To pick another one, use **Language** in the loader. Your choice, favorites and settings are saved for your Windows account.
 

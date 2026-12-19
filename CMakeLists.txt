@@ -88,8 +88,8 @@ add_executable(gta6master_cli src/loader.cpp src/app_icon.rc)
 set_target_properties(gta6master_cli PROPERTIES OUTPUT_NAME gta6master-cli)
 add_library(gta6master_module SHARED src/app.cpp src/native_invoker.cpp src/game_features.cpp src/logger.cpp src/lua_scripts.cpp
     src/process_memory.cpp src/saved_locations.cpp src/world_features.cpp src/trainer_features.cpp src/player_progress.cpp
-    src/vehicle_spawn.cpp src/vehicle_paint.cpp src/fitness_features.cpp src/cheat_features.cpp src/builtin_cheats.cpp src/ride_skip.cpp src/scooter_bros.cpp src/script_heap.cpp src/script_call.cpp src/game_speed_hook.cpp src/fault_guard.cpp src/host_input.cpp
-    src/menu_search.cpp src/hotkeys.cpp src/playstation_pad.cpp
+    src/vehicle_spawn.cpp src/vehicle_paint.cpp src/fitness_features.cpp src/cheat_features.cpp src/builtin_cheats.cpp src/ride_skip.cpp src/scooter_bros.cpp src/script_heap.cpp src/script_call.cpp src/game_speed_hook.cpp src/fault_guard.cpp src/host_input.cpp src/pad_filter.cpp
+    src/menu_search.cpp src/hotkeys.cpp
     "${imgui_SOURCE_DIR}/imgui.cpp"
     "${imgui_SOURCE_DIR}/imgui_draw.cpp"
     "${imgui_SOURCE_DIR}/imgui_tables.cpp"
@@ -100,8 +100,10 @@ add_library(gta6master_module SHARED src/app.cpp src/native_invoker.cpp src/game
 set_target_properties(gta6master_module PROPERTIES OUTPUT_NAME gta6master)
 target_include_directories(gta6master_module PRIVATE "${imgui_SOURCE_DIR}")
 # The ImGui item hooks drive the menu search (src/menu_search.cpp).
-target_compile_definitions(gta6master_module PRIVATE IMGUI_ENABLE_TEST_ENGINE)
-target_link_libraries(gta6master_module PRIVATE d3d11 dxgi dwmapi hid setupapi minhook lua54 gta6master_i18n)
+target_compile_definitions(gta6master_module PRIVATE IMGUI_ENABLE_TEST_ENGINE
+    # The menu feeds ImGui its own merged pad (XInput plus the game's GameInput pad, src/app.cpp).
+    IMGUI_IMPL_WIN32_DISABLE_GAMEPAD)
+target_link_libraries(gta6master_module PRIVATE d3d11 dxgi dwmapi minhook lua54 gta6master_i18n)
 add_dependencies(gta6master_app gta6master_module)
 add_dependencies(gta6master_cli gta6master_module)
 
@@ -177,9 +179,6 @@ if(BUILD_TESTING)
     add_executable(gta6master_scooter_bros_test tests/scooter_bros.cpp)
     target_include_directories(gta6master_scooter_bros_test PRIVATE src)
     add_test(NAME scooter_bros_logic COMMAND gta6master_scooter_bros_test)
-    add_executable(gta6master_playstation_pad_test tests/playstation_pad.cpp)
-    target_include_directories(gta6master_playstation_pad_test PRIVATE src)
-    add_test(NAME playstation_pad_reports COMMAND gta6master_playstation_pad_test)
     add_executable(gta6master_script_call_test tests/script_call.cpp src/fault_guard.cpp)
     target_include_directories(gta6master_script_call_test PRIVATE src)
     add_test(NAME script_call_context_and_sequence COMMAND gta6master_script_call_test)
@@ -192,7 +191,7 @@ if(BUILD_TESTING)
         src/game_features.cpp src/logger.cpp src/lua_scripts.cpp src/process_memory.cpp src/saved_locations.cpp
         src/world_features.cpp src/trainer_features.cpp src/player_progress.cpp src/vehicle_spawn.cpp
         src/vehicle_paint.cpp src/fitness_features.cpp src/cheat_features.cpp src/builtin_cheats.cpp src/ride_skip.cpp src/scooter_bros.cpp src/script_heap.cpp src/script_call.cpp
-        src/game_speed_hook.cpp src/fault_guard.cpp src/host_input.cpp src/hotkeys.cpp src/playstation_pad.cpp
+        src/game_speed_hook.cpp src/fault_guard.cpp src/host_input.cpp src/hotkeys.cpp src/pad_filter.cpp
         "${imgui_SOURCE_DIR}/imgui.cpp"
         "${imgui_SOURCE_DIR}/imgui_draw.cpp"
         "${imgui_SOURCE_DIR}/imgui_tables.cpp"
@@ -200,8 +199,8 @@ if(BUILD_TESTING)
         "${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp"
         "${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp")
     target_include_directories(gta6master_ui_preview PRIVATE src "${imgui_SOURCE_DIR}")
-    target_compile_definitions(gta6master_ui_preview PRIVATE IMGUI_ENABLE_TEST_ENGINE)
-    target_link_libraries(gta6master_ui_preview PRIVATE d3d11 dxgi dwmapi windowscodecs ole32 hid setupapi minhook lua54
+    target_compile_definitions(gta6master_ui_preview PRIVATE IMGUI_ENABLE_TEST_ENGINE IMGUI_IMPL_WIN32_DISABLE_GAMEPAD)
+    target_link_libraries(gta6master_ui_preview PRIVATE d3d11 dxgi dwmapi windowscodecs ole32 minhook lua54
         gta6master_i18n)
     add_test(NAME ui_layout_has_no_new_issues COMMAND gta6master_ui_preview --check
         --known "${CMAKE_CURRENT_SOURCE_DIR}/tests/ui/known_issues.txt")

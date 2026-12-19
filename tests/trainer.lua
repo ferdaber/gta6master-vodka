@@ -16,7 +16,7 @@ for _, name in ipairs(names) do
         assert(ok == nil and err:find("unavailable"), name .. ": " .. tostring(err))
     end
 end
-assert(seen.invincibility and seen.noclip and seen.never_wanted)
+assert(seen.invincibility and seen.no_collision and seen.never_wanted)
 
 for _, call in ipairs({ trainer.available, trainer.enabled }) do
     local value, err = call("no_such_option")
@@ -24,11 +24,11 @@ for _, call in ipairs({ trainer.available, trainer.enabled }) do
 end
 local ok, err = trainer.set("no_such_option", true)
 assert(ok == nil and err:find("unknown"))
-ok, err = trainer.set("noclip", 1)
+ok, err = trainer.set("no_collision", 1)
 assert(ok == nil and err:find("boolean"))
 
 assert(seen.hold_clock and seen.hold_weather and seen.infinite_focus)
-ok, err = trainer.set("noclip", true, 5)
+ok, err = trainer.set("no_collision", true, 5)
 assert(ok == nil and (err:find("no values") or err:find("unavailable")), tostring(err))
 
 -- The test host has no game, so tracker removal is unavailable and refused.
@@ -57,8 +57,8 @@ for _, call in ipairs({ trainer.action_args, trainer.action_available, trainer.r
     assert(value == nil and message:find("unknown"))
 end
 -- Always-available actions validate their arguments before doing anything.
-ok, err = trainer.run("set_noclip_speed", 500)
-assert(ok == nil and err:find("speed must be a number from 1 to 100"), tostring(err))
+ok, err = trainer.run("set_move_rate", 500)
+assert(ok == nil and err:find("multiplier must be a number from"), tostring(err))
 ok, err = trainer.run("set_move_rate", "fast")
 assert(ok == nil and err:find("multiplier"), tostring(err))
 
