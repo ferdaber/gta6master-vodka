@@ -2,7 +2,7 @@
 #include "fault_guard.hpp"
 #include "game_features.hpp"
 #include "native_invoker.hpp"
-#include "process_memory.hpp"
+#include "game_memory.hpp"
 #include "logger.hpp"
 #include <Windows.h>
 #include <algorithm>
@@ -64,7 +64,7 @@ const char* const profile_names[]{"Professional", "Hardened", "Violent", "Psycho
 const char* const character_names[]{"Lucia", "Jason"};
 
 template<class T> bool read(std::uintptr_t at, T& value) noexcept {
-    return at && !process_memory::read(at, {reinterpret_cast<char*>(&value), sizeof(value)});
+    return at && game_memory::read(at, &value, sizeof(value));
 }
 bool executable(std::uintptr_t rva) noexcept {
     const auto base = game_image_base();
