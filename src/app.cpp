@@ -3039,44 +3039,6 @@ private:
         }
     }
 
-    // Pay 'n' Spray (test): THROWAWAY diagnostic section. Reads and earns the three register/tracker
-    // unlocks through pns_unlocks (script thread); the page shows the cached state only.
-    void draw_progress_pns() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
-        section(text(Text::PnsSection));
-        const auto state = pns_unlocks::status();
-        const Text names[pns_unlocks::kHashCount] = {Text::PnsNameRegistration, Text::PnsNameNoTracker, Text::PnsNameStandard, Text::PnsNameAdvanced};
-        for (std::size_t i = 0; i < pns_unlocks::kHashCount; ++i) {
-            const auto& hash = state.hashes[i];
-            const char* name = text(names[i]);
-            const unsigned value = pns_unlocks::kHashes[i];
-            switch (hash.state) {
-            case pns_unlocks::HashState::NotRead: readout(text(Text::PnsStateNotRead), name, value); break;
-            case pns_unlocks::HashState::TableUnreadable: readout(text(Text::PnsStateUnreadable), name, value); break;
-            case pns_unlocks::HashState::NotRegistered: readout(text(Text::PnsStateNotRegistered), name, value); break;
-            case pns_unlocks::HashState::Flags:
-                if (!hash.flags_readable) {
-                    readout(text(Text::PnsStateFlagsUnreadable), name, value);
-                } else {
-                    readout(text(Text::PnsStateFlags), name, value, static_cast<unsigned>(hash.flags),
-                            text(pns_unlocks::is_unlocked(hash.flags) ? Text::PnsYes : Text::PnsNo),
-                            text(pns_unlocks::is_visible(hash.flags) ? Text::PnsYes : Text::PnsNo));
-                }
-                break;
-            }
-        }
-        const std::string last = std::string(pns_unlocks::describe(state.outcome)) +
-            (state.detail.empty() ? "" : ": " + state.detail);
-        readout(text(Text::PnsLastAction), last.c_str());
-        readouts_end();
-        const bool ready = native_invoker::ready() && !state.busy;
-        flow_begin();
-        if (flow_button(text(Text::PnsCheck), ready)) pns_unlocks::request_check();
-        const bool unlock_ready = ready && !state.unlocks_disabled;
-        if (flow_button(text(Text::PnsUnlockGroupBasic), unlock_ready)) pns_unlocks::request_unlock_group(pns_unlocks::Group::RegistrationAndSelling);
-        if (flow_button(text(Text::PnsUnlockGroupAdvanced), unlock_ready)) pns_unlocks::request_unlock_group(pns_unlocks::Group::AdvancedTrackers);
-    }
-
     void draw_progress_tab() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         help(text(Text::ProgressHelp));
@@ -3090,7 +3052,6 @@ private:
         draw_progress_relationship();
         draw_progress_cash();
         draw_progress_tools();
-        draw_progress_pns();
     }
 
     // Vehicle browser: Favorites, Recent, All and the catalog's classes on the left, the matching
