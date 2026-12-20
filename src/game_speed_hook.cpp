@@ -47,6 +47,20 @@ constexpr std::array<std::uint8_t, 35> kGameTimerCallBytes{
 };
 // Timers the game advances with its effective time scale. The rest run at real time.
 constexpr std::array<std::uintptr_t, 4> kGameTimers{0x0AB5D010, 0x0ABBEF40, 0x074FA558, 0x0856C6B4};
+// Substep count of the buoyancy solver for physics objects and parked boats (RVA 0x00852BC0,
+// called only from 0x008534E6 with the kind byte in CL and the game step in XMM1). It is a leaf
+// that follows the Windows x64 ABI, so its entry is replaced by a jump to buoyancy_substeps.
+constexpr std::uintptr_t kBuoyancySubsteps = 0x02E6B490;
+constexpr std::array<std::uint8_t, 98> kBuoyancySubstepsBytes{
+    0x80, 0xF9, 0x02, 0x74, 0x57, 0x31, 0xC0, 0x84, 0xC9, 0x48, 0x8D, 0x0D, 0x90, 0xD8, 0x2F, 0x03,
+    0xC4, 0xE2, 0x79, 0x18, 0x15, 0x97, 0x2B, 0x2F, 0x03, 0x0F, 0x94, 0xC0, 0xC1, 0xE0, 0x02, 0xC5,
+    0xFA, 0x10, 0x04, 0x08, 0x48, 0x8D, 0x0D, 0x7D, 0xD8, 0x2F, 0x03, 0xC5, 0xF2, 0x59, 0x0C, 0x08,
+    0xC5, 0xFA, 0x5D, 0xC1, 0xC5, 0xFA, 0x5F, 0x05, 0x0C, 0xBA, 0x15, 0x03, 0xC4, 0xE2, 0x79, 0x18,
+    0x0D, 0x3B, 0xBA, 0x15, 0x03, 0xC5, 0xF8, 0x54, 0xC9, 0xC5, 0xF0, 0x56, 0xCA, 0xC5, 0xFA, 0x58,
+    0xC1, 0xC4, 0xE3, 0x79, 0x0A, 0xC0, 0x0B, 0xC5, 0xFA, 0x2C, 0xC0, 0xC3, 0xB8, 0x01, 0x00, 0x00,
+    0x00, 0xC3,
+};
+constexpr std::size_t kSubstepPatchSize = 14;  // jmp [rip] plus the address
 
 using UpdateTimer = void (*)(std::uintptr_t, float, float, std::uint8_t);
 std::uintptr_t g_base{};
@@ -54,6 +68,7 @@ std::uint8_t* g_trampoline{};         // The original limit: real-time timers an
 std::uint8_t* g_scaled_trampoline{};  // The limit times the factor: game timers above 1x.
 constexpr std::size_t kScaledTrampolineOffset = 0x80;
 std::array<std::uint8_t, kPatchSize> g_saved{};
+std::array<std::uint8_t, kSubstepPatchSize> g_saved_substeps{};
 bool g_hook_enabled{};
 const char* g_last_error = "";
 std::atomic<bool> g_available{};
@@ -61,7 +76,9 @@ std::atomic<float> g_factor{1.0f};
 // Read by the scaled trampoline as a plain float, so it must be one.
 std::atomic<float> g_scaled_max_step{1.0f / 15.0f};
 static_assert(std::atomic<float>::is_always_lock_free && sizeof(std::atomic<float>) == sizeof(float));
+std::atomic<float> g_substep_scale{1.0f};
 std::atomic<unsigned> g_active_calls{};
+std::atomic<std::uint64_t> g_raised_substeps{};
 
 template <std::size_t N>
 bool matches(std::uintptr_t address, const std::array<std::uint8_t, N>& expected) noexcept {
@@ -73,7 +90,17 @@ bool matches(std::uintptr_t address, const std::array<std::uint8_t, N>& expected
 
 bool signatures_match(std::uintptr_t base) noexcept {
     return matches(base + kUpdateTimer, kEntryBytes) && matches(base + kUnclampedPath, kUnclampedBytes) &&
-        matches(base + kGameTimerCall, kGameTimerCallBytes);
+        matches(base + kGameTimerCall, kGameTimerCallBytes) && matches(base + kBuoyancySubsteps, kBuoyancySubstepsBytes);
+}
+
+int hooked_buoyancy_substeps(std::uint8_t kind, float step) {
+    g_active_calls.fetch_add(1, std::memory_order_acq_rel);
+    const auto scale = g_substep_scale.load(std::memory_order_acquire);
+    const auto count = buoyancy_substeps(kind, step, scale);
+    if (scale > 1.0f && count > buoyancy_substeps(kind, step, 1.0f))
+        g_raised_substeps.fetch_add(1, std::memory_order_relaxed);
+    g_active_calls.fetch_sub(1, std::memory_order_acq_rel);
+    return count;
 }
 
 void hooked_update_timer(std::uintptr_t timer, float delta, float scale, std::uint8_t clamp) {
@@ -214,11 +241,23 @@ bool install() noexcept {
         g_trampoline = memory;
         g_scaled_trampoline = memory + kScaledTrampolineOffset;
     }
+    // The substep count first: game steps above 1/15 s must never reach the buoyancy solver
+    // with the game's own substep limit.
+    const auto substeps = g_base + kBuoyancySubsteps;
+    std::memcpy(g_saved_substeps.data(), reinterpret_cast<const void*>(substeps), kSubstepPatchSize);
+    std::array<std::uint8_t, kSubstepPatchSize> substep_patch{};
+    put_jump(substep_patch.data(), 0, reinterpret_cast<std::uintptr_t>(&hooked_buoyancy_substeps));
+    if (!write_code(substeps, substep_patch.data(), substep_patch.size())) return false;
     std::memcpy(g_saved.data(), reinterpret_cast<const void*>(target), kPatchSize);
     std::array<std::uint8_t, kPatchSize> patch{};
     patch.fill(0xCC);
     put_jump(patch.data(), 0, reinterpret_cast<std::uintptr_t>(&hooked_update_timer));
-    if (!write_code(target, patch.data(), patch.size())) return false;
+    if (!write_code(target, patch.data(), patch.size())) {
+        const auto* reason = g_last_error;
+        write_code(substeps, g_saved_substeps.data(), g_saved_substeps.size());
+        g_last_error = reason;
+        return false;
+    }
     g_hook_enabled = true;
     return true;
 }
@@ -228,6 +267,7 @@ bool install() noexcept {
 void prepare(std::uintptr_t image_base, std::uintptr_t text_start, std::uintptr_t text_end) noexcept {
     if (!image_base || text_start > image_base + kUpdateTimer ||
         text_end < image_base + kGameTimerCall + kGameTimerCallBytes.size() ||
+        text_end < image_base + kBuoyancySubsteps + kBuoyancySubstepsBytes.size() ||
         !signatures_match(image_base)) return;
     g_base = image_base;
     g_available.store(true, std::memory_order_release);
@@ -236,10 +276,25 @@ void prepare(std::uintptr_t image_base, std::uintptr_t text_start, std::uintptr_
 bool available() noexcept { return g_available.load(std::memory_order_acquire); }
 float factor() noexcept { return g_factor.load(std::memory_order_acquire); }
 const char* last_error() noexcept { return g_last_error; }
+std::uint64_t raised_substeps() noexcept { return g_raised_substeps.load(std::memory_order_relaxed); }
+
+int buoyancy_substeps(std::uint8_t kind, float step, float cap_scale) noexcept {
+    // The game's rule: kind 2 never substeps; kind 0 runs at 120 Hz with at most 4 substeps,
+    // the others at 60 Hz with at most 2, so a step up to its own 1/15 s limit gets substeps
+    // of at most 1/30 s. Rounded half away from zero; NaN and tiny steps give 1.
+    if (kind == 2) return 1;
+    const auto rate = kind == 0 ? 120.0f : 60.0f;
+    const auto cap = (kind == 0 ? 4.0f : 2.0f) * (cap_scale > 1.0f ? cap_scale : 1.0f);
+    auto count = step * rate;
+    if (!(count > 1.0f)) return 1;
+    if (count > cap) count = cap;
+    return static_cast<int>(std::round(count));
+}
 
 bool set_factor(float value) noexcept {
     if (!std::isfinite(value) || value <= 1.0f) {
         g_factor.store(1.0f, std::memory_order_release);
+        g_substep_scale.store(1.0f, std::memory_order_release);
         return true;
     }
     if (!available()) {
@@ -251,6 +306,9 @@ bool set_factor(float value) noexcept {
     std::memcpy(&max_step, reinterpret_cast<const void*>(g_base + kMaxStep), sizeof(max_step));
     if (!std::isfinite(max_step) || max_step <= 0.0f) max_step = 1.0f / 15.0f;
     g_scaled_max_step.store(max_step * value, std::memory_order_release);
+    // Before the larger steps start: up to `value` times the game's limit, so the buoyancy
+    // solver may take up to ceil(value) times as many substeps and keeps their 1x size.
+    g_substep_scale.store(std::ceil(value), std::memory_order_release);
     g_factor.store(value, std::memory_order_release);
     return true;
 }
@@ -260,6 +318,8 @@ bool disable_hook() noexcept {
     g_available.store(false, std::memory_order_release);
     if (!g_hook_enabled) return true;
     if (!write_code(g_base + kUpdateTimer, g_saved.data(), g_saved.size())) return false;
+    g_substep_scale.store(1.0f, std::memory_order_release);
+    if (!write_code(g_base + kBuoyancySubsteps, g_saved_substeps.data(), g_saved_substeps.size())) return false;
     g_hook_enabled = false;
     return true;
 }

@@ -48,9 +48,9 @@ inline bool infinite_focus_available() noexcept { return ui_preview::game_ready(
 namespace shim_trainer_features {
 using namespace ::trainer_features;
 inline bool available(Toggle) noexcept { return ui_preview::game_ready(); }
-// A few switches on, so checked boxes and the rows they reveal (noclip speed) are drawn.
+// A few switches on, so checked boxes and the rows they reveal (the help under a switch) are drawn.
 inline bool enabled(Toggle toggle) noexcept {
-    return ui_preview::game_ready() && (toggle == Toggle::Noclip || toggle == Toggle::NoRagdoll ||
+    return ui_preview::game_ready() && (toggle == Toggle::NoRagdoll ||
         toggle == Toggle::AutoRepair);
 }
 inline std::optional<float> current_vehicle_speed_kmh() noexcept {

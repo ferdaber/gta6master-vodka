@@ -99,6 +99,7 @@ inline void set_section(std::string_view label) {
 #define BeginCombo(...) preview_BeginCombo(__VA_ARGS__)
 #define Combo(...) preview_Combo(__VA_ARGS__)
 #define Selectable(...) preview_Selectable(__VA_ARGS__)
+#define EndTable() preview_EndTable()
 #define ImGui_ImplWin32_NewFrame ui_preview::new_frame
 #define D3D11CreateDeviceAndSwapChain ui_preview::create_device
 #define GetDpiForWindow(window) ui_preview::dpi()

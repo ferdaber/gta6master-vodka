@@ -9,6 +9,11 @@
 // instruction is VEX encoded), so the entry is patched directly with all other threads
 // suspended. The patch is installed the first time a factor above 1 is set and is removed
 // on unload.
+//
+// The buoyancy solver for physics objects and parked boats splits the game step into at most
+// 2 (or 4) substeps, sized for the game's 1/15 s limit. With the raised limit its substeps grew
+// past that and floating boats gained energy until they flew off. The same patch therefore
+// replaces its substep count so the limit grows with the factor and substeps keep their 1x size.
 namespace game_speed_hook {
 
 void prepare(std::uintptr_t image_base, std::uintptr_t text_start, std::uintptr_t text_end) noexcept;
@@ -19,6 +24,11 @@ void prepare(std::uintptr_t image_base, std::uintptr_t text_start, std::uintptr_
 // last_error() then says why.
 bool set_factor(float factor) noexcept;
 [[nodiscard]] const char* last_error() noexcept;
+// How often the buoyancy solver got more substeps than the game itself would have given it.
+[[nodiscard]] std::uint64_t raised_substeps() noexcept;
+// The buoyancy solver's substep count for a step in seconds: the game's rule with its
+// substep limit multiplied by cap_scale (1 reproduces the game).
+[[nodiscard]] int buoyancy_substeps(std::uint8_t kind, float step, float cap_scale) noexcept;
 
 // Shutdown: restore the original code, wait until no call is inside the hook, then free it.
 bool disable_hook() noexcept;

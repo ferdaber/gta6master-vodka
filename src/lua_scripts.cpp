@@ -1068,7 +1068,6 @@ constexpr TrainerOption kTrainerOptions[]{
     trainer_toggle<Toggle::NoRagdoll>("no_ragdoll"),
     trainer_toggle<Toggle::Invisible>("invisible"),
     trainer_toggle<Toggle::InfiniteBreath>("infinite_breath"),
-    trainer_toggle<Toggle::Noclip>("noclip"),
     trainer_toggle<Toggle::AutoHeal>("auto_heal"),
     trainer_toggle<Toggle::NoDamage>("no_damage"),
     trainer_toggle<Toggle::FreezePosition>("freeze_position"),
@@ -1545,10 +1544,6 @@ constexpr TrainerAction kTrainerActions[]{
     {"set_move_rate", "multiplier 0.2-5 (used while fast_run is on)", always, [](ActionArgs& a) {
         const auto rate = a.real("multiplier", 0.2, 5);
         if (!a.failed()) GF::set_move_rate_multiplier(rate);
-        return !a.failed(); }},
-    {"set_noclip_speed", "speed 1-100", always, [](ActionArgs& a) {
-        const auto speed = a.real("speed", 1, 100);
-        if (!a.failed()) TF::set_noclip_speed(speed);
         return !a.failed(); }},
     SIMPLE("refill_armour", TF::armour_available, TF::refill_armour()),
     SIMPLE("clone_player", [] { return TF::spawn_player_clone_available() && !TF::ped_spawn_pending(); },

@@ -28,7 +28,7 @@ Inietta in `vodka.exe`, non in `vodka-launcher.exe`. Mentre il menu è aperto, i
 - **Pausa con il menu aperto.** Attiva **Opzioni > Metti in pausa il gioco (Esc) prima di mostrare il trainer** nel loader. Aprendo il trainer con il suo tasto, prima viene premuto Esc nel gioco, e chiudendo il menu Esc viene premuto di nuovo per riprendere. Usalo solo quando il gioco non è già in pausa, altrimenti Esc lo fa ripartire.
 - **Fuori dai piedi dopo l'iniezione.** Il loader si nasconde nell'area di notifica (le icone accanto all'orologio) una volta iniettato il trainer. Fai clic sulla sua icona per riaprirlo, oppure fai clic destro su di essa per chiudere il loader. Disattiva questa funzione con **Opzioni > Riduci a icona il loader dopo l'iniezione**.
 - **Avvio dalla cartella delle mod di vodka.** Attiva **Opzioni > Mantieni una copia nella cartella delle mod di vodka** nel loader e il trainer si avvia con il gioco, senza `gta6master.exe`. Il loader trova da solo vodka se è in esecuzione, altrimenti chiede la sua cartella. Aggiorna la copia a ogni avvio, quindi aprilo ogni tanto per ricevere le nuove versioni. Un trainer disattivato in vodka resta disattivato. Disattiva l'opzione per rimuovere la copia.
-- **Controller.** Tieni premuto **RB** e premi **croce direzionale sinistra** per aprire o chiudere il menu. La croce direzionale si sposta nel menu, **A** seleziona e **B** torna indietro o chiude il menu. Su un controller PlayStation (DualSense o DualShock 4, via USB o Bluetooth) usa **R1**, **Croce** e **Cerchio**. Puoi disattivare la scorciatoia in **Impostazioni**.
+- **Controller.** Tieni premuto **RT (R2)** e premi **croce direzionale sinistra** per aprire o chiudere il menu. La croce direzionale si sposta nel menu, **A (×)** seleziona e **B (○)** torna indietro o chiude il menu, **LB / RB (L1 / R1)** cambiano scheda, **Y (△)** aggiunge o rimuove dai preferiti l’elemento evidenziato. Su un cursore, la croce sinistra / destra cambia il valore. Puoi disattivare la scorciatoia in **Impostazioni**.
 - **Aggiornamenti automatici.** All'avvio il loader cerca una nuova versione su GitHub, mostra le novità e chiede prima di installarla. Verifica il download, scarica il trainer dal gioco, sostituisce i file e si riavvia. Disattivali con **Opzioni > Cerca aggiornamenti all'avvio**, oppure controlla a mano con **Opzioni > Cerca aggiornamenti ora**. Una versione rifiutata non viene più proposta all'avvio.
 - **Più lingue.** Inglese, cinese semplificato, tedesco, francese, spagnolo, italiano, portoghese brasiliano, olandese, giapponese e arabo.
 - **Scaricamento alla chiusura.** Chiudere `gta6master.exe` scarica il trainer dai giochi in cui era stato iniettato.
@@ -40,7 +40,7 @@ Inietta in `vodka.exe`, non in `vodka-launcher.exe`. Mentre il menu è aperto, i
 
 | Scheda | In evidenza |
 | --- | --- |
-| Giocatore | Modalità dio, salute e armatura, stamina illimitata, livello di ricercato e mai ricercato, noclip, corsa veloce, invisibilità, niente ragdoll, uccisione con un colpo, pistola teletrasporto |
+| Giocatore | Modalità dio, salute e armatura, stamina illimitata, livello di ricercato e mai ricercato, corsa veloce, invisibilità, niente ragdoll, uccisione con un colpo, pistola teletrasporto |
 | Veicolo | Generazione tra 329 modelli per categoria, con preferiti e recenti, verniciatura (colore primario e secondario), riparazione e riparazione automatica, boost, nitro, gomme antiproiettile, carburante infinito, portiere, luci, extra |
 | Armi | Ottieni ed equipaggia armi, collezioni di armi, ricarica e munizioni infinite |
 | Trucchi del gioco | I trucchi del gioco stesso, combinabili: niente danni da caduta, munizioni incendiarie, fucile a pompa esplosivo, filtri schermo, denaro, armatura, paracadute, ora e meteo, veicoli dei trucchi |
@@ -49,6 +49,8 @@ Inietta in `vodka.exe`, non in `vodka-launcher.exe`. Mentre il menu è aperto, i
 | Progressi | Gradi del personaggio, profilo criminale, relazioni e denaro |
 | Script | Le tue schede e automazioni Lua |
 | Impostazioni | Lingua, tasti del menu e tasto del waypoint, tachimetro in sovrimpressione e unità, log |
+
+Il noclip non è incluso: nel runner vodka faceva crashare il gioco ([#9](https://github.com/dliedke/gta6master-vodka/issues/9)). Usa invece il noclip della mod [Kerosene](https://github.com/ACDevkit/Kerosene).
 
 L'interfaccia è disponibile in inglese, cinese semplificato, tedesco, francese, spagnolo, italiano, portoghese brasiliano, olandese, giapponese e arabo. Per impostazione predefinita segue la lingua di visualizzazione di Windows, altrimenti usa l'inglese. Per sceglierne un'altra usa **Lingua** nel loader. La scelta, i preferiti e le impostazioni vengono salvati per il tuo account Windows.
 

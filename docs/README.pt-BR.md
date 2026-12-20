@@ -28,7 +28,7 @@ Injete no `vodka.exe`, não no `vodka-launcher.exe`. Enquanto o menu está abert
 - **Pausa enquanto o menu está aberto.** Marque **Opções > Pausar o jogo (Esc) antes de mostrar o trainer** no loader. Ao abrir o trainer pela tecla de atalho, ele aperta Esc no jogo primeiro, e ao fechar o menu aperta Esc de novo para continuar. Use só quando o jogo não estiver pausado, senão o Esc tira a pausa.
 - **Fora do caminho após injetar.** O loader se esconde na área de notificação (os ícones ao lado do relógio) assim que o trainer é injetado. Clique no ícone dele para reabri-lo, ou clique com o botão direito nele para fechar o loader. Desative isso em **Opções > Minimizar o loader após injetar**.
 - **Início pela pasta de mods do vodka.** Ative **Opções > Manter uma cópia na pasta de mods do vodka** no loader e o trainer inicia junto com o jogo, sem o `gta6master.exe`. O loader encontra o vodka se ele estiver aberto; se não, pede a pasta. Ele atualiza a cópia sempre que inicia, então abra-o de vez em quando para receber versões novas. Um trainer desativado no vodka continua desativado. Desative a opção para remover a cópia.
-- **Controle.** Segure **RB** e aperte **direcional para a esquerda** para abrir ou fechar o menu. O direcional percorre o menu, **A** seleciona e **B** volta ou fecha o menu. Em um controle de PlayStation (DualSense ou DualShock 4, por USB ou Bluetooth) use **R1**, **Xis** e **Bola**. Desative o atalho em **Configurações**.
+- **Controle.** Segure **RT (R2)** e aperte **direcional para a esquerda** para abrir ou fechar o menu. O direcional percorre o menu, **A (×)** seleciona, **B (○)** volta ou fecha o menu, **LB / RB (L1 / R1)** trocam de aba e **Y (△)** adiciona ou remove dos favoritos o item destacado. Em um controle deslizante, o direcional esquerda / direita muda o valor. Desative o atalho em **Configurações**.
 - **Atualizações automáticas.** Ao abrir, o loader procura uma versão nova no GitHub, mostra as novidades e pergunta antes de instalar. Ele confere o download, descarrega o trainer, troca os arquivos e reinicia. Desative com **Opções > Procurar atualizações ao iniciar**, ou verifique na hora com **Opções > Procurar atualizações agora**. Uma versão recusada não é oferecida de novo ao iniciar.
 - **Mais idiomas.** Inglês, chinês simplificado, alemão, francês, espanhol, italiano, português do Brasil, holandês, japonês e árabe.
 - **Descarregar ao fechar.** Fechar o `gta6master.exe` descarrega o trainer dos jogos em que ele foi injetado.
@@ -40,7 +40,7 @@ Injete no `vodka.exe`, não no `vodka-launcher.exe`. Enquanto o menu está abert
 
 | Aba | Destaques |
 | --- | --- |
-| Jogador | Modo deus, vida e colete, fôlego infinito, nível de procurado e nunca procurado, noclip, corrida rápida, invisibilidade, sem ragdoll, morte com um tiro, arma de teleporte |
+| Jogador | Modo deus, vida e colete, fôlego infinito, nível de procurado e nunca procurado, corrida rápida, invisibilidade, sem ragdoll, morte com um tiro, arma de teleporte |
 | Veículo | Gerar entre 329 modelos por categoria, com favoritos e recentes, pintura (cor primária e secundária), reparo e reparo automático, boost, nitro, pneus à prova de balas, combustível infinito, portas, luzes, extras |
 | Armas | Pegar e equipar armas, coleções de armas, recarga de munição e munição infinita |
 | Cheats do jogo | Os cheats do próprio jogo, combináveis: sem dano de queda, munição incendiária, escopeta explosiva, filtros de tela, dinheiro, colete, paraquedas, hora e clima, veículos de cheat |
@@ -49,6 +49,8 @@ Injete no `vodka.exe`, não no `vodka-launcher.exe`. Enquanto o menu está abert
 | Progresso | Níveis do personagem, perfil criminal, relacionamentos e dinheiro |
 | Scripts | Suas próprias abas e automações em Lua |
 | Configurações | Idioma, teclas do menu e tecla do waypoint, velocímetro na tela e unidade, log |
+
+O noclip não está incluído: no runner vodka ele travava o jogo ([#9](https://github.com/dliedke/gta6master-vodka/issues/9)). Use o noclip do mod [Kerosene](https://github.com/ACDevkit/Kerosene).
 
 A interface está disponível em inglês, chinês simplificado, alemão, francês, espanhol, italiano, português do Brasil, holandês, japonês e árabe. Por padrão ela segue o idioma de exibição do Windows e, se não houver, usa inglês. Para escolher outro, use **Idioma** no loader. Sua escolha, seus favoritos e suas configurações ficam salvos na sua conta do Windows.
 

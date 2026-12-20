@@ -28,7 +28,7 @@ Injecteer in `vodka.exe`, niet in `vodka-launcher.exe`. Zolang het menu open is,
 - **Pauze zolang het menu open is.** Zet **Opties > Spel pauzeren (Esc) voordat de trainer verschijnt** aan in de loader. Als je de trainer met zijn sneltoets opent, wordt eerst Esc in het spel ingedrukt, en bij het sluiten van het menu nog een keer om verder te spelen. Gebruik dit alleen als het spel nog niet gepauzeerd is, anders hervat Esc het spel.
 - **Uit de weg na het injecteren.** De loader verdwijnt naar het systeemvak (de pictogrammen naast de klok) zodra de trainer is geïnjecteerd. Klik op het pictogram om hem weer te openen, of klik er met de rechtermuisknop op om de loader te sluiten. Zet dit uit met **Opties > Loader minimaliseren na het injecteren**.
 - **Starten vanuit de modsmap van vodka.** Zet **Opties > Een kopie in de modsmap van vodka bewaren** aan in de loader en de trainer start met het spel mee, zonder `gta6master.exe`. De loader vindt een draaiende vodka zelf, of vraagt om de map. Hij werkt de kopie bij elke start bij, dus open hem af en toe voor nieuwe versies. Een trainer die je in vodka hebt uitgeschakeld, blijft uitgeschakeld. Zet de optie uit om de kopie te verwijderen.
-- **Controller.** Houd **RB** ingedrukt en druk op **D-pad links** om het menu te openen of te sluiten. Met de D-pad beweeg je door het menu, **A** selecteert en **B** gaat terug of sluit het menu. Op een PlayStation-controller (DualSense of DualShock 4, via USB of Bluetooth) gebruik je **R1**, **Kruis** en **Rondje**. Zet de sneltoets uit bij **Instellingen**.
+- **Controller.** Houd **RT (R2)** ingedrukt en druk op **D-pad links** om het menu te openen of te sluiten. Met de D-pad beweeg je door het menu, **A (×)** selecteert en **B (○)** gaat terug of sluit het menu, **LB / RB (L1 / R1)** wisselen van tabblad, **Y (△)** zet het gemarkeerde item in of uit de favorieten. Op een schuifregelaar wijzigt D-pad links / rechts de waarde. Zet de sneltoets uit bij **Instellingen**.
 - **Automatische updates.** Bij het starten zoekt de loader op GitHub naar een nieuwe versie, toont hij wat er nieuw is en vraagt hij of je die wilt installeren. Hij controleert de download, ontlaadt de trainer, vervangt de bestanden en start opnieuw. Zet dit uit met **Opties > Bij opstarten op updates controleren**, of controleer handmatig met **Opties > Nu op updates controleren**. Een geweigerde versie wordt bij het starten niet opnieuw aangeboden.
 - **Meer talen.** Engels, vereenvoudigd Chinees, Duits, Frans, Spaans, Italiaans, Braziliaans Portugees, Nederlands, Japans en Arabisch.
 - **Ontladen bij sluiten.** Als je `gta6master.exe` sluit, wordt de trainer ontladen uit de spellen waarin hij is geïnjecteerd.
@@ -40,7 +40,7 @@ Injecteer in `vodka.exe`, niet in `vodka-launcher.exe`. Zolang het menu open is,
 
 | Tabblad | Hoogtepunten |
 | --- | --- |
-| Speler | Godmodus, gezondheid en pantser, onbeperkt uithoudingsvermogen, wanted-niveau en nooit gezocht, noclip, snel rennen, onzichtbaarheid, geen ragdoll, in één schot dood, teleportgeweer |
+| Speler | Godmodus, gezondheid en pantser, onbeperkt uithoudingsvermogen, wanted-niveau en nooit gezocht, snel rennen, onzichtbaarheid, geen ragdoll, in één schot dood, teleportgeweer |
 | Voertuig | Spawnen uit 329 modellen per categorie, met favorieten en recent, lak (primaire en secundaire kleur), reparatie en automatische reparatie, boost, nitro, kogelvrije banden, oneindige brandstof, deuren, lichten, extra's |
 | Wapens | Wapens krijgen en uitrusten, wapencollecties, munitie bijvullen en oneindige munitie |
 | Spelcheats | De eigen cheats van het spel, vrij te combineren: geen valschade, brandmunitie, explosief jachtgeweer, schermfilters, geld, pantser, parachute, tijd en weer, cheatvoertuigen |
@@ -49,6 +49,8 @@ Injecteer in `vodka.exe`, niet in `vodka-launcher.exe`. Zolang het menu open is,
 | Voortgang | Rangen van het personage, crimineel profiel, relaties en geld |
 | Scripts | Je eigen Lua-tabbladen en automatiseringen |
 | Instellingen | Taal, menutoetsen en waypoint-toets, snelheidsmeter-overlay en eenheid, log |
+
+Noclip zit er niet in: in de vodka-runner liet het de game crashen ([#9](https://github.com/dliedke/gta6master-vodka/issues/9)). Gebruik in plaats daarvan de noclip van de [Kerosene](https://github.com/ACDevkit/Kerosene)-mod.
 
 De interface is beschikbaar in het Engels, vereenvoudigd Chinees, Duits, Frans, Spaans, Italiaans, Braziliaans Portugees, Nederlands, Japans en Arabisch. Standaard volgt hij de weergavetaal van Windows en anders Engels. Kies een andere taal via **Taal** in de loader. Je keuze, favorieten en instellingen worden voor je Windows-account opgeslagen.
 

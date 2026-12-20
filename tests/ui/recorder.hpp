@@ -36,7 +36,8 @@ struct Item {
     float font_size{}; // After the frame ImGui no longer reports the scaled size.
     bool selectable{};
     bool in_table{};
-    ImRect table; // The table's outer rectangle, when in_table.
+    ImRect table; // The table's outer rectangle, when in_table (final once EndTable ran).
+    ImGuiID table_id{};
 };
 
 struct Recorder {
@@ -69,6 +70,7 @@ struct Recorder {
         if (g.CurrentTable) {
             item.in_table = true;
             item.table = g.CurrentTable->OuterRect;
+            item.table_id = g.CurrentTable->ID;
         }
         items.push_back(std::move(item));
         return &items.back();
@@ -162,6 +164,18 @@ inline void preview_TextColored(const ImVec4& color, const char* format, ...) {
 inline void preview_TextUnformatted(const char* text, const char* end) {
     TextUnformatted(text, end);
     ui_preview::recorder.heading.assign(text, end);
+}
+// While a table is drawn its outer rectangle still reaches down to the window's work area, so the
+// items recorded in it get the rectangle the table really took once it ends.
+inline void preview_EndTable() {
+    auto& g = *ImGui::GetCurrentContext();
+    const ImGuiTable* table = g.CurrentTable;
+    const ImGuiID id = table ? table->ID : 0;
+    EndTable();
+    if (!id) return;
+    const ImRect drawn = g.LastItemData.Rect;
+    for (auto& item : ui_preview::recorder.items)
+        if (item.in_table && item.table_id == id) item.table = drawn;
 }
 inline void preview_TextUnformatted(const char* text) {
     TextUnformatted(text);
