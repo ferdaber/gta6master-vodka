@@ -111,11 +111,23 @@ bool force_unlock(std::uint32_t hash) noexcept;
 [[nodiscard]] std::uint32_t forced_unlock_hits() noexcept;
 // Game script thread. Reads the unlock table (guarded copies, no lock): is `hash` registered?
 // `readable` is false when the table could not be read.
+// When registered, `entry` is the address of the entry's flags byte (0 when the pointer could not be
+// read) and `flags` its value when `flags_readable`. No allocation, no logging (usable inside a scope).
 struct UnlockEntry {
     bool readable{};
     bool registered{};
+    std::uintptr_t entry{};
+    bool flags_readable{};
+    std::uint8_t flags{};
 };
 UnlockEntry read_unlock_entry(std::uint32_t hash) noexcept;
+
+// What prepare() received, and the unlock manager pointer's address decoded from the code beside the
+// IsUnlockFlagSet native (0 when unknown). Any thread.
+[[nodiscard]] std::uintptr_t image_base() noexcept;
+[[nodiscard]] std::uintptr_t text_start() noexcept;
+[[nodiscard]] std::uintptr_t text_end() noexcept;
+[[nodiscard]] std::uintptr_t unlock_manager_global() noexcept;
 
 [[nodiscard]] bool available() noexcept;
 [[nodiscard]] bool toggle_enabled(Toggle toggle) noexcept;
