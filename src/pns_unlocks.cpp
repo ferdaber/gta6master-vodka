@@ -180,7 +180,7 @@ struct BodyResult {
 
 void job_unlock(std::uint32_t hash) {
     const std::size_t index = hash_index(hash);
-    if (index >= kHashCount) return refuse(hash, "not one of the three Pay 'n' Spray hashes");
+    if (index >= kHashCount) return refuse(hash, "not one of the four Pay 'n' Spray hashes");
     if (g_faulted.load(std::memory_order_acquire))
         return refuse(hash, "an earlier Earn call faulted; unlocks are off for this session");
 

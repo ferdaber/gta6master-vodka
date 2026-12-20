@@ -19,8 +19,9 @@ namespace pns_unlocks {
 inline constexpr std::uint32_t kHashNoTracker = 0x9DEA54FBu;   // unlock_paynspray_sell_vehicles
 inline constexpr std::uint32_t kHashStandard = 0x9E77F306u;    // standard tracker
 inline constexpr std::uint32_t kHashAdvanced = 0x74113C00u;    // advanced tracker
-inline constexpr std::size_t kHashCount = 3;
-inline constexpr std::uint32_t kHashes[kHashCount] = {kHashNoTracker, kHashStandard, kHashAdvanced};
+inline constexpr std::uint32_t kHashRegistration = 0xC5148B35u;  // registration
+inline constexpr std::size_t kHashCount = 4;
+inline constexpr std::uint32_t kHashes[kHashCount] = {kHashRegistration, kHashNoTracker, kHashStandard, kHashAdvanced};
 
 // Index of `hash` in kHashes, or kHashCount when it is not one of ours.
 [[nodiscard]] constexpr std::size_t hash_index(std::uint32_t hash) noexcept {

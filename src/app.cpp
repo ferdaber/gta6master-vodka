@@ -3045,7 +3045,7 @@ private:
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::PnsSection));
         const auto state = pns_unlocks::status();
-        const Text names[pns_unlocks::kHashCount] = {Text::PnsNameNoTracker, Text::PnsNameStandard, Text::PnsNameAdvanced};
+        const Text names[pns_unlocks::kHashCount] = {Text::PnsNameRegistration, Text::PnsNameNoTracker, Text::PnsNameStandard, Text::PnsNameAdvanced};
         for (std::size_t i = 0; i < pns_unlocks::kHashCount; ++i) {
             const auto& hash = state.hashes[i];
             const char* name = text(names[i]);
@@ -3073,6 +3073,7 @@ private:
         flow_begin();
         if (flow_button(text(Text::PnsCheck), ready)) pns_unlocks::request_check();
         const bool unlock_ready = ready && !state.unlocks_disabled;
+        if (flow_button(text(Text::PnsUnlockRegistration), unlock_ready)) pns_unlocks::request_unlock(pns_unlocks::kHashRegistration);
         if (flow_button(text(Text::PnsUnlockNoTracker), unlock_ready)) pns_unlocks::request_unlock(pns_unlocks::kHashNoTracker);
         if (flow_button(text(Text::PnsUnlockStandard), unlock_ready)) pns_unlocks::request_unlock(pns_unlocks::kHashStandard);
         if (flow_button(text(Text::PnsUnlockAdvanced), unlock_ready)) pns_unlocks::request_unlock(pns_unlocks::kHashAdvanced);

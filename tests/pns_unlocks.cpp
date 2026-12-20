@@ -22,9 +22,11 @@ Decision decide(EntryView entry, std::uint8_t restricted = 0, std::uint32_t mode
 
 int main() {
     // The hash table.
-    CHECK(hash_index(0x9DEA54FBu) == 0);
-    CHECK(hash_index(0x9E77F306u) == 1);
-    CHECK(hash_index(0x74113C00u) == 2);
+    CHECK(kHashCount == 4);
+    CHECK(hash_index(0xC5148B35u) == 0);
+    CHECK(hash_index(0x9DEA54FBu) == 1);
+    CHECK(hash_index(0x9E77F306u) == 2);
+    CHECK(hash_index(0x74113C00u) == 3);
     CHECK(hash_index(0) == kHashCount);
     CHECK(hash_index(0x80718941u) == kHashCount);
 
