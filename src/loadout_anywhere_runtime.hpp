@@ -2,8 +2,9 @@
 
 // Runtime side of the Loadout switches (Player tab). The bytecode patches and their
 // checks are pure logic in loadout_anywhere.hpp; this part runs them on the game script thread
-// inside script_call::invoke_scope (story domain + VM lock) and keeps each switch's state. The two
-// switches are independent: each owns one patch set and never touches the other's sites.
+// inside script_call::invoke_scope (story domain + VM lock) and keeps each switch's state. Each
+// switch owns one patch set and never touches the other's sites; the desired states are linked
+// (Outfits on brings Weapons on, Weapons off takes Outfits off: wanted_after in loadout_anywhere.hpp).
 namespace loadout_anywhere {
 
 enum class Toggle { Weapons, Outfits };  // "Loadout anywhere", "Loadout outfits"

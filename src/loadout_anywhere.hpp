@@ -432,4 +432,24 @@ inline bool undo_site(const MemoryAccess& memory, SiteReport& report, const std:
     return "?";
 }
 
+// What the user wants of the two toggles. Outfits is only useful with the loadout wheel on foot, so
+// switching Outfits on also switches Weapons on, and switching Weapons off also switches Outfits off.
+// The other two transitions leave the other toggle alone.
+struct Wanted {
+    bool weapons{};
+    bool outfits{};
+    constexpr bool operator==(const Wanted&) const noexcept = default;
+};
+
+// The state after the user sets one toggle (`outfits_toggle`: Outfits, else Weapons) to `value`.
+[[nodiscard]] constexpr Wanted wanted_after(Wanted now, bool outfits_toggle, bool value) noexcept {
+    if (outfits_toggle) return value ? Wanted{true, true} : Wanted{now.weapons, false};
+    return Wanted{value, value ? now.outfits : false};
+}
+
+// Outfits never stays on without Weapons (for instance when Weapons could not be applied and switched itself off).
+[[nodiscard]] constexpr Wanted consistent(Wanted now) noexcept {
+    return Wanted{now.weapons, now.outfits && now.weapons};
+}
+
 }  // namespace loadout_anywhere

@@ -458,6 +458,22 @@ int main() {
             }
     }
 
+    // 20. The link between the toggles: outfits on brings weapons on, weapons off takes outfits off,
+    // outfits off and weapons on leave the other as it is.
+    {
+        for (const bool w : {false, true})
+            for (const bool o : {false, true}) {
+                const Wanted now{w, o};
+                CHECK(wanted_after(now, true, true) == (Wanted{true, true}));
+                CHECK(wanted_after(now, false, false) == (Wanted{false, false}));
+                CHECK(wanted_after(now, true, false) == (Wanted{w, false}));
+                CHECK(wanted_after(now, false, true) == (Wanted{true, o}));
+            }
+        CHECK(consistent(Wanted{false, true}) == (Wanted{false, false}));
+        CHECK(consistent(Wanted{true, true}) == (Wanted{true, true}));
+        CHECK(consistent(Wanted{true, false}) == (Wanted{true, false}));
+    }
+
     std::puts("loadout_anywhere: all checks passed");
     return 0;
 }
