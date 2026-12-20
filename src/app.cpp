@@ -3039,6 +3039,40 @@ private:
         }
     }
 
+    // Pay 'n' Spray: the two one-time unlocks that follow the story (registration and selling, then advanced
+    // trackers), laid out as the Tools rows. The status is the game's flags, which the page asks for by
+    // drawing it (pns_unlocks::status); outcomes go to the footer.
+    void draw_progress_pns() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        section(text(Text::PnsSection));
+        struct Row { pns_unlocks::Group group; Text label; Text hint; };
+        const Row rows[] = {
+            {pns_unlocks::Group::RegistrationAndSelling, Text::PnsUnlockBasic, Text::PnsUnlockBasicHint},
+            {pns_unlocks::Group::AdvancedTrackers, Text::PnsUnlockAdvanced, Text::PnsUnlockAdvancedHint},
+        };
+        float width = 0.0f;
+        for (const auto& row : rows) width = std::max(width, button_width(text(row.label)));
+        const bool idle = pns_unlocks::available() && !pns_unlocks::busy();
+        for (const auto& row : rows) {
+            const auto shown = pns_unlocks::status(row.group);
+            flow_begin();
+            flow_place(width);
+            ImGui::BeginDisabled(!(idle && pns_unlocks::can_unlock(shown)));
+            const bool clicked = ImGui::Button(text(row.label), ImVec2(width, 0.0f));
+            ImGui::EndDisabled();
+            if (clicked) pns_unlocks::request_unlock(row.group);
+            hint(text(row.hint));
+            switch (shown) {
+            case pns_unlocks::Display::Unavailable: flow_text(text(Text::PnsNotAvailable)); break;
+            case pns_unlocks::Display::NotUnlocked: flow_text(text(Text::PnsNotUnlocked)); break;
+            case pns_unlocks::Display::Unlocked: flow_text(text(Text::PnsUnlocked)); break;
+            case pns_unlocks::Display::Checking: flow_text(text(Text::PnsChecking)); break;
+            case pns_unlocks::Display::Failed: flow_text(text(Text::PnsUnlockFailed), false); break;
+            }
+        }
+        help(text(Text::PnsHelp));
+    }
+
     void draw_progress_tab() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         help(text(Text::ProgressHelp));
@@ -3052,6 +3086,7 @@ private:
         draw_progress_relationship();
         draw_progress_cash();
         draw_progress_tools();
+        draw_progress_pns();
     }
 
     // Vehicle browser: Favorites, Recent, All and the catalog's classes on the left, the matching

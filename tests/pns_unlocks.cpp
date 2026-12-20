@@ -1,4 +1,4 @@
-// Pay 'n' Spray unlock test build: the pure decision logic (pns_unlocks.hpp).
+// Pay 'n' Spray unlocks: the pure logic (pns_unlocks.hpp).
 #include "pns_unlocks.hpp"
 
 #include <cstdint>
@@ -37,7 +37,7 @@ int main() {
         CHECK(apply_step(p, 1, Step::AlreadyUnlocked));
         CHECK(apply_step(p, 2, Step::Unlocked));
         CHECK(p.newly == 1 && p.already == 1 && !p.stopped);
-        CHECK(group_outcome(p) == Outcome::Unlocked);
+        CHECK(group_outcome(p) == Outcome::Unlocked && succeeded(group_outcome(p)));
         CHECK(summarize(p, 3) == "1 newly unlocked, 1 already unlocked (of 3)");
         CHECK(!apply_step(p, 0x9E77F306u, Step::NotChanged));
         CHECK(p.stopped && p.stop_hash == 0x9E77F306u && group_outcome(p) == Outcome::NotChanged);
@@ -45,10 +45,14 @@ int main() {
         CHECK(summarize(p, 3) == "1 newly unlocked, 1 already unlocked (of 3); stopped at 0x9E77F306 (not changed): why");
         GroupProgress q;
         CHECK(apply_step(q, 1, Step::AlreadyUnlocked));
-        CHECK(group_outcome(q) == Outcome::AlreadyUnlocked);
-        CHECK(!apply_step(q, 2, Step::Refused) && group_outcome(q) == Outcome::Refused);
+        CHECK(group_outcome(q) == Outcome::AlreadyUnlocked && succeeded(group_outcome(q)));
+        CHECK(!apply_step(q, 2, Step::Refused) && group_outcome(q) == Outcome::Refused && !succeeded(group_outcome(q)));
+        // Steps after a stop are not taken by the caller; the counts stay as they were.
+        CHECK(q.newly == 0 && q.already == 1 && q.stop_hash == 2);
         GroupProgress r;
-        CHECK(!apply_step(r, 3, Step::Faulted) && group_outcome(r) == Outcome::Faulted);
+        CHECK(!apply_step(r, 3, Step::Faulted) && group_outcome(r) == Outcome::Faulted && !succeeded(group_outcome(r)));
+        CHECK(!succeeded(Outcome::NotChanged));
+        CHECK(GroupProgress{}.newly == 0 && group_outcome(GroupProgress{}) == Outcome::AlreadyUnlocked);
     }
     // The hash table.
     CHECK(kHashCount == 4);
@@ -113,8 +117,6 @@ int main() {
     CHECK(!earn_succeeded(0x04));
     CHECK(!earn_succeeded(0x00));
     CHECK(!earn_succeeded(0xF9));
-    CHECK(is_unlocked(0x02) && !is_unlocked(0x04));
-    CHECK(is_visible(0x04) && !is_visible(0x02));
 
     // Decision order: table, registered, flags, restricted, mode, already unlocked.
     CHECK(decide(kGood) == Decision::Proceed);
@@ -153,19 +155,98 @@ int main() {
     CHECK(!earn_in_text(0x14093E830, end, start));
     CHECK(!earn_in_text(0, start, end));
 
-    // What the page shows.
-    const auto unreadable = to_status({false, false, false, 0}, 0);
+    // What the cache keeps of an entry.
+    const auto unreadable = to_status({false, false, false, 0});
     CHECK(unreadable.state == HashState::TableUnreadable);
-    const auto missing = to_status({true, false, false, 0}, 0);
+    const auto missing = to_status({true, false, false, 0});
     CHECK(missing.state == HashState::NotRegistered);
-    const auto flags = to_status({true, true, true, 0x16}, 0x2000);
-    CHECK(flags.state == HashState::Flags && flags.flags_readable && flags.flags == 0x16 && flags.entry == 0x2000);
-    const auto no_flags = to_status({true, true, false, 0x16}, 0);
+    const auto flags = to_status({true, true, true, 0x16});
+    CHECK(flags.state == HashState::Flags && flags.flags_readable && flags.flags == 0x16);
+    const auto no_flags = to_status({true, true, false, 0x16});
     CHECK(no_flags.state == HashState::Flags && !no_flags.flags_readable);
     CHECK(HashStatus{}.state == HashState::NotRead);
-    CHECK(Status{}.outcome == Outcome::None);
-    for (int o = 0; o <= static_cast<int>(Outcome::Faulted); ++o)
-        CHECK(describe(static_cast<Outcome>(o))[0] != '?');
+
+    // Row state from the four entries (registration, selling, standard, advanced).
+    {
+        const HashStatus set{HashState::Flags, true, 0x06};
+        const HashStatus legit{HashState::Flags, true, 0x0F};
+        const HashStatus clear{HashState::Flags, true, 0x00};
+        const HashStatus half{HashState::Flags, true, 0x02};
+        const HashStatus unread{};
+        const HashStatus no_table{HashState::TableUnreadable};
+        const HashStatus unregistered{HashState::NotRegistered};
+        const HashStatus bad_flags{HashState::Flags, false, 0x06};
+        using G = Group;
+        const auto row = [](HashStatus a, HashStatus b, HashStatus c, HashStatus d, G g) {
+            const HashStatus h[kHashCount] = {a, b, c, d};
+            return row_state(h, g);
+        };
+        // Nothing read yet: both unknown.
+        CHECK(row(unread, unread, unread, unread, G::RegistrationAndSelling) == RowState::Unknown);
+        CHECK(row(unread, unread, unread, unread, G::AdvancedTrackers) == RowState::Unknown);
+        // Early save: all clear.
+        CHECK(row(clear, clear, clear, clear, G::RegistrationAndSelling) == RowState::NotUnlocked);
+        CHECK(row(clear, clear, clear, clear, G::AdvancedTrackers) == RowState::NotUnlocked);
+        // After the first button: row 1 unlocked, row 2 not.
+        CHECK(row(set, set, set, clear, G::RegistrationAndSelling) == RowState::Unlocked);
+        CHECK(row(set, set, set, clear, G::AdvancedTrackers) == RowState::NotUnlocked);
+        // All four (the game's own standard flag is 0x0F).
+        CHECK(row(set, set, legit, set, G::RegistrationAndSelling) == RowState::Unlocked);
+        CHECK(row(set, set, legit, set, G::AdvancedTrackers) == RowState::Unlocked);
+        // Advanced set alone does not make row 2 unlocked, and row 1 ignores the advanced flag.
+        CHECK(row(clear, clear, clear, set, G::AdvancedTrackers) == RowState::NotUnlocked);
+        CHECK(row(set, set, clear, set, G::RegistrationAndSelling) == RowState::NotUnlocked);
+        CHECK(row(set, set, set, unread, G::RegistrationAndSelling) == RowState::Unlocked);
+        CHECK(row(set, set, set, unregistered, G::RegistrationAndSelling) == RowState::Unlocked);
+        // One bit is not enough.
+        CHECK(row(half, set, set, set, G::RegistrationAndSelling) == RowState::NotUnlocked);
+        CHECK(row(set, set, half, set, G::AdvancedTrackers) == RowState::NotUnlocked);
+        // Anything unread, unreadable or unregistered in the group makes the row unknown, even when another
+        // flag is known to be clear.
+        CHECK(row(clear, unread, set, set, G::RegistrationAndSelling) == RowState::Unknown);
+        CHECK(row(set, set, set, no_table, G::AdvancedTrackers) == RowState::Unknown);
+        CHECK(row(set, set, set, unregistered, G::AdvancedTrackers) == RowState::Unknown);
+        CHECK(row(clear, clear, unregistered, clear, G::RegistrationAndSelling) == RowState::Unknown);
+        CHECK(row(set, bad_flags, set, set, G::RegistrationAndSelling) == RowState::Unknown);
+        CHECK(row(set, set, set, bad_flags, G::AdvancedTrackers) == RowState::Unknown);
+    }
+
+    // What a row shows and whether its button works.
+    CHECK(display(RowState::Unknown, Job::Idle) == Display::Unavailable);
+    CHECK(display(RowState::NotUnlocked, Job::Idle) == Display::NotUnlocked);
+    CHECK(display(RowState::Unlocked, Job::Idle) == Display::Unlocked);
+    CHECK(display(RowState::Unknown, Job::Running) == Display::Checking);
+    CHECK(display(RowState::Unlocked, Job::Running) == Display::Checking);
+    CHECK(display(RowState::NotUnlocked, Job::Failed) == Display::Failed);
+    CHECK(display(RowState::Unlocked, Job::Failed) == Display::Unlocked);
+    CHECK(display(RowState::Unknown, Job::Failed) == Display::Unavailable);
+    CHECK(can_unlock(Display::NotUnlocked));
+    CHECK(can_unlock(Display::Failed));
+    CHECK(!can_unlock(Display::Unlocked));
+    CHECK(!can_unlock(Display::Unavailable));
+    CHECK(!can_unlock(Display::Checking));
+
+    // Footer lines.
+    CHECK(footer_text(Group::RegistrationAndSelling, Outcome::Unlocked) == i18n::Text::PnsBasicUnlocked);
+    CHECK(footer_text(Group::AdvancedTrackers, Outcome::Unlocked) == i18n::Text::PnsAdvancedUnlocked);
+    for (int g = 0; g < static_cast<int>(kGroupCount); ++g) {
+        const auto group = static_cast<Group>(g);
+        CHECK(footer_text(group, Outcome::AlreadyUnlocked) == i18n::Text::PnsAlreadyUnlocked);
+        CHECK(footer_text(group, Outcome::NotChanged) == i18n::Text::PnsNotChanged);
+        CHECK(footer_text(group, Outcome::Refused) == i18n::Text::PnsRefused);
+        CHECK(footer_text(group, Outcome::Faulted) == i18n::Text::PnsFaulted);
+    }
+    CHECK(std::strcmp(describe(Group::RegistrationAndSelling), "registration and selling") == 0);
+    CHECK(std::strcmp(describe(Group::AdvancedTrackers), "advanced trackers") == 0);
+
+    // Status refresh: only while the page asks, every 2 s.
+    CHECK(!status_poll_due(10000, 0, 0));             // never asked
+    CHECK(status_poll_due(10000, 9990, 0));           // asked, never polled
+    CHECK(!status_poll_due(10000, 9990, 9000));       // polled 1 s ago
+    CHECK(status_poll_due(10000, 9990, 8000));        // polled 2 s ago
+    CHECK(!status_poll_due(10000, 7000, 0));          // the page stopped asking 3 s ago
+    CHECK(status_poll_due(10000, 7001, 0));
+    for (int s = 0; s <= static_cast<int>(Step::Faulted); ++s) CHECK(describe(static_cast<Step>(s))[0] != '?');
 
     std::puts("pns_unlocks: all checks passed");
     return 0;

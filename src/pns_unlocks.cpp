@@ -2,6 +2,7 @@
 
 #include "cheat_features.hpp"
 #include "fault_guard.hpp"
+#include "game_features.hpp"
 #include "game_memory.hpp"
 #include "logger.hpp"
 #include "native_invoker.hpp"
@@ -14,9 +15,8 @@
 #include <mutex>
 #include <string>
 
-// See pns_unlocks.hpp. THROWAWAY diagnostic build. The menu thread only queues jobs and copies the
-// cached state; every read of game memory and the Earn call run on the game script thread inside the
-// queued callback.
+// See pns_unlocks.hpp. The menu thread only queues a request and reads the cached state; every read of
+// game memory and the Earn call run on the game script thread, from tick().
 namespace pns_unlocks {
 namespace {
 
@@ -25,11 +25,19 @@ constexpr std::uint32_t kGamemodesProgramHash = 0x17CA1D94u;
 
 using EarnFn = void (*)(void* manager, const EarnRecord* record, std::uint32_t ctx);
 
-std::mutex g_mutex;          // guards g_status
-Status g_status;
-std::atomic<bool> g_busy{};
+// Written on the script thread, read by the menu thread.
+std::mutex g_mutex;          // guards g_hashes
+HashStatus g_hashes[kHashCount]{};
+std::atomic<int> g_job[kGroupCount]{{static_cast<int>(Job::Idle)}, {static_cast<int>(Job::Idle)}};
+std::atomic<int> g_request{-1};               // the group the menu asked for, or -1
+std::atomic<std::uint64_t> g_asked_ms{};      // when the page last read a status
+std::atomic<bool> g_stopping{};
 // Set when a body faulted: no further Earn call this session.
 std::atomic<bool> g_faulted{};
+
+// Script thread only.
+std::uint64_t g_last_poll_ms{};
+std::string g_last_status_line;
 
 void note(const std::string& line) { gta6master_log::write("PNS: " + line); }
 
@@ -49,15 +57,16 @@ std::string hex2(std::uint8_t value) {
     return text;
 }
 
-void set_outcome(Outcome outcome, const std::string& detail) {
-    std::lock_guard lock(g_mutex);
-    g_status.outcome = outcome;
-    g_status.detail = detail;
+void set_job(Group group, Job job) noexcept {
+    g_job[static_cast<std::size_t>(group)].store(static_cast<int>(job), std::memory_order_release);
+}
+Job job_of(Group group) noexcept {
+    return static_cast<Job>(g_job[static_cast<std::size_t>(group)].load(std::memory_order_acquire));
 }
 void set_hash(std::size_t index, const HashStatus& status) {
     if (index >= kHashCount) return;
     std::lock_guard lock(g_mutex);
-    g_status.hashes[index] = status;
+    g_hashes[index] = status;
 }
 
 EntryView view_of(const cheat_features::UnlockEntry& entry) noexcept {
@@ -70,8 +79,8 @@ std::string entry_text(std::uint32_t hash, const cheat_features::UnlockEntry& en
     if (!entry.registered) return out + "not registered";
     out += "registered, entry " + hex(entry.entry) + ", flags ";
     if (!entry.flags_readable) return out + "unreadable";
-    return out + hex2(entry.flags) + " (unlocked " + (is_unlocked(entry.flags) ? "yes" : "no") + ", visible " +
-           (is_visible(entry.flags) ? "yes" : "no") + ")";
+    return out + hex2(entry.flags) + " (unlocked " + ((entry.flags & kFlagUnlocked) ? "yes" : "no") + ", visible " +
+           ((entry.flags & kFlagVisible) ? "yes" : "no") + ")";
 }
 
 // The manager and the globals around it, read once.
@@ -146,28 +155,10 @@ std::string globals_text(const Globals& g) {
            (g.prologue_ok ? " (matches)" : " (does NOT match)");
 }
 
-void job_check() {
-    const Globals g = read_globals();
-    note("check: " + globals_text(g));
-    bool any_readable = false;
-    for (std::size_t i = 0; i < kHashCount; ++i) {
-        const auto entry = cheat_features::read_unlock_entry(kHashes[i]);
-        any_readable = any_readable || entry.readable;
-        set_hash(i, to_status(view_of(entry), entry.entry));
-        note("check: " + entry_text(kHashes[i], entry));
-    }
-    if (!any_readable) {
-        set_outcome(Outcome::CheckFailed, "the unlock table could not be read (see the log)");
-        return;
-    }
-    set_outcome(Outcome::Checked, "read at " + std::to_string(GetTickCount64() / 1000) + " s (details in the log)");
-}
-
 std::string g_reason;   // why the last single-hash unlock did not end in a change (script thread only)
 
 Step refuse(std::uint32_t hash, const std::string& why) {
     note("unlock " + hex8(hash) + ": refused: " + why);
-    set_outcome(Outcome::Refused, hex8(hash) + ": " + why);
     g_reason = why;
     return Step::Refused;
 }
@@ -188,6 +179,7 @@ Step job_unlock(std::uint32_t hash) {
     if (index >= kHashCount) return refuse(hash, "not one of the four Pay 'n' Spray hashes");
     if (g_faulted.load(std::memory_order_acquire))
         return refuse(hash, "an earlier Earn call faulted; unlocks are off for this session");
+    if (g_stopping.load(std::memory_order_acquire)) return refuse(hash, "the trainer is shutting down");
 
     const Globals g = read_globals();
     note("unlock " + hex8(hash) + ": " + globals_text(g));
@@ -199,13 +191,12 @@ Step job_unlock(std::uint32_t hash) {
     if (!g.manager_read) return refuse(hash, "the unlock manager pointer could not be read");
 
     const auto before = cheat_features::read_unlock_entry(hash);
-    set_hash(index, to_status(view_of(before), before.entry));
+    set_hash(index, to_status(view_of(before)));
     note("unlock " + hex8(hash) + ": before: " + entry_text(hash, before));
 
     const Decision decision = decide_unlock(view_of(before), g.restricted_read, g.restricted, g.mode_read, g.mode);
     if (decision == Decision::AlreadyUnlocked) {
         note("unlock " + hex8(hash) + ": already unlocked (flags " + hex2(before.flags) + "); nothing done.");
-        set_outcome(Outcome::AlreadyUnlocked, hex8(hash) + ": already unlocked, flags " + hex2(before.flags));
         return Step::AlreadyUnlocked;
     }
     if (decision != Decision::Proceed) return refuse(hash, describe(decision));
@@ -263,18 +254,13 @@ Step job_unlock(std::uint32_t hash) {
 
     if (result == script_call::Result::BodyFaulted) {
         g_faulted.store(true, std::memory_order_release);
-        {
-            std::lock_guard lock(g_mutex);
-            g_status.unlocks_disabled = true;
-        }
         const auto after = cheat_features::read_unlock_entry(hash);
-        set_hash(index, to_status(view_of(after), after.entry));
+        set_hash(index, to_status(view_of(after)));
         const std::string line = std::string("the scope body faulted") +
             (body_result.earn_faulted ? " inside Unlock_Earn (code " + hex8(body_result.fault_code) + ")" : "") +
             (body_result.called ? "" : " before Earn was called") + "; after: " + entry_text(hash, after) +
             "; unlocks are off for this session (the borrowed script thread was not returned).";
         note("unlock " + hex8(hash) + ": FAULT: " + line);
-        set_outcome(Outcome::Faulted, hex8(hash) + ": " + line);
         g_reason = line;
         return Step::Faulted;
     }
@@ -284,27 +270,46 @@ Step job_unlock(std::uint32_t hash) {
     if (body_result.refusal) return refuse(hash, std::string(body_result.refusal) + " (checked inside the scope)");
 
     const auto after = cheat_features::read_unlock_entry(hash);
-    set_hash(index, to_status(view_of(after), after.entry));
+    set_hash(index, to_status(view_of(after)));
     const std::string change = hex2(flags_before) + " -> " +
         (after.flags_readable ? hex2(after.flags) : std::string("unreadable")) + " (inside scope: " +
         (body_result.after_readable ? hex2(body_result.after) : std::string("unreadable")) + ", expected " +
         hex2(expected_after(flags_before)) + ")";
     note("unlock " + hex8(hash) + ": Earn returned; flags " + change + "; after: " + entry_text(hash, after));
     if (after.registered && after.flags_readable && earn_succeeded(after.flags)) {
-        set_outcome(Outcome::Unlocked, hex8(hash) + ": unlocked, flags " + change);
         note("unlock " + hex8(hash) + ": success.");
         return Step::Unlocked;
     } else {
-        set_outcome(Outcome::NotChanged, hex8(hash) + ": Earn returned but flags are " + change);
         note("unlock " + hex8(hash) + ": NOT changed (re-read does not show both 0x02 and 0x04).");
         g_reason = "Earn returned but the flags did not change";
         return Step::NotChanged;
     }
 }
 
-// One queued job: the group's hashes in order, each through job_unlock; stops at the first failure.
+// Re-reads the four flags (guarded copies of the unlock table; no script call, no heap scan). Logs only
+// when what it saw changes.
+void refresh_status() {
+    std::string line = "status:";
+    for (std::size_t i = 0; i < kHashCount; ++i) {
+        const auto entry = cheat_features::read_unlock_entry(kHashes[i]);
+        set_hash(i, to_status(view_of(entry)));
+        line += std::string(i ? "," : "") + " " + hex8(kHashes[i]) + " ";
+        if (!entry.readable) line += "table unreadable";
+        else if (!entry.registered) line += "not registered";
+        else if (!entry.flags_readable) line += "flags unreadable";
+        else line += hex2(entry.flags);
+    }
+    if (line != g_last_status_line) {
+        g_last_status_line = line;
+        note(line);
+    }
+}
+
+// One job: the group's hashes in order, each through job_unlock; already set flags are skipped and the
+// first failure stops the group. The outcome goes to the footer and the log.
 void job_unlock_group(Group group) {
     const GroupList list = group_list(group);
+    note(std::string("group unlock (") + describe(group) + "): start.");
     GroupProgress progress;
     for (std::size_t i = 0; i < list.count; ++i) {
         const Step step = job_unlock(list.hashes[i]);
@@ -314,54 +319,79 @@ void job_unlock_group(Group group) {
             break;
         }
     }
-    const std::string text = summarize(progress, list.count);
-    note("group unlock: " + text);
-    set_outcome(group_outcome(progress), text);
-}
-
-// Queues one job; only one may be pending or running.
-template <typename Job>
-bool queue_job(const char* what, Job job) {
-    if (!native_invoker::ready()) return false;
-    bool expected = false;
-    if (!g_busy.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return false;
-    set_outcome(Outcome::Running, what);
-    const bool queued = native_invoker::queue([job]() {
-        try {
-            job();
-        } catch (...) {
-            note("job dropped: an exception (allocation failure?) on the script thread.");
-            set_outcome(Outcome::Refused, "internal error (see the log)");
-        }
-        g_busy.store(false, std::memory_order_release);
-    });
-    if (!queued) {
-        g_busy.store(false, std::memory_order_release);
-        set_outcome(Outcome::Refused, "the game script thread did not accept the job");
-        note(std::string(what) + ": not queued (script thread not available).");
-    }
-    return queued;
+    const Outcome outcome = group_outcome(progress);
+    note(std::string("group unlock (") + describe(group) + "): " + summarize(progress, list.count));
+    set_job(group, succeeded(outcome) ? Job::Idle : Job::Failed);
+    game_features::report_status(footer_text(group, outcome));
 }
 
 }  // namespace
 
-bool request_check() {
-    return queue_job("check", [] { job_check(); });
+Display status(Group group) noexcept {
+    g_asked_ms.store(GetTickCount64(), std::memory_order_release);
+    HashStatus hashes[kHashCount]{};
+    {
+        std::lock_guard lock(g_mutex);
+        for (std::size_t i = 0; i < kHashCount; ++i) hashes[i] = g_hashes[i];
+    }
+    return display(row_state(hashes, group), job_of(group));
 }
 
-bool request_unlock_group(Group group) {
-    if (g_faulted.load(std::memory_order_acquire)) return false;
-    return queue_job("unlock group", [group] { job_unlock_group(group); });
+bool busy() noexcept {
+    if (g_request.load(std::memory_order_acquire) >= 0) return true;
+    for (std::size_t i = 0; i < kGroupCount; ++i)
+        if (job_of(static_cast<Group>(i)) == Job::Running) return true;
+    return false;
 }
 
-Status status() {
+bool available() noexcept {
+    return native_invoker::ready() && !g_faulted.load(std::memory_order_acquire) &&
+           !g_stopping.load(std::memory_order_acquire) && script_call::usable() &&
+           cheat_features::image_base() != 0 && cheat_features::unlock_manager_global() != 0;
+}
+
+bool request_unlock(Group group) {
+    if (static_cast<std::size_t>(group) >= kGroupCount || !available() || busy()) return false;
+    set_job(group, Job::Running);
+    g_request.store(static_cast<int>(group), std::memory_order_release);
+    return true;
+}
+
+void tick() noexcept {
+    if (g_stopping.load(std::memory_order_acquire)) return;
+    try {
+        const int request = g_request.exchange(-1, std::memory_order_acq_rel);
+        if (request >= 0 && request < static_cast<int>(kGroupCount)) {
+            job_unlock_group(static_cast<Group>(request));
+            g_last_poll_ms = GetTickCount64();
+            refresh_status();
+            return;
+        }
+        const std::uint64_t now = GetTickCount64();
+        if (status_poll_due(now, g_asked_ms.load(std::memory_order_acquire), g_last_poll_ms)) {
+            g_last_poll_ms = now;
+            refresh_status();
+        }
+    } catch (...) {
+        // A failed allocation must not take the game thread down; the job or the refresh is simply dropped.
+        for (std::size_t i = 0; i < kGroupCount; ++i) {
+            const auto group = static_cast<Group>(i);
+            if (job_of(group) != Job::Running) continue;
+            set_job(group, Job::Failed);
+            try {
+                game_features::report_status(footer_text(group, Outcome::Refused));
+            } catch (...) {
+            }
+        }
+    }
+}
+
+void shutdown() noexcept {
+    g_stopping.store(true, std::memory_order_release);
+    g_request.store(-1, std::memory_order_release);
+    for (std::size_t i = 0; i < kGroupCount; ++i) set_job(static_cast<Group>(i), Job::Idle);
     std::lock_guard lock(g_mutex);
-    Status copy = g_status;
-    copy.busy = g_busy.load(std::memory_order_acquire);
-    copy.unlocks_disabled = copy.unlocks_disabled || g_faulted.load(std::memory_order_acquire);
-    return copy;
+    for (auto& hash : g_hashes) hash = HashStatus{};
 }
-
-bool busy() noexcept { return g_busy.load(std::memory_order_acquire); }
 
 }  // namespace pns_unlocks
