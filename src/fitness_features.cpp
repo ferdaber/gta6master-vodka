@@ -7,6 +7,7 @@
 #include "native_invoker.hpp"
 #include "game_memory.hpp"
 #include "process_memory.hpp"
+#include "scan_backoff.hpp"
 
 #include <Windows.h>
 #include <MinHook.h>
@@ -122,7 +123,10 @@ thread_local bool t_bypass_tuning_hook = false;
 // Script-thread-only cached object pointers and throttles.
 CharacterPointers g_chars[2]{};
 ULONGLONG g_last_tick_ms{};
-ULONGLONG g_last_scan_ms{};
+scan_backoff::State g_scan; // heap-scan retry timing: reset when both are found, on a force and when a need starts
+bool g_was_needed{};        // tick(): the characters were needed on the previous tick
+constexpr ULONGLONG kPageOpenMs = 2000; // the page counts as open this long after the menu last asked
+std::atomic<ULONGLONG> g_asked_ms{};    // menu thread: when character_snapshot() was last called
 
 // Snapshot shared with the menu thread.
 std::mutex g_snapshot_mutex;
@@ -273,7 +277,7 @@ void scan_heap_space(std::uintptr_t space_global, std::size_t& budget) {
     }
 }
 
-void ensure_characters_located(bool force_scan) {
+void ensure_characters_located(bool force_scan, bool allow_scan = true) {
     if (!g_heap_available.load(std::memory_order_acquire)) return;
     for (int ch = 0; ch < 2; ++ch) {
         if (g_chars[ch].ctrl) {
@@ -288,12 +292,13 @@ void ensure_characters_located(bool force_scan) {
     if (g_chars[0].ctrl && g_chars[1].ctrl) return;
 
     const ULONGLONG now = GetTickCount64();
-    if (!force_scan && g_last_scan_ms != 0 && now - g_last_scan_ms < 3000) return;
-    g_last_scan_ms = now;
+    if (!force_scan && (!allow_scan || !scan_backoff::due(g_scan, now))) return;
 
     std::size_t budget = 128u * 1024u * 1024u;
     scan_heap_space(g_old_space_global.load(std::memory_order_acquire), budget);
     scan_heap_space(g_young_space_global.load(std::memory_order_acquire), budget);
+    if (g_chars[0].ctrl && g_chars[1].ctrl) scan_backoff::reset(g_scan);
+    else scan_backoff::missed(g_scan, now);
 }
 
 bool maintain_character_timers(std::uintptr_t save, const TimerMaintenance& maintenance) noexcept {
@@ -551,6 +556,7 @@ bool set_toggle(Toggle toggle, bool value) noexcept {
 
 CharacterSnapshot character_snapshot(int character) noexcept {
     if (character < 0 || character > 1) return {};
+    g_asked_ms.store(GetTickCount64(), std::memory_order_release); // tells tick() the page is open
     std::lock_guard lock(g_snapshot_mutex);
     return g_snapshots[character];
 }
@@ -742,16 +748,24 @@ void tick() {
     if (g_last_tick_ms != 0 && now - g_last_tick_ms < 500) return;
     g_last_tick_ms = now;
 
-    ensure_characters_located(false);
-    refresh_snapshots();
-
     const bool no_str_decay = toggle_enabled(Toggle::DisableStrengthDecay);
     const bool no_car_decay = toggle_enabled(Toggle::DisableCardioDecay);
     const bool no_hunger = toggle_enabled(Toggle::DisableHunger);
     const bool no_tired = toggle_enabled(Toggle::DisableTiredness);
     const bool no_str_cd = toggle_enabled(Toggle::DisableStrengthCooldown);
     const bool no_car_cd = toggle_enabled(Toggle::DisableCardioCooldown);
-    if (!no_str_decay && !no_car_decay && !no_hunger && !no_tired && !no_str_cd && !no_car_cd) return;
+    const bool any_toggle = no_str_decay || no_car_decay || no_hunger || no_tired || no_str_cd || no_car_cd;
+
+    // Scan the heap only when something needs the characters: a timer toggle, or the page asked for a
+    // snapshot lately. Checking the pointers already found and refreshing the snapshots stay cheap.
+    const auto asked = g_asked_ms.load(std::memory_order_acquire);
+    const bool needed = any_toggle || (asked != 0 && now - asked < kPageOpenMs);
+    if (needed && !g_was_needed) scan_backoff::reset(g_scan); // newly needed: scan at once
+    g_was_needed = needed;
+    ensure_characters_located(false, needed);
+    refresh_snapshots();
+
+    if (!any_toggle) return;
 
     for (int ch = 0; ch < 2; ++ch) {
         const auto ctrl = g_chars[ch].ctrl;
@@ -790,7 +804,9 @@ void shutdown() {
     g_chars[0] = {};
     g_chars[1] = {};
     g_last_tick_ms = 0;
-    g_last_scan_ms = 0;
+    scan_backoff::reset(g_scan);
+    g_was_needed = false;
+    g_asked_ms.store(0, std::memory_order_release);
     std::lock_guard lock(g_snapshot_mutex);
     g_snapshots[0] = {};
     g_snapshots[1] = {};

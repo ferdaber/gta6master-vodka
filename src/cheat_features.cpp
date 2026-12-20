@@ -5,6 +5,7 @@
 #include "native_invoker.hpp"
 #include "game_memory.hpp"
 #include "process_memory.hpp"
+#include "scan_backoff.hpp"
 
 #include <Windows.h>
 #include <MinHook.h>
@@ -94,7 +95,7 @@ bool g_managed_penalty_guard{};
 bool g_managed_story_override{};
 bool g_managed_unlock_all{};
 ULONGLONG g_last_tick_ms{};
-ULONGLONG g_last_scan_ms{};
+scan_backoff::State g_scan; // heap-scan retry timing; reset on a hit, a toggle change (forced tick) and shutdown
 
 template <typename T>
 bool safe_read(std::uintptr_t address, T& out) noexcept {
@@ -371,8 +372,7 @@ bool ensure_manager_located(bool force_scan) {
     g_manager_obj = 0;
 
     const ULONGLONG now = GetTickCount64();
-    if (!force_scan && g_last_scan_ms != 0 && now - g_last_scan_ms < 5000) return false;
-    g_last_scan_ms = now;
+    if (!force_scan && !scan_backoff::due(g_scan, now)) return false;
 
     std::unordered_set<std::uintptr_t> checked_recs;
     checked_recs.reserve(2048);
@@ -380,7 +380,12 @@ bool ensure_manager_located(bool force_scan) {
     std::size_t budget = 128u * 1024u * 1024u;
     scan_heap_space(g_old_space_global.load(std::memory_order_acquire), budget, checked_recs, cache);
     scan_heap_space(g_young_space_global.load(std::memory_order_acquire), budget, checked_recs, cache);
-    return g_manager_obj != 0;
+    if (g_manager_obj != 0) {
+        scan_backoff::reset(g_scan);
+        return true;
+    }
+    scan_backoff::missed(g_scan, now);
+    return false;
 }
 
 void clear_profile_taint() noexcept {
@@ -658,6 +663,9 @@ void tick() {
         return;
     }
     g_last_tick_ms = now;
+    // set_toggle (menu thread) raises g_force_tick on every toggle change; clear the backoff here, on
+    // the script thread, so a freshly switched-on cheat gets a prompt scan and a fresh retry schedule.
+    if (forced) scan_backoff::reset(g_scan);
 
     if (keep_saving && (g_cleanup_requested.exchange(false, std::memory_order_acq_rel) || profile_taint_set())) {
         undo_session_penalties();
@@ -748,7 +756,7 @@ void shutdown() {
     g_managed_story_override = false;
     g_managed_unlock_all = false;
     g_last_tick_ms = 0;
-    g_last_scan_ms = 0;
+    scan_backoff::reset(g_scan);
 }
 
 } // namespace cheat_features

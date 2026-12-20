@@ -3,6 +3,7 @@
 #include "game_features.hpp"
 #include "game_memory.hpp"
 #include "logger.hpp"
+#include "scan_backoff.hpp"
 #include "native_invoker.hpp"
 #include "script_call.hpp"
 #include "script_heap.hpp"
@@ -19,17 +20,17 @@ namespace {
 using i18n::Text;
 
 constexpr ULONGLONG kPollMs = 500;
-constexpr ULONGLONG kScanRetryMs = 5000;
 constexpr ULONGLONG kBuyRetryMs = 10000;
 
 std::atomic<bool> g_enabled{};
 std::atomic<bool> g_stopping{};
+std::atomic<bool> g_rescan{};  // set by set_enabled(true) on the menu thread; tick() clears the backoff
 
 // Game-script-thread-only state. The object address is only a hint: the GC may move it, so it is
 // checked against its type record before every use and found again when that fails.
 script_heap::Found g_service;
 ULONGLONG g_last_poll{};
-ULONGLONG g_last_scan{};
+scan_backoff::State g_scan;  // retry timing of the heap scan; resets on a hit, on reset() and when switched on
 ULONGLONG g_last_buy{};
 const char* g_last_problem{""};  // a literal; compared by address, to log each change once
 
@@ -61,10 +62,13 @@ const char* locate(ULONGLONG now) {
     }
     constexpr const char* kNotFound = "the Scooter Bros service is not on the script heap (not in story mode yet?)";
     // Between scans the last scan's answer stands, so the log shows one line per change.
-    if (g_last_scan && now - g_last_scan < kScanRetryMs) return kNotFound;
-    g_last_scan = now;
+    if (!scan_backoff::due(g_scan, now)) return kNotFound;
     script_heap::Found found;
-    if (!script_heap::find_first({kServiceTypeHash, kProgramHash}, found)) return kNotFound;
+    if (!script_heap::find_first({kServiceTypeHash, kProgramHash}, found)) {
+        scan_backoff::missed(g_scan, now);
+        return kNotFound;
+    }
+    scan_backoff::reset(g_scan);
     g_service = found;
     char line[96];
     std::snprintf(line, sizeof(line), "service found at 0x%llX.", static_cast<unsigned long long>(found.object));
@@ -157,7 +161,7 @@ void poll(ULONGLONG now) {
 void reset() noexcept {
     g_service = {};
     g_last_poll = 0;
-    g_last_scan = 0;
+    scan_backoff::reset(g_scan);
     g_last_buy = 0;
     g_last_problem = "";
 }
@@ -170,8 +174,10 @@ bool enabled() noexcept { return g_enabled.load(std::memory_order_acquire); }
 
 bool set_enabled(bool value) noexcept {
     if (value && !available()) return false;
-    if (g_enabled.exchange(value, std::memory_order_acq_rel) != value)
+    if (g_enabled.exchange(value, std::memory_order_acq_rel) != value) {
+        if (value) g_rescan.store(true, std::memory_order_release);
         gta6master_log::write(value ? "Scooter Bros: on." : "Scooter Bros: off (Premium stays bought).");
+    }
     return true;
 }
 
@@ -181,6 +187,7 @@ void tick() {
         if (g_last_poll) reset();
         return;
     }
+    if (g_rescan.exchange(false, std::memory_order_acq_rel)) scan_backoff::reset(g_scan);
     const auto now = GetTickCount64();
     if (g_last_poll && now - g_last_poll < kPollMs) return;
     g_last_poll = now;
