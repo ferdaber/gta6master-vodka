@@ -28,8 +28,8 @@ Injete no `vodka.exe`, não no `vodka-launcher.exe`. Enquanto o menu está abert
 ## Novidades deste fork
 
 - **Pesquisa.** Digite na caixa **Pesquisar (Ctrl+F)** no topo do menu para achar qualquer opção em qualquer aba. As caixas de seleção podem ser ligadas direto nos resultados; os outros resultados abrem a aba e destacam o controle. Clique na caixa vazia para ver as pesquisas recentes.
-- **Favoritos.** Clique na estrela ☆ ao lado de uma opção para adicioná-la aos favoritos. A aba **Favoritos** aparece quando você tem pelo menos um.
-- **Ativar favoritos ao iniciar.** Na aba Favoritos, marque **Ativar automaticamente as opções favoritas ao iniciar o trainer**. Quando o jogo estiver pronto, seus favoritos são ativados um de cada vez.
+- **Favoritos.** Clique na estrela ☆ ao lado de uma opção para adicioná-la aos favoritos. A aba **Favoritos** aparece quando você tem pelo menos um. Arraste um favorito pela alça, ou use as setas dele, para mudar a ordem.
+- **Ativar favoritos ao iniciar.** Na aba Favoritos, marque **Ativar automaticamente as opções favoritas ao iniciar o trainer**. Quando o jogo estiver pronto, seus favoritos são ativados um de cada vez. Eles ligam na ordem da lista; desligue o botão ▶ de um favorito para deixá-lo desligado ao iniciar.
 - **Injeção automática.** O loader se injeta no `vodka.exe` assim que o encontra. Ele espera o jogo estar rodando há uns 15 segundos. Se você descarregar o trainer manualmente, ele não é injetado de novo na mesma janela do jogo.
 - **Pausa enquanto o menu está aberto.** Marque **Opções > Pausar o jogo (Esc) antes de mostrar o trainer** no loader. Ao abrir o trainer pela tecla de atalho, ele aperta Esc no jogo primeiro, e ao fechar o menu aperta Esc de novo para continuar. Use só quando o jogo não estiver pausado, senão o Esc tira a pausa.
 - **Fora do caminho após injetar.** O loader se esconde na área de notificação (os ícones ao lado do relógio) assim que o trainer é injetado. Clique no ícone dele para reabri-lo, ou clique com o botão direito nele para fechar o loader. Desative isso em **Opções > Minimizar o loader após injetar**.

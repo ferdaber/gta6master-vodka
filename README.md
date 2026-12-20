@@ -28,8 +28,8 @@ Inject into `vodka.exe`, not `vodka-launcher.exe`. While the menu is open, the g
 ## What's new in this fork
 
 - **Search.** Type in the **Search (Ctrl+F)** box at the top of the menu to find any option on any tab. Checkboxes can be switched right in the results; other results open their tab and highlight the control. Click the empty box to see your recent searches.
-- **Favorites.** Click the ☆ star next to an option to add it to favorites. A **Favorites** tab appears once you have at least one.
-- **Turn on favorites at startup.** In the Favorites tab, check **Turn on favorite options automatically when the trainer starts**. After the game is ready, your favorite options switch on one at a time.
+- **Favorites.** Click the ☆ star next to an option to add it to favorites. A **Favorites** tab appears once you have at least one. Drag a favorite by its handle, or use its arrows, to change the order.
+- **Turn on favorites at startup.** In the Favorites tab, check **Turn on favorite options automatically when the trainer starts**. After the game is ready, your favorite options switch on one at a time. They start in the order of the list; switch off a favorite's ▶ button to keep it off at startup.
 - **Auto-inject.** The loader injects into `vodka.exe` as soon as it finds it. It waits until the game has been running for about 15 seconds. If you unload the trainer manually, it is not injected again into the same game window.
 - **Pause while the menu is open.** Turn on **Options > Pause the game (Esc) before showing the trainer** in the loader. Opening the trainer with its hotkey presses Esc in the game first, and closing the menu presses Esc again to resume. Use it only when the game is not already paused, or the Esc resumes it.
 - **Out of the way after injecting.** The loader hides in the notification area (the icons by the clock) once the trainer is injected. Click its icon to bring it back, or right-click it to close the loader. Turn this off with **Options > Minimize the loader after injecting**.

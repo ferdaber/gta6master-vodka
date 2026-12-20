@@ -224,6 +224,8 @@ struct MenuPreview {
         // Sample data a regular user would have.
         menu->favorites_ = {Option::GodMode, Option::InfiniteStamina, Option::InfiniteFuel, Option::AutoRepair,
             Option::GameSpeed, Option::DisableStrengthCooldown, Option::CheatsKeepSavingAndProgress};
+        menu->favorites_stay_off_ = {Option::GameSpeed};
+        menu->favorites_autostart_ = true;
         menu->vehicle_favorites_.clear();
         menu->recent_vehicles_.clear();
         for (const std::size_t preset : {3, 40, 77, 120, 201})
