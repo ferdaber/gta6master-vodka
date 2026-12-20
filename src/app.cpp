@@ -23,6 +23,7 @@
 #include "hotkeys.hpp"
 #include "ui_style.hpp"
 #include "process_windows.hpp"
+#include "favorites.hpp"
 
 #include <d3d11.h>
 #include <xinput.h>
@@ -595,21 +596,6 @@ constexpr bool option_specs_ordered() {
 }
 static_assert(option_specs_ordered(), "option_specs must list every Option in enum order");
 
-// Favorites that "Turn on favorite options on startup" never switches on.
-// They stay in the Favorites list and can still be switched by hand.
-// To exempt another option, add it here.
-constexpr Option autostart_excluded_options[]{
-    Option::GameSpeed,
-    Option::LoadoutOutfits,  // changes the loadout wheel's outfit list; only ever switched on by hand
-};
-
-constexpr bool autostart_allowed(Option option) {
-    return std::find(std::begin(autostart_excluded_options), std::end(autostart_excluded_options), option) ==
-        std::end(autostart_excluded_options);
-}
-static_assert(!autostart_allowed(Option::GameSpeed));
-static_assert(!autostart_allowed(Option::LoadoutOutfits) && autostart_allowed(Option::LoadoutAnywhere));
-
 // The slot cheat an option stands for (None for every other option). Autostart turns on a slot-cheat
 // favorite only when no earlier favorite conflicts with it (builtin_cheats::autostart_slot_keep, which
 // uses slot_cheat_exclusive), so it never switches between them: Exploding Bottles runs beside the
@@ -735,6 +721,46 @@ bool favorite_star(bool favorite, const char* tooltip) {
     const ImVec4 color = favorite ? (hovered ? ImVec4(1.0f, 0.86f, 0.42f, 1.0f) : ImVec4(0.96f, 0.76f, 0.26f, 1.0f))
                                   : (hovered ? ImVec4(0.96f, 0.76f, 0.26f, 1.0f) : ImVec4(0.28f, 0.33f, 0.40f, 1.0f));
     draw_star(ImGui::GetWindowDrawList(), center, size * kStarOuter, favorite, ImGui::GetColorU32(color));
+    return clicked;
+}
+
+// ImGui drag-and-drop payload type for reordering favorite options (the option id, NUL-terminated).
+constexpr char kFavoriteDragPayload[] = "gta6master.favorite";
+
+// The drag handle of a favorite row: two columns of three dots, centred in its rectangle.
+void draw_grip(ImVec2 min, ImVec2 size, bool hot) {
+    const float radius = std::max(1.0f, size.y * 0.06f);
+    const float step = radius * 3.2f;
+    const ImVec2 center(min.x + size.x * 0.5f, min.y + size.y * 0.5f);
+    const ImU32 color = ImGui::GetColorU32(hot ? ui_style::kAccent : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    auto* draw = ImGui::GetWindowDrawList();
+    for (int column = 0; column < 2; ++column)
+        for (int row = -1; row <= 1; ++row)
+            draw->AddCircleFilled(ImVec2(center.x + (column == 0 ? -0.5f : 0.5f) * step, center.y + row * step),
+                radius, color);
+}
+
+// A square button with a play sign: filled on the "on" colour when `on`, an outline otherwise.
+bool startup_button(bool on, const char* tooltip) {
+    if (on) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ui_style::kOn);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui_style::kOnHovered);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ui_style::kOnActive);
+    }
+    const float size = ImGui::GetFrameHeight();
+    const bool clicked = ImGui::Button("##startup", ImVec2(size, size));
+    if (on) ImGui::PopStyleColor(3);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s", tooltip);
+    const auto min = ImGui::GetItemRectMin();
+    const float half = size * 0.2f;
+    const ImVec2 a(min.x + size * 0.5f - half * 0.8f, min.y + size * 0.5f - half);
+    const ImVec2 b(a.x, min.y + size * 0.5f + half);
+    const ImVec2 c(min.x + size * 0.5f + half, min.y + size * 0.5f);
+    const ImU32 color = ImGui::GetColorU32(on ? ui_style::kCheckMark : ImGui::GetStyleColorVec4(ImGuiCol_Text));
+    auto* draw = ImGui::GetWindowDrawList();
+    if (on) draw->AddTriangleFilled(a, b, c, color);
+    else draw->AddTriangle(a, b, c, color, std::max(1.0f, size * 0.05f));
     return clicked;
 }
 
@@ -1373,22 +1399,12 @@ private:
             save_favorites();
             gta6master_log::write("Favorites: new installation, added " + std::to_string(favorites_.size()) +
                 " default favorite(s).");
-        } else if (status == ERROR_SUCCESS && size > sizeof(wchar_t)) {
-            std::wstring stored(size / sizeof(wchar_t), L'\0');
-            if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", L"Favorites",
-                    RRF_RT_REG_SZ, nullptr, stored.data(), &size) == ERROR_SUCCESS) {
-                stored.resize(wcsnlen(stored.c_str(), stored.size()));
-                const auto ids = utf8(stored);
-                std::size_t start = 0;
-                while (start <= ids.size()) {
-                    const auto end = std::min(ids.find(',', start), ids.size());
-                    if (const auto option = option_from_id(std::string_view(ids).substr(start, end - start));
-                        option && !is_favorite(*option))
-                        favorites_.push_back(*option);
-                    start = end + 1;
-                }
-            }
+        } else if (status == ERROR_SUCCESS) {
+            favorites_ = load_option_list(L"Favorites");
         }
+        // Favorites whose startup button is off. Ids that are not favorites (any more) are dropped.
+        favorites_stay_off_ = load_option_list(L"FavoritesNoAutostart");
+        if (favorites::prune(favorites_stay_off_, favorites_)) save_option_list(L"FavoritesNoAutostart", favorites_stay_off_);
         DWORD value{};
         size = sizeof(value);
         if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", L"FavoritesAutostart",
@@ -1396,12 +1412,10 @@ private:
             favorites_autostart_ = value != 0;
         if (favorites_autostart_) {
             // Of the slot cheats only favorites that can run together are started (the first wins).
-            std::vector<Option> allowed;
-            for (const auto option : favorites_) {
-                if (autostart_allowed(option)) allowed.push_back(option);
-                else gta6master_log::write(std::string("Favorites auto-start skips ") + option_spec(option).id +
-                    ": this option is never turned on at startup.");
-            }
+            for (const auto option : favorites_stay_off_)
+                gta6master_log::write(std::string("Favorites auto-start skips ") + option_spec(option).id +
+                    ": it is set to stay off at startup.");
+            const auto allowed = favorites::autostart_candidates(favorites_, favorites_stay_off_);
             std::vector<builtin_cheats::SlotCheat> cheats(allowed.size() + 1, builtin_cheats::SlotCheat::None);
             std::unique_ptr<bool[]> keep(new bool[allowed.size() + 1]());
             for (std::size_t i = 0; i < allowed.size(); ++i) cheats[i] = slot_cheat_of_option(allowed[i]);
@@ -1418,16 +1432,37 @@ private:
         }
     }
 
-    void save_favorites() {
+    void save_favorites() { save_option_list(L"Favorites", favorites_); }
+
+    // REG_SZ of comma-separated option ids, in order. Unknown ids and repeats are skipped.
+    static std::vector<Option> load_option_list(const wchar_t* name) {
+        std::vector<Option> options;
+        DWORD size{};
+        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", name, RRF_RT_REG_SZ, nullptr, nullptr,
+                &size) != ERROR_SUCCESS || size <= sizeof(wchar_t))
+            return options;
+        std::wstring stored(size / sizeof(wchar_t), L'\0');
+        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", name, RRF_RT_REG_SZ, nullptr, stored.data(),
+                &size) != ERROR_SUCCESS)
+            return options;
+        stored.resize(wcsnlen(stored.c_str(), stored.size()));
+        const auto ids = utf8(stored);
+        for (const auto id : favorites::split_ids(ids))
+            if (const auto option = option_from_id(id); option && !favorites::contains(options, *option))
+                options.push_back(*option);
+        return options;
+    }
+
+    static void save_option_list(const wchar_t* name, const std::vector<Option>& options) {
         std::wstring ids;
-        for (const auto option : favorites_) {
+        for (const auto option : options) {
             if (!ids.empty()) ids += L',';
             for (const char* c = option_spec(option).id; *c; ++c) ids += static_cast<wchar_t>(*c);
         }
         const auto bytes = static_cast<DWORD>((ids.size() + 1) * sizeof(wchar_t));
-        if (RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\gta6master", L"Favorites", REG_SZ,
-                ids.c_str(), bytes) != ERROR_SUCCESS)
-            gta6master_log::write("Could not save preference Favorites.");
+        if (RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\gta6master", name, REG_SZ, ids.c_str(), bytes) !=
+                ERROR_SUCCESS)
+            gta6master_log::write("Could not save preference " + utf8(name) + ".");
     }
 
     // REG_MULTI_SZ, most recent first.
@@ -1472,6 +1507,31 @@ private:
         if (found == favorites_.end()) favorites_.push_back(option);
         else favorites_.erase(found);
         save_favorites();
+        // A favorite that is removed forgets its startup choice, so a new star starts with it on.
+        if (favorites::prune(favorites_stay_off_, favorites_)) save_option_list(L"FavoritesNoAutostart", favorites_stay_off_);
+    }
+
+    void move_favorite(std::size_t from, std::size_t to) {
+        if (!favorites::move(favorites_, from, to)) return;
+        save_favorites();
+        gta6master_log::write(std::string("Favorite ") + option_spec(favorites_[std::min(to, favorites_.size() - 1)]).id +
+            " moved to position " + std::to_string(std::min(to, favorites_.size() - 1) + 1) + ".");
+    }
+
+    bool favorite_starts(Option option) const { return !favorites::contains(favorites_stay_off_, option); }
+
+    void set_favorite_starts(Option option, bool starts) {
+        if (starts == favorite_starts(option)) return;
+        if (starts) favorites_stay_off_.erase(std::find(favorites_stay_off_.begin(), favorites_stay_off_.end(), option));
+        else {
+            favorites_stay_off_.push_back(option);
+            // Also stops a start that is still waiting for the game.
+            autostart_pending_.erase(std::remove_if(autostart_pending_.begin(), autostart_pending_.end(),
+                [option](const AutostartEntry& entry) { return entry.option == option; }), autostart_pending_.end());
+        }
+        save_option_list(L"FavoritesNoAutostart", favorites_stay_off_);
+        gta6master_log::write(std::string("Favorite ") + option_spec(option).id +
+            (starts ? " turns on at startup." : " stays off at startup."));
     }
 
     bool autostart_pending(Option option) const {
@@ -3823,19 +3883,95 @@ private:
         draw_cheats_combo();
     }
 
-    void draw_favorites_tab() {
+    // One row per favorite option: drag grip, star and checkbox, then on the right its startup button
+    // and Move up / Move down. Drag a row by its grip onto another row to move it there.
+    void draw_favorite_options() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
-        draw_favorite_vehicles();
-        section(text(Text::FavoritesSection));
-        // Copy: clicking a star edits favorites_ while it is drawn.
+        const float frame = ImGui::GetFrameHeight();
+        const float grip_width = std::round(frame * 0.6f);
+        const float gap = px(ui_style::kSpaceS);
+        const float controls_width = frame + px(ui_style::kSpaceM) + frame + px(ui_style::kSpaceXS) + frame;
+        const ImGuiPayload* payload = ImGui::GetDragDropPayload();
+        const bool dragging_favorite = payload && payload->IsDataType(kFavoriteDragPayload);
+        std::optional<std::pair<std::size_t, std::size_t>> pending_move;
+        // Copy: a click on a star or a move edits favorites_ while it is drawn.
         const auto favorites = favorites_;
-        for (const auto option : favorites) {
+        for (std::size_t index = 0; index < favorites.size(); ++index) {
+            const auto option = favorites[index];
+            const auto& spec = option_spec(option);
+            ImGui::PushID(spec.id);
+            const ImVec2 row_min = ImGui::GetCursorScreenPos();
+            const float row_x = ImGui::GetCursorPosX();
+            const float row_width = ImGui::GetContentRegionAvail().x;
+            const bool dragged = dragging_favorite && payload->DataSize > 0 &&
+                std::string_view(static_cast<const char*>(payload->Data)) == spec.id;
+            if (dragged) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.45f);
+
+            ImGui::InvisibleButton("##grip", ImVec2(grip_width, frame));
+            const bool grip_hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
+            if (grip_hot) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+            draw_grip(ImGui::GetItemRectMin(), ImGui::GetItemRectSize(), grip_hot);
+            if (ImGui::BeginDragDropSource()) {
+                ImGui::SetDragDropPayload(kFavoriteDragPayload, spec.id, std::strlen(spec.id) + 1);
+                ImGui::TextUnformatted(text(spec.label));
+                ImGui::EndDragDropSource();
+            }
+            ImGui::SameLine(0.0f, gap);
             option_checkbox(option);
             if (autostart_pending(option)) {
                 ImGui::SameLine();
                 ImGui::TextDisabled("%s", text(Text::FavoritesAutostartWaiting));
             }
+
+            ImGui::SameLine(row_x + row_width - controls_width);
+            const bool starts = favorite_starts(option);
+            ImGui::BeginDisabled(!favorites_autostart_);
+            if (startup_button(starts, text(starts ? Text::FavoriteStartsOn : Text::FavoriteStartsOff)))
+                set_favorite_starts(option, !starts);
+            ImGui::EndDisabled();
+            ImGui::SameLine(0.0f, px(ui_style::kSpaceM));
+            ImGui::BeginDisabled(index == 0);
+            if (ImGui::ArrowButton("##up", ImGuiDir_Up)) pending_move.emplace(index, index - 1);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", text(Text::FavoriteMoveUp));
+            ImGui::EndDisabled();
+            ImGui::SameLine(0.0f, px(ui_style::kSpaceXS));
+            ImGui::BeginDisabled(index + 1 == favorites.size());
+            if (ImGui::ArrowButton("##down", ImGuiDir_Down)) pending_move.emplace(index, index + 1);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", text(Text::FavoriteMoveDown));
+            ImGui::EndDisabled();
+            if (dragged) ImGui::PopStyleVar();
+
+            // The whole row takes a dragged favorite; a line shows where it lands.
+            const ImRect row(row_min, ImVec2(row_min.x + row_width, row_min.y + frame));
+            if (dragging_favorite && ImGui::BeginDragDropTargetCustom(row, ImGui::GetID("##row"))) {
+                const ImGuiPayload* dropped =
+                    ImGui::AcceptDragDropPayload(kFavoriteDragPayload, ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
+                const auto from = std::find_if(favorites.begin(), favorites.end(), [payload](Option item) {
+                    return std::string_view(static_cast<const char*>(payload->Data)) == option_spec(item).id;
+                });
+                if (from != favorites.end()) {
+                    const auto from_index = static_cast<std::size_t>(from - favorites.begin());
+                    if (from_index != index) {
+                        // Moving down lands below this row, moving up above it.
+                        const float half = ImGui::GetStyle().ItemSpacing.y * 0.5f;
+                        const float y = from_index < index ? row.Max.y + half : row.Min.y - half;
+                        ImGui::GetWindowDrawList()->AddLine(ImVec2(row.Min.x, y), ImVec2(row.Max.x, y),
+                            ImGui::GetColorU32(ui_style::kAccent), std::max(1.0f, px(2.0f)));
+                    }
+                    if (dropped) pending_move.emplace(from_index, index);
+                }
+                ImGui::EndDragDropTarget();
+            }
+            ImGui::PopID();
         }
+        if (pending_move) move_favorite(pending_move->first, pending_move->second);
+    }
+
+    void draw_favorites_tab() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        draw_favorite_vehicles();
+        section(text(Text::FavoritesSection));
+        draw_favorite_options();
         help(text(Text::FavoritesHelp));
         section(text(Text::FavoritesStartupSection));
         if (ui_style::checkbox(text(Text::FavoritesAutostart), &favorites_autostart_)) {
@@ -4605,6 +4741,7 @@ private:
     HINSTANCE instance_;
     HWND window_{};
     std::vector<Option> favorites_;
+    std::vector<Option> favorites_stay_off_; // Favorites whose startup button is off (FavoritesNoAutostart).
     char search_query_[128]{};
     std::string search_last_query_;
     std::vector<std::string> recent_searches_;
