@@ -69,6 +69,10 @@ std::atomic<std::uintptr_t> g_unlock_fn2_addr{};
 // Address of the game's unlock manager pointer (the global IsUnlockFlagSet's caller loads), decoded
 // from the code beside the hooked function at prepare time; 0 when the code did not look as expected.
 std::atomic<std::uintptr_t> g_unlock_mgr_global{};
+// What prepare() received.
+std::atomic<std::uintptr_t> g_image_base{};
+std::atomic<std::uintptr_t> g_text_start{};
+std::atomic<std::uintptr_t> g_text_end{};
 // One unlock hash answered "earned" while a tool is being given (0 = none), and how often it answered.
 std::atomic<std::uint32_t> g_forced_unlock{};
 std::atomic<std::uint32_t> g_forced_hits{};
@@ -439,6 +443,9 @@ void prepare(std::uintptr_t image_base, std::uintptr_t text_start, std::uintptr_
     g_unlock_fn_addr.store(0, std::memory_order_release);
     g_unlock_fn2_addr.store(0, std::memory_order_release);
     g_unlock_mgr_global.store(0, std::memory_order_release);
+    g_image_base.store(image_base, std::memory_order_release);
+    g_text_start.store(text_start, std::memory_order_release);
+    g_text_end.store(text_end, std::memory_order_release);
 
     if (!image_base || text_end <= text_start) return;
     const auto text_span = std::span<const std::uint8_t>(
@@ -641,11 +648,24 @@ UnlockEntry read_unlock_entry(std::uint32_t hash) noexcept {
     for (std::uint32_t i = 0; i < capacity; ++i) {
         std::uint32_t key{};
         if (!safe_read(table + std::uintptr_t{i} * 16, key)) return entry;
-        if (key == hash) { entry.registered = true; break; }
+        if (key == hash) {
+            entry.registered = true;
+            std::uintptr_t flags_at{};
+            if (safe_read(table + std::uintptr_t{i} * 16 + 8, flags_at) && flags_at >= 0x10000) {
+                entry.entry = flags_at;
+                entry.flags_readable = safe_read(flags_at, entry.flags);
+            }
+            break;
+        }
     }
     entry.readable = true;
     return entry;
 }
+
+std::uintptr_t image_base() noexcept { return g_image_base.load(std::memory_order_acquire); }
+std::uintptr_t text_start() noexcept { return g_text_start.load(std::memory_order_acquire); }
+std::uintptr_t text_end() noexcept { return g_text_end.load(std::memory_order_acquire); }
+std::uintptr_t unlock_manager_global() noexcept { return g_unlock_mgr_global.load(std::memory_order_acquire); }
 
 void tick() {
     if (!g_heap_available.load(std::memory_order_acquire)) return;

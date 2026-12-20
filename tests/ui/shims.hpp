@@ -15,6 +15,7 @@
 #include "../../src/ride_skip.hpp"
 #include "../../src/scooter_bros.hpp"
 #include "../../src/tool_unlocks.hpp"
+#include "../../src/pns_unlocks.hpp"
 #include "../../src/trainer_features.hpp"
 #include "../../src/vehicle_paint.hpp"
 #include "../../src/vehicle_spawn.hpp"
@@ -107,6 +108,16 @@ inline Display status(Tool tool) noexcept {
     return tool == Tool::KeyCloner ? Display::Owned : Display::NotOwned;
 }
 } // namespace shim_tool_unlocks
+
+namespace shim_pns_unlocks {
+using namespace ::pns_unlocks;
+inline bool available() noexcept { return ui_preview::game_ready(); }
+// Fixed answers for the picture: registration and selling unlocked, advanced trackers not yet.
+inline Display status(Group group) noexcept {
+    if (!ui_preview::game_ready()) return Display::Unavailable;
+    return group == Group::RegistrationAndSelling ? Display::Unlocked : Display::NotUnlocked;
+}
+} // namespace shim_pns_unlocks
 
 namespace shim_vehicle_spawn {
 using namespace ::vehicle_spawn;
