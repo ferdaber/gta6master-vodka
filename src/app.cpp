@@ -304,6 +304,13 @@ static_assert(std::size(hotkey_labels) == hotkeys::kActionCount);
 // Issue #9: noclip lives in the Kerosene mod; the Player tab links to it.
 constexpr const char* kKeroseneUrl = "https://github.com/ACDevkit/Kerosene";
 
+// "$1,234,567"
+std::string dollars(std::int64_t amount) {
+    auto digits = std::to_string(amount < 0 ? -amount : amount);
+    for (auto at = digits.size(); at > 3; at -= 3) digits.insert(at - 3, ",");
+    return (amount < 0 ? "-$" : "$") + digits;
+}
+
 std::string utf8(const std::wstring& text) {
     if (text.empty()) return {};
     const int size = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, nullptr, 0, nullptr, nullptr);
@@ -343,6 +350,7 @@ enum class Option {
     CheatFilter14, CheatFilter15,
     CheatAttackForce, CheatVehicleForce, CheatExplodingBalls, CheatExplodingBottles, AutoSkipJourney, ScooterBrosCredits,
     LoadoutAnywhere, LoadoutOutfits,
+    LockLuciaProfile, LockJasonProfile, LockRelationship,
     Count
 };
 
@@ -557,6 +565,18 @@ constexpr OptionSpec option_specs[]{
         [] { return loadout_anywhere::available(); },
         [] { return loadout_anywhere::enabled(loadout_anywhere::Toggle::Outfits); },
         [](bool value) { return loadout_anywhere::set_enabled(loadout_anywhere::Toggle::Outfits, value); }},
+    {Option::LockLuciaProfile, "lock_lucia_profile", Text::LockLuciaProfile,
+        [] { return player_progress::criminal_record_available(); },
+        [] { return player_progress::criminal_lock_enabled(0); },
+        [](bool value) { return player_progress::set_criminal_lock(0, value); }},
+    {Option::LockJasonProfile, "lock_jason_profile", Text::LockJasonProfile,
+        [] { return player_progress::criminal_record_available(); },
+        [] { return player_progress::criminal_lock_enabled(1); },
+        [](bool value) { return player_progress::set_criminal_lock(1, value); }},
+    {Option::LockRelationship, "lock_relationship", Text::LockRelationship,
+        [] { return player_progress::relationship_available(); },
+        [] { return player_progress::relationship_lock_enabled(); },
+        [](bool value) { return player_progress::set_relationship_lock(value); }},
 };
 
 #undef TRAINER_TOGGLE
@@ -2665,20 +2685,49 @@ private:
             player_progress::set_attributes(progress_character_, attribute_ranks_[progress_character_]);
     }
 
+    // Criminal profile of the character picked at the top of the page: what the game has now, a profile
+    // list that applies at once, the exact score and the lock (from Kerosene's src/criminal.cpp).
     void draw_progress_criminal() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
-        section(text(Text::ProgressCriminalSection));
-        // Levels 0-3 are the game's Criminal Profile tiers from most to least violent; the slider shows the tier name.
-        const Text criminal_tiers[]{Text::CriminalProfilePsycho, Text::CriminalProfileViolent,
-            Text::CriminalProfileHardened, Text::CriminalProfileProfessional};
-        auto& criminal_level = criminal_record_[progress_character_];
-        criminal_level = std::clamp(criminal_level, 0, 3);
+        section(text(Text::CriminalProfileSection));
+        const int character = progress_character_;
+        const bool available = player_progress::criminal_record_available();
+        const Text names[]{Text::ProfileProfessional, Text::ProfileHardened, Text::ProfileViolent,
+            Text::ProfilePsycho, Text::ProfileIrredeemable};
+        static_assert(std::size(names) == player_progress::criminal_profile_count);
+        const int profile = player_progress::criminal_profile(character);
+        const bool known = profile >= 0 && profile < player_progress::criminal_profile_count;
+        const float score = player_progress::criminal_score(character);
+        if (known && std::isfinite(score))
+            readout_dim(text(Text::CriminalProfileNow), text(names[profile]), score);
+        else
+            readout_dim("%s", text(Text::CriminalProfileUnknown));
+        readouts_end();
+        ImGui::BeginDisabled(!available);
+        // The list shows the game's profile; picking one applies it.
+        if (ImGui::BeginCombo(text(character == 0 ? Text::LuciaProfile : Text::JasonProfile),
+                known ? text(names[profile]) : "")) {
+            for (int i = 0; i < player_progress::criminal_profile_count; ++i) {
+                if (ImGui::Selectable(text(names[i]), i == profile)) player_progress::set_criminal_profile(character, i);
+                if (i == profile) ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
+        hint(text(Text::CriminalProfileHelp));
+        // The score starts on the game's and follows it until edited.
+        if (!criminal_score_edited_[character] && std::isfinite(score))
+            criminal_score_[character] = std::clamp(static_cast<int>(std::lround(score)),
+                player_progress::criminal_score_min, player_progress::criminal_score_max);
         value_slot();
-        ImGui::SliderInt(text(Text::CriminalRecord), &criminal_level, 0, 3, text(criminal_tiers[criminal_level]),
-            ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput);
-        if (value_button(text(Text::ApplyCriminalRecord), player_progress::criminal_record_available()))
-            player_progress::set_criminal_record(progress_character_, criminal_record_[progress_character_]);
-        help(text(Text::CriminalProfileHint));
+        if (ImGui::SliderInt(text(character == 0 ? Text::LuciaScore : Text::JasonScore), &criminal_score_[character],
+                player_progress::criminal_score_min, player_progress::criminal_score_max))
+            criminal_score_edited_[character] = true;
+        if (value_button(text(Text::ApplyCriminalScore), available) &&
+            player_progress::set_criminal_score(character, criminal_score_[character]))
+            criminal_score_edited_[character] = false;
+        group_gap();
+        option_grid({cell(character == 0 ? Option::LockLuciaProfile : Option::LockJasonProfile)});
     }
 
     void draw_progress_fitness() {
@@ -2817,16 +2866,28 @@ private:
     void draw_progress_relationship() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::ProgressRelationshipSection));
+        const float relation = player_progress::relationship_now();
+        const int low = player_progress::relationship_low(), high = player_progress::relationship_high();
+        if (!std::isfinite(relation)) readout_dim("%s", text(Text::RelationshipNowUnknown));
+        else if (low >= 0) readout_dim(text(Text::RelationshipNow), relation, low, high);
+        else readout_dim(text(Text::RelationshipNowValue), relation);
+        readouts_end();
+        // The value starts on the game's and follows it until edited.
+        if (!relationship_edited_ && std::isfinite(relation))
+            relationship_points_ = std::clamp(static_cast<int>(std::lround(relation)), 0, 100);
         value_slot();
-        ImGui::SliderInt(text(Text::RelationshipPoints), &relationship_points_, 0, 100);
-        if (value_button(text(Text::ApplyRelationship), player_progress::relationship_available()))
-            player_progress::set_relationship(relationship_points_);
+        if (ImGui::SliderInt(text(Text::RelationshipPoints), &relationship_points_, 0, 100)) relationship_edited_ = true;
+        if (value_button(text(Text::ApplyRelationship), player_progress::relationship_available()) &&
+            player_progress::set_relationship(relationship_points_))
+            relationship_edited_ = false;
         relationship_pips(player_progress::relationship_grade(relationship_points_) + 1);
         const auto* start = player_progress::relationship_grade_start;
-        char tip[256];
-        std::snprintf(tip, sizeof(tip), text(Text::RelationshipPipsHint), start[0] - 1, start[0], start[1] - 1,
+        char pips[256];
+        std::snprintf(pips, sizeof(pips), text(Text::RelationshipPipsHint), start[0] - 1, start[0], start[1] - 1,
             start[1], start[2] - 1, start[2]);
-        hint(tip);
+        hint((std::string(text(Text::RelationshipHelp)) + "\n\n" + pips).c_str());
+        group_gap();
+        option_grid({cell(Option::LockRelationship)});
     }
 
     // The pips the game shows for a relationship value, after the slider's label: `lit` of four filled.
@@ -2858,6 +2919,19 @@ private:
         if (value_button(text(Text::AddCash), player_progress::cash_transactions_available() &&
                 !player_progress::cash_busy() && cash_amount_ > 0 && cash_amount_ <= 10000000, false))
             player_progress::add_cash(cash_amount_);
+        // BuckMe, the bank account (from Kerosene's src/wallet.cpp): booked as a real deposit.
+        group_gap();
+        if (const auto balance = player_progress::bank_balance(); balance >= 0)
+            readout_dim(text(Text::BankBalance), dollars(balance).c_str());
+        else
+            readout_dim("%s", text(Text::BankBalanceUnavailable));
+        readouts_end();
+        ImGui::InputScalar(text(Text::BankAmount), ImGuiDataType_S64, &bank_amount_);
+        const bool bank_ready = player_progress::bank_available() && !player_progress::cash_busy() &&
+            bank_amount_ > 0 && bank_amount_ <= player_progress::bank_limit();
+        if (value_button(text(Text::AddBank), bank_ready, false)) player_progress::add_bank(bank_amount_);
+        if (value_button(text(Text::SetBank), bank_ready, false)) player_progress::set_bank(bank_amount_);
+        hint(text(Text::BankHelp));
     }
 
     void draw_progress_tab() {
@@ -4508,6 +4582,7 @@ private:
     bool overlay_active_{};
     int player_accuracy_{100};
     std::int64_t cash_amount_{999999};
+    std::int64_t bank_amount_{1000000};
     ULONGLONG next_health_refresh_{};
     ULONGLONG next_world_refresh_{};
     ULONGLONG next_location_load_{};
@@ -4541,8 +4616,10 @@ private:
     float stamina_depletion_{1.0f};
     int progress_character_{};
     int attribute_ranks_[2][4]{{100, 100, 100, 100}, {100, 100, 100, 100}};
-    int criminal_record_[2]{};
+    int criminal_score_[2]{};
+    bool criminal_score_edited_[2]{};
     int relationship_points_{50};
+    bool relationship_edited_{};
     static constexpr int spawn_view_favorites = -3;
     static constexpr int spawn_view_recent = -2;
     static constexpr int spawn_view_all = -1; // 0 and up: vehicle_spawn categories.

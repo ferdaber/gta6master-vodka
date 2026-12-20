@@ -92,7 +92,7 @@ jobs:
             'docs/README.zh-CN.md', 'docs/README.de.md', 'docs/README.fr.md', 'docs/README.es.md',
             'docs/README.it.md', 'docs/README.pt-BR.md', 'docs/README.nl.md', 'docs/README.ja.md',
             'docs/README.ar.md', 'docs/lua-scripting.md', 'docs/lua-scripting.zh-CN.md',
-            'LICENSE', 'LICENSE-Dear-ImGui.txt', 'LICENSE-MinHook.txt', 'LICENSE-Lua-5.4.txt',
+            'LICENSE', 'LICENSE-Dear-ImGui.txt', 'LICENSE-MinHook.txt', 'LICENSE-Lua-5.4.txt', 'LICENSE-Kerosene.txt',
             'examples/quick_actions.lua', 'examples/native_invoke.lua', 'examples/position_probe.lua',
             'examples/trainer_options.lua'
           )

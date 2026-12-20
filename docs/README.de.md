@@ -5,6 +5,12 @@
 Ein Einzelspieler-Trainer für GTA VI unter Windows x64, der mit den Runnern [vodka](https://github.com/skuza-oss/vodka) (larp) und [VIctory](https://github.com/Marvisak/VIctory) läuft. Er unterstützt den Build Scarlett `1.0.2.1`. Dies ist ein Fork von [oakboat/gta6master](https://github.com/oakboat/gta6master), angepasst an vodka.
 
 <p align="center">
+  <a href="https://www.buymeacoffee.com/dliedke" target="_blank" rel="noopener noreferrer"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="45"></a>
+</p>
+
+<p align="center">☕ Wenn der Trainer dein Spiel unterhaltsamer gemacht hat, spendier mir gern einen Kaffee. Das hält die Updates am Laufen. Vielen Dank für deine Unterstützung! ❤️</p>
+
+<p align="center">
   <img src="images/menu-favorites.png" alt="Favoriten" width="49%">
   <img src="images/menu-vehicle.png" alt="Fahrzeug" width="49%">
 </p>
@@ -46,7 +52,7 @@ Injiziere in `vodka.exe`, nicht in `vodka-launcher.exe`. Solange das Menü geöf
 | Spiel-Cheats | Die eigenen Cheats des Spiels, frei kombinierbar: kein Fallschaden, Brandmunition, Explosiv-Schrotflinte, Bildschirmfilter, Geld, Panzerung, Fallschirm, Zeit und Wetter, Cheat-Fahrzeuge |
 | Teleport | Teleport zum Wegpunkt und Auto-Teleport, gespeicherte Orte, Koordinaten, Teleport rückgängig machen |
 | Welt | Zeit und Wetter, Spieltempo (0.1x-2x), Verkehrs- und Fußgängerdichte, Stromausfall, Aktionen in der Umgebung |
-| Fortschritt | Charakterränge, kriminelles Profil, Beziehungen und Geld |
+| Fortschritt | Charakterränge, kriminelles Profil und Wert, Beziehung (beides sperrbar), Geld und BuckMe-Bankeinzahlungen |
 | Skripte | Eigene Lua-Tabs und Automatisierungen |
 | Einstellungen | Sprache, Menütasten und Wegpunkt-Taste, Tacho-Overlay und Geschwindigkeitseinheit, Log |
 
@@ -89,3 +95,36 @@ Die Programme landen in `build\bin\Release`. GitHub Actions baut außerdem bei j
 - **[oakboat/gta6master](https://github.com/oakboat/gta6master)** von oakboat und Mitwirkenden ist der ursprüngliche Trainer. Fast alles hier stammt aus diesem Projekt. Bitte gib ihm einen Stern und unterstütze es.
 - **[vodka](https://github.com/skuza-oss/vodka)** und **[VIctory](https://github.com/Marvisak/VIctory)** sind die Runner, mit denen der Trainer funktioniert.
 - **[Dear ImGui](https://github.com/ocornut/imgui)**, **[MinHook](https://github.com/TsudaKageyu/minhook)** und **[Lua](https://www.lua.org/)** werden unter ihren eigenen Lizenzen verwendet, die dem Release-ZIP beiliegen.
+
+## Tipp: das Happy End
+
+GTA VI hat ein Happy End, **Two Years Later** (Zwei Jahre später), in dem Jason und Lucia überleben und mit ihrem Sohn zusammenbleiben. Unten folgen Spoiler zum Ende der Geschichte.
+
+<details>
+<summary>So erreichst du das Ende <b>Two Years Later</b></summary>
+
+**1. Vor der letzten Mission**
+
+| Voraussetzung | Nötig | Im Trainer |
+| --- | --- | --- |
+| Beziehung | 🔥 Höchste Stufe (4/4) | Tab **Fortschritt**: **Beziehungspunkte** auf 100 setzen, **Setzen** klicken, dann **Beziehung sperren** einschalten |
+| Jasons kriminelles Profil | Profi | Tab **Fortschritt**, **Jason**: in **Jasons Profil** **Profi** wählen, dann **Jasons Profil sperren** einschalten |
+| Lucias kriminelles Profil | Profi | Tab **Fortschritt**, **Lucia**: in **Lucias Profil** **Profi** wählen, dann **Lucias Profil sperren** einschalten |
+| BuckMe-Familiensparkonto | 2.000.000 $ | Tab **Fortschritt**, **Geld und Vorteile**: das Geld einzahlen und im Spiel aufs Familiensparkonto verschieben |
+
+Das Geld muss auf dem Familiensparkonto liegen. Geld auf den eigenen Konten zählt nicht.
+
+**2. Entscheidungen in der letzten Mission**
+
+1. Erschieße Méndez und lehne seinen Deal ab.
+2. Wähle auf der Brücke **Swim for It** (Wegschwimmen).
+3. Wenn **Exit** (Aussteigen) erscheint, steig mit Lucia aus dem Auto, bevor die Zeit abläuft.
+4. Jason muss unbewaffnet aussteigen.
+
+**3. Was passiert im Happy End?**
+
+Jason wird verhaftet, Lucia entkommt. Zwei Jahre später kauft sie ihn mit dem Geld frei, und die beiden gehen mit ihrem Sohn zusammen fort.
+
+Wenn du die Geschichte schon beendet hast, musst du nicht unbedingt neu anfangen. Nach dem Abspann kannst du die kriminellen Profile noch verbessern und Geld sparen. Die Beziehungsstufe bleibt aber fest, deshalb brauchst du eventuell einen früheren Spielstand.
+
+</details>

@@ -13,11 +13,36 @@ constexpr int relationship_grade(int points) noexcept {
     return points < relationship_grade_start[0] ? 0 : points < relationship_grade_start[1] ? 1 :
         points < relationship_grade_start[2] ? 2 : 3;
 }
+// What the game has now, read on the script thread twice a second while the menu shows it (or a lock
+// is on): NaN and -1 until read. The story's allowed range is -1 when the object can't be read.
+float relationship_now() noexcept;
+int relationship_low() noexcept;
+int relationship_high() noexcept;
+// Lock: puts the relationship back to the value last set (or the value when locked) within 2 s.
+bool relationship_lock_enabled() noexcept;
+bool set_relationship_lock(bool enabled);
+// Criminal profile (ported from Kerosene, MIT). Profiles: 0 Professional, 1 Hardened, 2 Violent,
+// 3 Psycho, 4 Irredeemable (a condition shown over the profile). Scores: -100 (Psycho) to 10.
+constexpr int criminal_profile_count = 5;
+constexpr int criminal_score_min = -100, criminal_score_max = 10;
 bool criminal_record_available() noexcept;
-bool set_criminal_record(int character, int level);
+bool set_criminal_record(int character, int level); // Lua: level 0 Psycho to 3 Professional.
+int criminal_profile(int character) noexcept;        // -1 until read
+float criminal_score(int character) noexcept;        // NaN until read
+bool set_criminal_profile(int character, int profile);
+bool set_criminal_score(int character, int score);
+// Lock: puts the profile and score back within a second when the game moves them.
+bool criminal_lock_enabled(int character) noexcept;
+bool set_criminal_lock(int character, bool enabled);
 bool cash_transactions_available() noexcept;
 bool add_cash(std::int64_t amount);
-bool cash_busy() noexcept;
+bool cash_busy() noexcept; // A cash or BuckMe transaction is waiting for the game.
+// BuckMe, the bank account. The balance is refreshed once a second; -1 while it can't be read.
+bool bank_available() noexcept;
+std::int64_t bank_balance() noexcept;
+std::int64_t bank_limit() noexcept;
+bool add_bank(std::int64_t amount);
+bool set_bank(std::int64_t target); // Only raises the balance: the game takes money out only when it's spent.
 void tick();
 void shutdown();
 }

@@ -130,7 +130,7 @@ install(FILES examples/position_probe.lua DESTINATION examples)
 install(FILES examples/trainer_options.lua DESTINATION examples)
 install(FILES "${imgui_SOURCE_DIR}/LICENSE.txt" DESTINATION . RENAME LICENSE-Dear-ImGui.txt)
 install(FILES "${minhook_SOURCE_DIR}/LICENSE.txt" DESTINATION . RENAME LICENSE-MinHook.txt)
-install(FILES LICENSE-Lua-5.4.txt DESTINATION .)
+install(FILES LICENSE-Lua-5.4.txt LICENSE-Kerosene.txt DESTINATION .)
 
 if(BUILD_TESTING)
     add_executable(victory-gta6master-test-host WIN32 tests/host.cpp)
