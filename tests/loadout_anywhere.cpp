@@ -100,7 +100,9 @@ FakeMemory make_game() {
 }
 
 bool both(const FakeMemory& m, const std::uint8_t (&value)[kSiteBytes]) {
-    return m.site_is(0, value) && m.site_is(1, value);
+    for (std::size_t i = 0; i < kWeaponSet.count; ++i)
+        if (!m.site_is(i, value)) return false;
+    return true;
 }
 
 }  // namespace
@@ -108,6 +110,9 @@ bool both(const FakeMemory& m, const std::uint8_t (&value)[kSiteBytes]) {
 int main() {
     // 1. The constants are what the cached script file and the VM say (see the header).
     static_assert(kWeaponSites[0].code_offset == 0x0081FD && kWeaponSites[1].code_offset == 0x0D927A);
+    static_assert(kWeaponSet.count == 4 && kWeaponSites[2].code_offset == 0x008309 && kWeaponSites[3].code_offset == 0x0D9386);
+    static_assert(kWheelNotOwnedContext[13] == 0xDD && kWheelNotOwnedContext[14] == 0x0B &&
+                  kPlainWheelNotOwnedContext[13] == 0xDD && kPlainWheelNotOwnedContext[14] == 0x0B);
     static_assert(kPushZero[0] == 0xDD && kPushZero[1] == 0x0B && kPushOne[0] == 0x1A && kPushOne[1] == 0x90);
     // op = raw * 0x3315 mod 2^16: push 0 is op 33, push 1 is op 34.
     static_assert(((0x0BDDu * 0x3315u) & 0xFFFFu) == 33 && ((0x901Au * 0x3315u) & 0xFFFFu) == 34);
@@ -121,13 +126,17 @@ int main() {
         CHECK(both(m, kPatched));
         CHECK(r.code.program == kProgram && r.code.base == kCode && r.code.size == kCodeSize);
         CHECK(r.sites[0].address == kCode + 0x0081FD && r.sites[1].address == kCode + 0x0D927A);
-        CHECK(r.sites[0].wrote && r.sites[1].wrote);
+        CHECK(r.sites[2].address == kCode + 0x008309 && r.sites[3].address == kCode + 0x0D9386);
+        CHECK(r.sites[0].wrote && r.sites[1].wrote && r.sites[2].wrote && r.sites[3].wrote);
         CHECK(std::memcmp(r.sites[0].before, kOriginal, 2) == 0 && std::memcmp(r.sites[0].after, kPatched, 2) == 0);
-        CHECK(m.writes == 2);
+        CHECK(std::memcmp(r.sites[3].before, kOriginal, 2) == 0 && std::memcmp(r.sites[3].after, kPatched, 2) == 0);
+        CHECK(m.writes == 4);
         // Nothing else in the code block changed.
         auto expected = make_game();
         expected.site(0, kPatched);
         expected.site(1, kPatched);
+        expected.site(2, kPatched);
+        expected.site(3, kPatched);
         CHECK(m.data == expected.data);
 
         r = set_patch_in_context(m, kContext, kWeaponSet, false);
@@ -144,7 +153,7 @@ int main() {
         const auto r = set_patch_in_context(m, kContext, kWeaponSet, true);
         CHECK(r.outcome == Outcome::AlreadyInState);
         CHECK(m.writes == 0 && both(m, kPatched));
-        CHECK(r.sites[0].state == SiteState::Patched && r.sites[1].state == SiteState::Patched);
+        for (std::size_t i = 0; i < 4; ++i) CHECK(r.sites[i].state == SiteState::Patched);
     }
 
     // 4. Disable when not applied: nothing written.
@@ -301,19 +310,64 @@ int main() {
         CHECK(set_patch(m, kProgram, kWeaponSet, true).outcome == Outcome::Unreadable && m.writes == 0);
     }
 
-    // 12. Mixed state (one site patched, one original), e.g. after an earlier failure: enable writes
-    // only the original one, disable only the patched one.
+    // 12. Mixed state (some sites patched, some original), e.g. after an earlier failure: enable writes
+    // only the original ones, disable only the patched ones.
     {
         auto m = make_game();
         m.site(0, kPatched);
         auto r = set_patch_in_context(m, kContext, kWeaponSet, true);
-        CHECK(r.outcome == Outcome::Changed && both(m, kPatched) && m.writes == 1);
-        CHECK(!r.sites[0].wrote && r.sites[1].wrote);
+        CHECK(r.outcome == Outcome::Changed && both(m, kPatched) && m.writes == 3);
+        CHECK(!r.sites[0].wrote && r.sites[1].wrote && r.sites[2].wrote && r.sites[3].wrote);
         m = make_game();
         m.site(1, kPatched);
         m.writes = 0;
         r = set_patch_in_context(m, kContext, kWeaponSet, false);
         CHECK(r.outcome == Outcome::Changed && both(m, kOriginal) && m.writes == 1);
+    }
+
+    // 12b. A set an older trainer left half patched (only the two "no vehicle" sites): enable completes
+    // it by writing just the two "vehicle not owned" sites; disable restores every patched site; a failed
+    // write while completing it puts back what this call wrote and leaves the rest as found.
+    {
+        auto m = make_game();
+        m.site(0, kPatched);
+        m.site(1, kPatched);
+        auto r = set_patch_in_context(m, kContext, kWeaponSet, true);
+        CHECK(r.outcome == Outcome::Changed && both(m, kPatched) && m.writes == 2);
+        CHECK(!r.sites[0].wrote && !r.sites[1].wrote && r.sites[2].wrote && r.sites[3].wrote);
+        r = set_patch_in_context(m, kContext, kWeaponSet, false);
+        CHECK(r.outcome == Outcome::Changed && both(m, kOriginal) && m.data == make_game().data);
+
+        m = make_game();
+        m.site(0, kPatched);
+        m.site(1, kPatched);
+        const auto half = m.data;
+        m.fail_write_at = kCode + kSites[3].code_offset;
+        r = set_patch_in_context(m, kContext, kWeaponSet, true);
+        CHECK(r.outcome == Outcome::WriteFailed && r.failed_site == 3);
+        CHECK(m.data == half);  // site 2 was put back; sites 0 and 1 were never this call's to change
+
+        // Disabling a half-patched set restores the patched sites and leaves the original ones alone.
+        m = make_game();
+        m.site(0, kPatched);
+        m.site(1, kPatched);
+        m.writes = 0;
+        r = set_patch_in_context(m, kContext, kWeaponSet, false);
+        CHECK(r.outcome == Outcome::Changed && m.writes == 2 && m.data == make_game().data);
+        CHECK(!r.sites[2].wrote && !r.sites[3].wrote);
+    }
+
+    // 12c. The two new windows differ from each other and are checked: a damaged byte stops the set.
+    {
+        for (const std::uint32_t at : {0x0082FCu + 15u, 0x0D9379u + 16u}) {
+            auto m = make_game();
+            m.data[(kCode - kBase) + at] ^= 0x01;
+            const auto before = m.data;
+            const auto r = set_patch_in_context(m, kContext, kWeaponSet, true);
+            CHECK(r.outcome == Outcome::Mismatch && r.failed_site >= 2 && r.sites[0].state == SiteState::Original);
+            CHECK(r.sites[r.failed_site].mismatch_offset == at && m.writes == 0 && m.data == before);
+        }
+        CHECK(std::memcmp(kWheelNotOwnedContext, kPlainWheelNotOwnedContext, 24) != 0);
     }
 
     // 13. A reloaded program (new address, original bytes) is patched only after its own checks.

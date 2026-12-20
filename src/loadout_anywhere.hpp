@@ -14,10 +14,17 @@
 // Set "weapons" (toggle "Change loadout anywhere"): the game has two weapon-wheel controllers, the plain
 // wheel (T797) and the loadout wheel (T5819, R2/L2 cycle through every owned weapon in a slot).
 // Complementary predicates decide which one takes the wheel-open request; the loadout one only does
-// in an owned vehicle. The set patches the "no vehicle" branch of both, so on foot the loadout wheel
-// takes the request and the plain one declines it:
-//     f_00819c (T5819) code offset 0x0081FD: push 0 (op 33, raw DD 0B) -> push 1 (op 34, raw 1A 90)
-//     f_0d9219 (T797)  code offset 0x0D927A: the same
+// in an owned vehicle. Each predicate has two `push 0` answers: the "no vehicle" branch and the
+// "vehicle not owned" branch (reached by the bne to 0x008309 in f_00819c). The set patches both branches
+// of both predicates, so the loadout wheel takes the request and the plain one declines it on foot and
+// in any vehicle, owned or not. The vetoes at 0x008293/0x0082C4/0x0082FF are in the owned branch and
+// are skipped for a vehicle that is not owned, which is intended:
+//     f_00819c (T5819) "no vehicle"        code offset 0x0081FD: push 0 (op 33, raw DD 0B) -> push 1 (op 34, raw 1A 90)
+//     f_0d9219 (T797)  "no vehicle"        code offset 0x0D927A: the same
+//     f_00819c (T5819) "vehicle not owned" code offset 0x008309: the same
+//     f_0d9219 (T797)  "vehicle not owned" code offset 0x0D9386: the same
+// A set found part-patched (an older trainer patched only the first two) is completed on enable and
+// fully restored on disable: set_patch writes only the sites that are not yet in the target state.
 // Set "outfits" (toggle "Loadout outfits"): the outfit view-model T4353 f_2d668e reads the flag
 // `[this+56] +112` (set as `mode > 0` by T5819 activate f_26d862, i.e. trunk/locker only) before it
 // lists outfits. The set changes only that read, not the flag (which a second reader uses for the
@@ -71,6 +78,16 @@ inline constexpr std::uint8_t kWheelContext[33]{
     0x69, 0x19, 0xAA, 0xDD, 0x0B, 0xD7, 0x32, 0x08, 0xDD, 0x0B, 0x2C, 0x95, 0x77, 0xF1, 0xA7, 0xB6, 0x7A,
     0x08, 0xF6, 0xC2, 0xD4, 0x05, 0x41, 0x8F, 0xB0, 0x17, 0xE0, 0x5E, 0x67, 0x67, 0x85, 0x94, 0x98};
 
+// "Vehicle not owned" branch: the site is the `push 0` at index 13 of each 24-byte window. The two
+// predicates differ at index 15-16 (T5819 has brtrue.s, T797 brfalse.s), so each has its own window.
+// Each occurs exactly once in the code block.
+inline constexpr std::uint8_t kWheelNotOwnedContext[24]{
+    0x20, 0xA6, 0xDB, 0xDD, 0x0B, 0x69, 0x19, 0xAD, 0x1A, 0x90, 0x69, 0x19,
+    0xAA, 0xDD, 0x0B, 0xD7, 0x32, 0x7C, 0xDD, 0x0B, 0x8D, 0xE6, 0xB7, 0x8C};
+inline constexpr std::uint8_t kPlainWheelNotOwnedContext[24]{
+    0x20, 0xA6, 0xDB, 0xDD, 0x0B, 0x69, 0x19, 0xAD, 0x1A, 0x90, 0x69, 0x19,
+    0xAA, 0xDD, 0x0B, 0x20, 0xA6, 0x7C, 0xDD, 0x0B, 0x8D, 0xE6, 0xB7, 0x8C};
+
 // --- Set "outfits" (one-byte site) ---
 inline constexpr std::uint8_t kOperand112[1]{0xB5};  // ldfld.u8 operand +112
 inline constexpr std::uint8_t kOperand80[1]{0x15};   // ldfld.u8 operand +80
@@ -111,6 +128,10 @@ inline constexpr Site kWeaponSites[]{
         {0x0081F5u, kWheelContext, sizeof(kWheelContext)}},
     {"f_0d9219+0x0D927A", 0x0D927Au, 2, kPushZero, kPushOne, {0x0D9219u, kWheelPrologue, sizeof(kWheelPrologue)},
         {0x0D9272u, kWheelContext, sizeof(kWheelContext)}},
+    {"f_00819c+0x008309", 0x008309u, 2, kPushZero, kPushOne, {0x00819Cu, kWheelPrologue, sizeof(kWheelPrologue)},
+        {0x0082FCu, kWheelNotOwnedContext, sizeof(kWheelNotOwnedContext)}},
+    {"f_0d9219+0x0D9386", 0x0D9386u, 2, kPushZero, kPushOne, {0x0D9219u, kWheelPrologue, sizeof(kWheelPrologue)},
+        {0x0D9379u, kPlainWheelNotOwnedContext, sizeof(kPlainWheelNotOwnedContext)}},
 };
 inline constexpr Site kOutfitSites[]{
     {"f_2d668e+0x2D67E7", 0x2D67E7u, 1, kOperand112, kOperand80,
