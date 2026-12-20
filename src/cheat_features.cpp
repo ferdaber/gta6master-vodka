@@ -65,6 +65,12 @@ std::atomic<std::uintptr_t> g_old_space_global{};
 std::atomic<std::uintptr_t> g_profile_mgr_global{};
 std::atomic<std::uintptr_t> g_unlock_fn_addr{};
 std::atomic<std::uintptr_t> g_unlock_fn2_addr{};
+// Address of the game's unlock manager pointer (the global IsUnlockFlagSet's caller loads), decoded
+// from the code beside the hooked function at prepare time; 0 when the code did not look as expected.
+std::atomic<std::uintptr_t> g_unlock_mgr_global{};
+// One unlock hash answered "earned" while a tool is being given (0 = none), and how often it answered.
+std::atomic<std::uint32_t> g_forced_unlock{};
+std::atomic<std::uint32_t> g_forced_hits{};
 
 std::atomic<bool> g_heap_available{};
 std::atomic<bool> g_unlock_hook_available{};
@@ -74,7 +80,7 @@ std::atomic<IsUnlockFlagSetFn> g_original_unlock_fn{};
 std::atomic<IsUnlockFlagSetFn> g_original_unlock_fn2{};
 std::atomic<unsigned> g_active_hook_calls{};
 std::atomic<bool> g_hook_install_requested{};
-bool g_hook_installed{};
+std::atomic<bool> g_hook_installed{};
 bool g_hook2_installed{};
 
 std::atomic<bool> g_toggles[static_cast<std::size_t>(Toggle::Count)]{};
@@ -175,7 +181,8 @@ std::uintptr_t resolve_profile_mgr_global(std::uintptr_t handler_addr,
 
 std::uintptr_t resolve_is_unlock_flag_set(std::uintptr_t handler_addr,
                                           std::uintptr_t text_start,
-                                          std::uintptr_t text_end) noexcept {
+                                          std::uintptr_t text_end,
+                                          std::uintptr_t* mgr_global = nullptr) noexcept {
     if (!handler_addr || handler_addr < text_start || handler_addr + 56 > text_end) return 0;
     std::uint8_t hcode[56]{};
     if (process_memory::read(handler_addr, {reinterpret_cast<char*>(hcode), sizeof(hcode)})) return 0;
@@ -198,6 +205,15 @@ std::uintptr_t resolve_is_unlock_flag_set(std::uintptr_t handler_addr,
     std::uint8_t icode[64]{};
     if (process_memory::read(inner, {reinterpret_cast<char*>(icode), sizeof(icode)})) return 0;
 
+    // 56 57 48 83 EC 28 48 8B 3D <disp32> -> push rsi; push rdi; sub rsp,28h; mov rdi,[rip+disp32]
+    // The global is the unlock manager pointer the native passes as IsUnlockFlagSet's first argument.
+    if (mgr_global && icode[0] == 0x56 && icode[1] == 0x57 && icode[2] == 0x48 && icode[3] == 0x83 &&
+        icode[4] == 0xEC && icode[5] == 0x28 && icode[6] == 0x48 && icode[7] == 0x8B && icode[8] == 0x3D) {
+        std::int32_t disp{};
+        std::memcpy(&disp, icode + 9, sizeof(disp));
+        *mgr_global = static_cast<std::uintptr_t>(static_cast<std::intptr_t>(inner + 13) + disp);
+    }
+
     // 41 B0 02 48 83 C4 28 5F 5E E9 <rel32> -> mov r8b, 2; epilogue; jmp IsUnlockFlagSet
     for (std::size_t i = 0; i + 14 <= sizeof(icode); ++i) {
         if (icode[i] == 0x41 && icode[i + 1] == 0xB0 && icode[i + 2] == 0x02 &&
@@ -219,7 +235,10 @@ bool hooked_is_unlock_flag_set_impl(void* mgr, std::uint32_t hash, std::uint8_t 
                                      const std::atomic<IsUnlockFlagSetFn>& orig_fn) {
     g_active_hook_calls.fetch_add(1, std::memory_order_acq_rel);
     bool result = false;
-    if (should_override_unlock(hash,
+    if (should_force_unlock(hash, g_forced_unlock.load(std::memory_order_acquire), mask)) {
+        result = true;
+        g_forced_hits.fetch_add(1, std::memory_order_relaxed);
+    } else if (should_override_unlock(hash,
             toggle_enabled(Toggle::UnlockBeforeStoryEnd),
             toggle_enabled(Toggle::UnlockAll))) {
         result = true;
@@ -414,6 +433,7 @@ void prepare(std::uintptr_t image_base, std::uintptr_t text_start, std::uintptr_
     g_profile_mgr_global.store(0, std::memory_order_release);
     g_unlock_fn_addr.store(0, std::memory_order_release);
     g_unlock_fn2_addr.store(0, std::memory_order_release);
+    g_unlock_mgr_global.store(0, std::memory_order_release);
 
     if (!image_base || text_end <= text_start) return;
     const auto text_span = std::span<const std::uint8_t>(
@@ -433,10 +453,12 @@ void prepare(std::uintptr_t image_base, std::uintptr_t text_start, std::uintptr_
     }
 
     if (const auto unlock_handler = native_invoker::find_handler(kNativeIsUnlockEarned)) {
+        std::uintptr_t mgr_global{};
         const auto target = resolve_is_unlock_flag_set(
-            reinterpret_cast<std::uintptr_t>(unlock_handler), text_start, text_end);
+            reinterpret_cast<std::uintptr_t>(unlock_handler), text_start, text_end, &mgr_global);
         if (target) {
             g_unlock_fn_addr.store(target, std::memory_order_release);
+            g_unlock_mgr_global.store(mgr_global, std::memory_order_release);
             g_unlock_hook_available.store(true, std::memory_order_release);
             if (toggle_enabled(Toggle::UnlockBeforeStoryEnd) || toggle_enabled(Toggle::UnlockAll)) {
                 g_hook_install_requested.store(true, std::memory_order_release);
@@ -457,13 +479,14 @@ void prepare(std::uintptr_t image_base, std::uintptr_t text_start, std::uintptr_
             std::memory_order_release);
     }
 
-    char msg[192];
+    char msg[224];
     std::snprintf(msg, sizeof(msg),
-        "Cheats runtime prepared: heap=%s, unlock_hook=%s, unlock_hook2=%s, profile_mgr=%s.",
+        "Cheats runtime prepared: heap=%s, unlock_hook=%s, unlock_hook2=%s, profile_mgr=%s, unlock_mgr=%s.",
         g_heap_available.load() ? "ok" : "unavailable",
         g_unlock_hook_available.load() ? "ok" : "unavailable",
         g_unlock_fn2_addr.load() ? "ok" : "unavailable",
-        g_profile_mgr_global.load() ? "ok" : "unavailable");
+        g_profile_mgr_global.load() ? "ok" : "unavailable",
+        g_unlock_mgr_global.load() ? "ok" : "unavailable");
     gta6master_log::write(msg);
 }
 
@@ -542,6 +565,7 @@ bool remove_hook() noexcept {
     g_hook_installed = false;
     g_original_unlock_fn.store(nullptr, std::memory_order_release);
     g_unlock_fn_addr.store(0, std::memory_order_release);
+    g_unlock_mgr_global.store(0, std::memory_order_release);
 
     const auto target2_addr = g_unlock_fn2_addr.load(std::memory_order_acquire);
     if (g_hook2_installed && target2_addr &&
@@ -580,6 +604,42 @@ bool set_toggle(Toggle toggle, bool value) noexcept {
         value ? "enabled" : "disabled");
     gta6master_log::write(msg);
     return true;
+}
+
+bool force_unlock(std::uint32_t hash) noexcept {
+    if (hash != 0 && !available()) return false;
+    g_forced_unlock.store(hash, std::memory_order_release);
+    if (hash != 0 && g_unlock_hook_available.load(std::memory_order_acquire))
+        g_hook_install_requested.store(true, std::memory_order_release);
+    return true;
+}
+
+std::uint32_t forced_unlock_hits() noexcept { return g_forced_hits.load(std::memory_order_relaxed); }
+
+bool unlock_hook_installed() noexcept { return g_hook_installed.load(std::memory_order_acquire); }
+
+// Layout (0x0093E950): u32 capacity at +0, u32 count at +4, entries at [+8], 16 bytes each:
+// u32 key at +0, pointer to the flag byte at +8. The script native answers false before reaching the
+// hooked function when the hash has no entry, so a forced unlock only works for a registered hash.
+UnlockEntry read_unlock_entry(std::uint32_t hash) noexcept {
+    UnlockEntry entry;
+    const auto mgr_global = g_unlock_mgr_global.load(std::memory_order_acquire);
+    if (!mgr_global) return entry;
+    std::uintptr_t mgr{};
+    std::uint64_t head{};
+    std::uint32_t capacity{};
+    std::uintptr_t table{};
+    if (!safe_read(mgr_global, mgr) || mgr < 0x10000 || !safe_read(mgr, head) || !safe_read(mgr, capacity) ||
+        !safe_read(mgr + 8, table))
+        return entry;
+    if (table < 0x10000 || capacity == 0 || capacity > (1u << 20)) return entry;
+    for (std::uint32_t i = 0; i < capacity; ++i) {
+        std::uint32_t key{};
+        if (!safe_read(table + std::uintptr_t{i} * 16, key)) return entry;
+        if (key == hash) { entry.registered = true; break; }
+    }
+    entry.readable = true;
+    return entry;
 }
 
 void tick() {

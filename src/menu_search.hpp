@@ -62,4 +62,9 @@ bool collapsing_header(const char* label);
 // The tab of a jump still looking for its widget, or -1.
 [[nodiscard]] int pending_jump_tab();
 
+// True when the item with the keyboard or controller focus (drawn this frame or the last) is a
+// slider, drag or text field. The same hook lets D-pad Left and Right adjust a focused slider
+// without pressing A first.
+[[nodiscard]] bool focused_item_inputable();
+
 } // namespace menu_search

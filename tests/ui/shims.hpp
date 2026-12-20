@@ -14,6 +14,7 @@
 #include "../../src/logger.hpp"
 #include "../../src/ride_skip.hpp"
 #include "../../src/scooter_bros.hpp"
+#include "../../src/tool_unlocks.hpp"
 #include "../../src/trainer_features.hpp"
 #include "../../src/vehicle_paint.hpp"
 #include "../../src/vehicle_spawn.hpp"
@@ -48,9 +49,9 @@ inline bool infinite_focus_available() noexcept { return ui_preview::game_ready(
 namespace shim_trainer_features {
 using namespace ::trainer_features;
 inline bool available(Toggle) noexcept { return ui_preview::game_ready(); }
-// A few switches on, so checked boxes and the rows they reveal (noclip speed) are drawn.
+// A few switches on, so checked boxes and the rows they reveal (the help under a switch) are drawn.
 inline bool enabled(Toggle toggle) noexcept {
-    return ui_preview::game_ready() && (toggle == Toggle::Noclip || toggle == Toggle::NoRagdoll ||
+    return ui_preview::game_ready() && (toggle == Toggle::NoRagdoll ||
         toggle == Toggle::AutoRepair);
 }
 inline std::optional<float> current_vehicle_speed_kmh() noexcept {
@@ -96,6 +97,16 @@ namespace shim_scooter_bros {
 using namespace ::scooter_bros;
 inline bool available() noexcept { return ui_preview::game_ready(); }
 } // namespace shim_scooter_bros
+
+namespace shim_tool_unlocks {
+using namespace ::tool_unlocks;
+inline bool available() noexcept { return ui_preview::game_ready(); }
+// Fixed answers for the picture: one tool of each kind the page can show.
+inline Display status(Tool tool) noexcept {
+    if (!ui_preview::game_ready()) return Display::Unavailable;
+    return tool == Tool::KeyCloner ? Display::Owned : Display::NotOwned;
+}
+} // namespace shim_tool_unlocks
 
 namespace shim_vehicle_spawn {
 using namespace ::vehicle_spawn;

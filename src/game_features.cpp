@@ -15,6 +15,8 @@
 #include "builtin_cheats.hpp"
 #include "ride_skip.hpp"
 #include "scooter_bros.hpp"
+#include "tool_unlocks.hpp"
+#include "loadout_anywhere_runtime.hpp"
 #include "group_members.hpp"
 #include "script_call.hpp"
 
@@ -70,6 +72,7 @@ constexpr std::uint64_t kGetEntityCoords = 0x6C660BB25792A0F9;
 constexpr std::uint64_t kSetEntityCoords = 0x53E25C7ADC65CCAE;
 constexpr std::uint64_t kSetEntityHeading = 0xBA3B9AE430D463F9;
 constexpr std::uint64_t kIsPedShooting = 0x32F80E5ECB9E97D7;
+constexpr std::uint64_t kIsPedReloading = 0x739BA6AEDB4EFF39;
 constexpr std::uint64_t kGetFinalRenderedCamCoord = 0x13D4BE90ACAD1FDA;
 constexpr std::uint64_t kStartExpensiveShapeTest = 0x5CE1AA79C886F927;
 constexpr std::uint64_t kGetShapeTestResult = 0xAEF704E212175383;
@@ -301,6 +304,10 @@ constexpr std::size_t kBlipScanSpan = kBlipSize * 4000;
 // Categories whose blips are missions: generic mission markers and story missions with a character
 // icon (both confirmed in game), plus a third mission-like group of character icons.
 constexpr std::uint32_t kMissionBlipCategories[] = {0x59F93835, 0xD747071F, 0xA7BCE98F};
+// Sprites seen only on blips in those categories (logs, 2026-12-18). A waypoint on the only blip
+// that shows a sprite cannot borrow a category from another blip; it is a mission only when its
+// sprite is one of these. Bars, shops and other one-off places land at their icon.
+constexpr std::uint32_t kMissionBlipSprites[] = {0x567F3AC3, 0xFA79D23F, 0x50A12A3A};
 struct WaypointIcon {
     bool known{};            // The state could be read.
     std::uint32_t hash{};    // Non-zero when the waypoint is on a map icon.
@@ -372,8 +379,9 @@ float waypoint_approach_distance(float z) {
     }
     if (!icon.hash) return 0.0f;
     const auto categories = sprite_categories(icon.blip, icon.sprite);
-    // A sprite no other blip shows is usually a story character's mission icon.
-    const bool mission = !categories.blips || categories.missions;
+    const bool known_mission_sprite = std::find(std::begin(kMissionBlipSprites), std::end(kMissionBlipSprites),
+        icon.sprite) != std::end(kMissionBlipSprites);
+    const bool mission = categories.missions || (!categories.blips && known_mission_sprite);
     std::snprintf(details, sizeof(details),
         "Waypoint is on a map icon (hash 0x%08X, sprite 0x%08X; %u other blips, category 0x%08X, %u in a "
         "mission category); %s.", icon.hash, icon.sprite, categories.blips, categories.first,
@@ -475,6 +483,14 @@ bool handlers_available(std::initializer_list<std::uint64_t> hashes) noexcept {
     return native_invoker::ready() && std::all_of(hashes.begin(), hashes.end(), [](auto hash) {
         return native_invoker::find_handler(hash) != nullptr;
     });
+}
+
+// Script thread. Refilling the magazine while the ped shoots or reloads restarts the reload: a pump
+// shotgun loads shell by shell, so holding the trigger with a 250 ms refill only ever reloaded.
+bool magazine_refill_safe(native_invoker::Ped ped) {
+    if (native_invoker::find_handler(kIsPedReloading) &&
+        native_invoker::invoke<bool>(kIsPedReloading, ped)) return false;
+    return !(native_invoker::find_handler(kIsPedShooting) && native_invoker::invoke<bool>(kIsPedShooting, ped));
 }
 
 std::uint64_t player_policy_hash(PlayerPolicy policy) noexcept {
@@ -1145,6 +1161,8 @@ void tick() {
     builtin_cheats::tick();
     ride_skip::tick();
     scooter_bros::tick();
+    tool_unlocks::tick();
+    loadout_anywhere::tick();
     trainer_features::tick();
     tick_shooting_modifiers();
     tick_auto_waypoint();
@@ -1375,7 +1393,7 @@ void tick() {
         const auto now = GetTickCount64();
         if (!g_auto_refill_last_apply || now - g_auto_refill_last_apply >= 750) {
             const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
-            if (ped.IsValid() && native_invoker::invoke<bool>(kDoesEntityExist, ped))
+            if (ped.IsValid() && native_invoker::invoke<bool>(kDoesEntityExist, ped) && magazine_refill_safe(ped))
                 native_invoker::invoke<bool>(kRefillAmmoInCurrentPedWeapon, ped);
             g_auto_refill_last_apply = now;
         }
@@ -1384,9 +1402,11 @@ void tick() {
         const auto now = GetTickCount64();
         const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
         if (ped.IsValid() && native_invoker::invoke<bool>(kDoesEntityExist, ped)) {
-            // The held weapon's magazine and reserve, often enough that firing never runs dry.
+            // The held weapon's magazine, often enough that firing never runs dry. With the infinite clip
+            // flag on the magazine never empties, so it isn't refilled at all (see magazine_refill_safe).
             if (now - g_all_ammo_last_refill >= 250) {
-                native_invoker::invoke<bool>(kRefillAmmoInCurrentPedWeapon, ped);
+                if (!g_infinite_ammo_enabled.load(std::memory_order_acquire) && magazine_refill_safe(ped))
+                    native_invoker::invoke<bool>(kRefillAmmoInCurrentPedWeapon, ped);
                 g_all_ammo_last_refill = now;
             }
             // Every ammo type's reserve, so weapons not in hand are full when drawn.
@@ -1575,6 +1595,8 @@ bool shutdown() {
         cheat_features::shutdown();
         ride_skip::shutdown();
         scooter_bros::shutdown();
+        tool_unlocks::shutdown();
+        loadout_anywhere::shutdown();
         g_weapon_acquisition.reset();
         g_weapon_acquisition_pending.store(false, std::memory_order_release);
         g_weapon_collection_scan = {};

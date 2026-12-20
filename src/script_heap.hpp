@@ -38,6 +38,16 @@ void prepare(std::uintptr_t text_start, std::uintptr_t text_end) noexcept;
 // first object of `type`. Logs nothing.
 [[nodiscard]] bool find_first(const Type& type, Found& out) noexcept;
 
+// Tests one object of the searched type, in the order the scan meets them. Runs outside the VM lock, on
+// the script thread; it may read game memory (use game_memory::read) and must not throw. Return true to
+// take the object, false to go on to the next one.
+using Accept = bool (*)(void* user, std::uintptr_t object) noexcept;
+
+// Like find_first, but the first object that `accept` takes (many objects of one type can exist and only
+// one is wanted). With a null `accept` it is find_first. Same rules: script thread, outside the VM lock,
+// logs nothing. On failure `out` is empty.
+[[nodiscard]] bool find_matching(const Type& type, Accept accept, void* user, Found& out) noexcept;
+
 // No allocation, no system calls: true while the header at `object` still names `record`. Safe in
 // script_call's callbacks.
 [[nodiscard]] bool still_there(std::uintptr_t object, std::uintptr_t record) noexcept;

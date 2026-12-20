@@ -49,11 +49,9 @@ constexpr std::uint64_t collision_request = 0xAF2E76B07C5728E9, collision_ready 
 constexpr std::uint64_t ground_query = 0x9CE61954D5D63565;
 constexpr std::uint64_t coordinates = 0x6C660BB25792A0F9, heading_get = 0x91D0AAF83DCF226A;
 constexpr std::uint64_t move = 0xA3DF0FC3F6E71CA9;
-constexpr std::uint64_t freeze = 0x294E68AB82610485, is_frozen = 0xA848BFF0F7C2B682;
+constexpr std::uint64_t freeze = 0x294E68AB82610485;
 constexpr std::uint64_t collision = 0xF6BAC47309907DF6;
-constexpr std::uint64_t collision_disabled = 0xF0BA562555D0522C, velocity = 0x91692E90E3664484;
 constexpr std::uint64_t only_player_damage = 0xCF6A2BCFB8CA6797;
-constexpr std::uint64_t camera_rotation = 0xA7D6A859FDAD2D4A;
 constexpr std::uint64_t model_is_ped = 0x292E82253C0F6216;
 constexpr std::uint64_t model_get = 0x6DEF2C9A2589560C;
 constexpr std::uint64_t model_request = 0x9DB903CF05D701C5;
@@ -101,7 +99,6 @@ std::atomic<bool> ped_spawn_pending_state{};
 std::atomic<bool> ped_spawn_faulted_state{};
 std::atomic<std::size_t> spawned_ped_count_state{};
 constexpr std::size_t max_spawned_peds = 8;
-std::atomic<float> noclip_speed{10.0f};
 std::atomic<HWND> menu_window{};
 std::atomic<float> vehicle_speed_mps{std::numeric_limits<float>::quiet_NaN()};
 std::atomic<float> vehicle_engine_current{std::numeric_limits<float>::quiet_NaN()};
@@ -109,7 +106,6 @@ std::atomic<float> vehicle_engine_maximum{std::numeric_limits<float>::quiet_NaN(
 ULONGLONG vehicle_speed_last_update{};
 ULONGLONG vehicle_engine_last_update{};
 Entity vehicle_engine_target{};
-ULONGLONG last_noclip{};
 bool stopping{};
 std::atomic<bool> teleport_active{};
 std::atomic<bool> water_avoidance_off{};
@@ -455,12 +451,6 @@ void restore_one(Toggle feature) {
             invoke<void>(set_vehicle_can_be_visibly_damaged, state.entity, true);
             vehicle_invincibility_last_apply = 0;
             break;
-        case Toggle::Noclip:
-            invoke<void>(velocity, state.entity, Vector3{});
-            invoke<void>(collision, state.entity, state.flag, false, false);
-            invoke<void>(freeze, state.entity, state.state != 0);
-            last_noclip = 0;
-            break;
         case Toggle::NoDamage: invoke<void>(set_entity_can_be_damaged, state.entity, true); break;
         case Toggle::FreezePosition: invoke<void>(freeze, state.entity, false); break;
         case Toggle::NoCollision: invoke<void>(collision, state.entity, true, false, false); break;
@@ -495,13 +485,6 @@ bool capture(Toggle feature, Entity entity, Applied& state) {
     case Toggle::VehicleInvincible: break;
     case Toggle::AutoRepair:
         break;
-    case Toggle::Noclip: {
-        // _IS_ENTITY_FROZEN reads entity +0x36 bit 1 (worker 0x020842F0).
-        // The optional interaction component does not describe this freeze state.
-        state.flag = !invoke<bool>(collision_disabled, entity);
-        state.state = invoke<bool>(is_frozen, entity) ? 1 : 0;
-        break;
-    }
     default: return false;
     }
     state.active = true;
@@ -735,8 +718,11 @@ struct LandingSpot {
 // not beat the street. Ordinary ground and hills have no sharp drop, so the target is kept.
 std::optional<LandingSpot> street_level_near(Vector3 center, float center_z) {
     constexpr int rays = 16;
-    constexpr int steps = 12;
-    constexpr float step = 4.0f;      // metres between samples, up to 48 m out
+    // Map icons sit in the middle of the building (at roof height), not at the door, so the
+    // street next to the wall is the closest the player can land to the entrance. 2 m samples
+    // land on the pavement by the wall instead of up to 4 m past it.
+    constexpr int steps = 24;
+    constexpr float step = 2.0f;      // metres between samples, up to 48 m out
     constexpr float edge_drop = 2.5f; // drop over one step that counts as a building edge
     constexpr float level = 2.0f;     // height change that still counts as level ground
     constexpr float min_drop = 2.5f;  // the street must be this far below the target
@@ -930,33 +916,6 @@ void teleport_tick() {
     teleport.moved = true;
     teleport.placed = now;
 }
-void noclip_tick(Entity entity) {
-    const auto now = GetTickCount64();
-    const float elapsed = last_noclip ? std::min((now - last_noclip) / 1000.0f, 0.05f) : 0.0f;
-    last_noclip = now;
-    invoke<void>(freeze, entity, true);
-    invoke<void>(collision, entity, false, false, false);
-    invoke<void>(velocity, entity, Vector3{});
-    const auto window = GetForegroundWindow();
-    DWORD pid{};
-    GetWindowThreadProcessId(window, &pid);
-    const auto menu = menu_window.load();
-    if (pid != GetCurrentProcessId() || (menu && IsWindowVisible(menu)) || teleport_active.load()) return;
-    const auto key = [](int value) { return (GetAsyncKeyState(value) & 0x8000) ? 1.0f : 0.0f; };
-    float forward = key('W') - key('S'), side = key('D') - key('A'), up = key(VK_SPACE) - key(VK_CONTROL);
-    const float length = std::hypot(forward, side, up);
-    if (length <= 0) return;
-    const auto rotation = invoke<Vector3>(camera_rotation, 2);
-    auto position = invoke<Vector3>(coordinates, entity, true);
-    if (!finite(rotation) || !finite(position)) return;
-    // Scarlett's camera worker 0x03CE1FF0 returns Euler angles in radians.
-    const float yaw = rotation.z, pitch = rotation.x;
-    const float step = noclip_speed.load() * elapsed * (key(VK_SHIFT) ? 3.0f : 1.0f) / length;
-    position.x += (-std::sin(yaw) * std::cos(pitch) * forward + std::cos(yaw) * side) * step;
-    position.y += ( std::cos(yaw) * std::cos(pitch) * forward + std::sin(yaw) * side) * step;
-    position.z += (std::sin(pitch) * forward + up) * step;
-    invoke<void>(move, entity, position, invoke<float>(heading_get, entity), false, 0, 0.0f);
-}
 } // namespace
 
 bool available(Toggle feature) noexcept {
@@ -979,8 +938,6 @@ bool available(Toggle feature) noexcept {
     case Toggle::AutoRepair:
         return handlers({current_vehicle, set_vehicle_fixed, get_vehicle_body_health,
             tracker_burst_check, tracker_tyre_fix});
-    case Toggle::Noclip: return handlers({current_vehicle, freeze, is_frozen, collision, collision_disabled,
-        velocity, coordinates, move, heading_get, camera_rotation});
     case Toggle::Nitro: return handlers({player, exists, current_vehicle, mod_add, nitro_fill, has_nitro_capacity,
         nitro_state, vehicle_fuel_value}) && executable(0x007BA630) && executable(0x04E681D0);
     default: return false;
@@ -999,8 +956,6 @@ bool set_enabled(Toggle feature, bool value) {
         tick();
         if (feature == Toggle::Nitro) return value ? (nitro.vehicle.IsValid() ? Text::NitroApplied : Text::NitroPending) :
             Text::VehicleActionSent;
-        if (feature == Toggle::Noclip && value)
-            return applied[index].active ? Text::NoclipEnabled : Text::NoclipWaiting;
         if (feature == Toggle::InfiniteBreath && value)
             return applied[index].active ? Text::ModifiersApplied : Text::ModifierWaiting;
         return !value || applied[index].active ? Text::ModifiersApplied :
@@ -1138,9 +1093,6 @@ std::optional<VehicleEngineCondition> current_vehicle_engine_condition() noexcep
     return VehicleEngineCondition{current, maximum};
 }
 void set_menu_window(void* window) noexcept { menu_window.store(static_cast<HWND>(window)); }
-void set_noclip_speed(float speed) noexcept {
-    if (std::isfinite(speed)) noclip_speed.store(std::clamp(speed, 1.0f, 100.0f));
-}
 void tick() {
     if (stopping) return;
     ped_spawn_tick();
@@ -1170,17 +1122,12 @@ void tick() {
         const auto feature = static_cast<Toggle>(i);
         if (feature == Toggle::Nitro || feature == Toggle::InfiniteBreath) continue;
         const auto target = (feature == Toggle::BulletproofTyres || feature == Toggle::VehicleInvincible ||
-            feature == Toggle::VehicleInvisible) ? vehicle :
-            (feature == Toggle::Noclip && vehicle.IsValid() ? vehicle : ped);
+            feature == Toggle::VehicleInvisible) ? vehicle : ped;
         auto& state = applied[i];
         if (!desired[i].load() || !(state.entity == target)) restore_one(feature);
         if (!desired[i].load() || !target.IsValid() || !invoke<bool>(exists, target)) continue;
-        if (!state.active) {
-            if (!capture(feature, target, state)) continue;
-            if (feature == Toggle::Noclip) game_features::report_status(Text::NoclipEnabled);
-        }
-        if (feature != Toggle::Noclip && feature != Toggle::Nitro &&
-            feature != Toggle::InfiniteBreath) {
+        if (!state.active && !capture(feature, target, state)) continue;
+        if (feature != Toggle::Nitro && feature != Toggle::InfiniteBreath) {
             const auto now = GetTickCount64();
             if (state.last_apply && now - state.last_apply < 750) continue;
             state.last_apply = now;
@@ -1199,7 +1146,10 @@ void tick() {
         }
         case Toggle::NoDamage: invoke<void>(set_entity_can_be_damaged, target, false); break;
         case Toggle::FreezePosition: invoke<void>(freeze, target, true); break;
-        case Toggle::NoCollision: invoke<void>(collision, target, false, false, false); break;
+        // keepPhysics must be true: for a character, false makes the collision worker (0x020833E0)
+        // remove its physics (vfunc +0x2A8) whenever it is active, and doing that every few frames
+        // crashed game worker threads (issue #9: game+0xC473E5, game+0x2125477).
+        case Toggle::NoCollision: invoke<void>(collision, target, false, true, false); break;
         case Toggle::OnlyPlayerDamage: invoke<void>(only_player_damage, target, true); break;
         case Toggle::BulletproofTyres: invoke<void>(tyres, target, false); break;
         case Toggle::VehicleInvincible: {
@@ -1214,7 +1164,6 @@ void tick() {
             break;
         }
         case Toggle::AutoRepair: break;
-        case Toggle::Noclip: noclip_tick(target); break;
         default: break;
         }
     }

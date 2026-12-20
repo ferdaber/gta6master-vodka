@@ -11,7 +11,7 @@ namespace trainer_features {
 enum class Toggle {
     NoRagdoll, Invisible, AutoHeal, NoDamage, FreezePosition, NoCollision, OnlyPlayerDamage,
     InfiniteBreath, BulletproofTyres,
-    VehicleInvincible, AutoRepair, Noclip, Nitro, VehicleInvisible, EntityGravity, Count
+    VehicleInvincible, AutoRepair, Nitro, VehicleInvisible, EntityGravity, Count
 };
 struct alignas(16) Vector3 { float x{}, y{}, z{}, reserved{}; };
 struct VehicleEngineCondition { float current{}, maximum{}; };
@@ -36,7 +36,6 @@ bool ped_spawn_blocked() noexcept;
 std::size_t spawned_ped_count() noexcept;
 bool delete_spawned_peds();
 void set_menu_window(void* window) noexcept;
-void set_noclip_speed(float speed) noexcept;
 std::optional<float> current_vehicle_speed_kmh() noexcept;
 std::optional<VehicleEngineCondition> current_vehicle_engine_condition() noexcept;
 void tick(); // Game script thread only.

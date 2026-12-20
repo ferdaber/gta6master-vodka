@@ -760,8 +760,9 @@ bool sync_time_scale_hook() noexcept {
     if (factor == previous) return true;
     if (game_speed_hook::set_factor(factor)) {
         if ((previous > 1.0f) != (factor > 1.0f))
-            gta6master_log::write(factor > 1.0f ? "Frame timer hook active for game speeds above 1x." :
-                "Frame timer hook back at 1x.");
+            gta6master_log::write(factor > 1.0f ? std::string("Frame timer hook active for game speeds above 1x.") :
+                "Frame timer hook back at 1x (buoyancy substeps raised " +
+                    std::to_string(game_speed_hook::raised_substeps()) + " times so far).");
         return true;
     }
     gta6master_log::write(std::string("The frame timer hook could not be installed (") + game_speed_hook::last_error() +

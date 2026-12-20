@@ -27,6 +27,8 @@ struct State {
     double jump_deadline{};
     ImGuiID flash_id{};
     double flash_start{};
+    ImGuiID nav_inputable_id{};  // The focused item when it is a slider, drag or text field.
+    int nav_inputable_frame{-1};
 };
 
 State state;
@@ -224,10 +226,37 @@ bool collapsing_header(const char* label) {
     return ImGui::CollapsingHeader(label);
 }
 
+bool focused_item_inputable() {
+    const ImGuiContext* g = ImGui::GetCurrentContext();
+    return g && g->NavId != 0 && g->NavId == state.nav_inputable_id && g->FrameCount - state.nav_inputable_frame <= 1;
+}
+
 } // namespace menu_search
 
 // ImGui item hooks, declared in imgui_internal.h when IMGUI_ENABLE_TEST_ENGINE is defined.
-void ImGuiTestEngineHook_ItemAdd(ImGuiContext*, ImGuiID, const ImRect&, const ImGuiLastItemData*) {}
+// Controller: D-pad Left or Right on a focused slider adjusts it right away. ImGui first wants A
+// to activate a slider, and otherwise moves the focus sideways. The hook runs inside ItemAdd,
+// after the item's nav scoring and before the widget checks NavActivateId, so the slider is
+// activated in this frame and the same press already moves its value. Only Inputable items
+// qualify (sliders, drags and text fields); a text field ignores a gamepad activation that does
+// not prefer text input, and buttons are never Inputable. Up and Down still leave the slider.
+void ImGuiTestEngineHook_ItemAdd(ImGuiContext* context, ImGuiID id, const ImRect&, const ImGuiLastItemData* item) {
+    if (!context || !item) return;
+    ImGuiContext& g = *context;
+    if (id != g.NavId || !(item->ItemFlags & ImGuiItemFlags_Inputable)) return;
+    state.nav_inputable_id = id;
+    state.nav_inputable_frame = g.FrameCount;
+    if (g.ActiveId == id) return;
+    if (!g.NavMoveSubmitted || g.NavInputSource != ImGuiInputSource_Gamepad ||
+        (g.NavMoveFlags & ImGuiNavMoveFlags_IsTabbing) ||
+        (g.NavMoveDir != ImGuiDir_Left && g.NavMoveDir != ImGuiDir_Right))
+        return;
+    // The left stick also moves the focus, but only the D-pad adjusts a slider.
+    if (!ImGui::IsKeyDown(ImGuiKey_GamepadDpadLeft) && !ImGui::IsKeyDown(ImGuiKey_GamepadDpadRight)) return;
+    ImGui::NavMoveRequestCancel();
+    g.NavActivateId = id;
+    g.NavActivateFlags = ImGuiActivateFlags_PreferTweak;
+}
 
 void ImGuiTestEngineHook_ItemInfo(ImGuiContext* context, ImGuiID id, const char* label, ImGuiItemStatusFlags) {
     if (!context || !label || state.scope < 0) return;

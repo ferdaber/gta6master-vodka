@@ -1068,7 +1068,6 @@ constexpr TrainerOption kTrainerOptions[]{
     trainer_toggle<Toggle::NoRagdoll>("no_ragdoll"),
     trainer_toggle<Toggle::Invisible>("invisible"),
     trainer_toggle<Toggle::InfiniteBreath>("infinite_breath"),
-    trainer_toggle<Toggle::Noclip>("noclip"),
     trainer_toggle<Toggle::AutoHeal>("auto_heal"),
     trainer_toggle<Toggle::NoDamage>("no_damage"),
     trainer_toggle<Toggle::FreezePosition>("freeze_position"),
@@ -1149,6 +1148,12 @@ constexpr TrainerOption kTrainerOptions[]{
         [](bool value) { return fitness_features::set_toggle(fitness_features::Toggle::DisableCardioCooldown, value); }},
     {"auto_skip_journey", ride_skip::available, ride_skip::enabled, ride_skip::set_enabled},
     {"scooter_bros_credits", scooter_bros::available, scooter_bros::enabled, scooter_bros::set_enabled},
+    {"lock_lucia_profile", player_progress::criminal_record_available, [] { return player_progress::criminal_lock_enabled(0); },
+        [](bool value) { return player_progress::set_criminal_lock(0, value); }},
+    {"lock_jason_profile", player_progress::criminal_record_available, [] { return player_progress::criminal_lock_enabled(1); },
+        [](bool value) { return player_progress::set_criminal_lock(1, value); }},
+    {"lock_relationship", player_progress::relationship_available, player_progress::relationship_lock_enabled,
+        player_progress::set_relationship_lock},
 };
 
 const TrainerOption* find_trainer_option(lua_State* state, int index) {
@@ -1546,10 +1551,6 @@ constexpr TrainerAction kTrainerActions[]{
         const auto rate = a.real("multiplier", 0.2, 5);
         if (!a.failed()) GF::set_move_rate_multiplier(rate);
         return !a.failed(); }},
-    {"set_noclip_speed", "speed 1-100", always, [](ActionArgs& a) {
-        const auto speed = a.real("speed", 1, 100);
-        if (!a.failed()) TF::set_noclip_speed(speed);
-        return !a.failed(); }},
     SIMPLE("refill_armour", TF::armour_available, TF::refill_armour()),
     SIMPLE("clone_player", [] { return TF::spawn_player_clone_available() && !TF::ped_spawn_pending(); },
         TF::spawn_player_clone()),
@@ -1577,6 +1578,12 @@ constexpr TrainerAction kTrainerActions[]{
     {"add_cash", "amount 1-10000000", [] { return PP::cash_transactions_available() && !PP::cash_busy(); },
         [](ActionArgs& a) { const auto amount = a.number("amount", 1, 10000000);
             return !a.failed() && PP::add_cash(static_cast<std::int64_t>(amount)); }},
+    {"add_bank", "amount 1-999999999", [] { return PP::bank_available() && !PP::cash_busy(); },
+        [](ActionArgs& a) { const auto amount = a.number("amount", 1, 999999999);
+            return !a.failed() && PP::add_bank(static_cast<std::int64_t>(amount)); }},
+    {"set_bank", "amount 1-999999999", [] { return PP::bank_available() && !PP::cash_busy(); },
+        [](ActionArgs& a) { const auto amount = a.number("amount", 1, 999999999);
+            return !a.failed() && PP::set_bank(static_cast<std::int64_t>(amount)); }},
     {"set_attributes", "character (\"lucia\" or \"jason\"), four ranks 0-100", PP::attributes_available,
         [](ActionArgs& a) {
             const int character = character_argument(a);
@@ -1588,6 +1595,16 @@ constexpr TrainerAction kTrainerActions[]{
             const int character = character_argument(a);
             const int level = a.integer("level", 0, 3);
             return !a.failed() && PP::set_criminal_record(character, level); }},
+    {"set_criminal_profile", "character (\"lucia\" or \"jason\"), profile 0-4 (Professional, Hardened, Violent, Psycho, "
+        "Irredeemable)", PP::criminal_record_available, [](ActionArgs& a) {
+            const int character = character_argument(a);
+            const int profile = a.integer("profile", 0, PP::criminal_profile_count - 1);
+            return !a.failed() && PP::set_criminal_profile(character, profile); }},
+    {"set_criminal_score", "character (\"lucia\" or \"jason\"), score -100-10", PP::criminal_record_available,
+        [](ActionArgs& a) {
+            const int character = character_argument(a);
+            const int score = a.integer("score", PP::criminal_score_min, PP::criminal_score_max);
+            return !a.failed() && PP::set_criminal_score(character, score); }},
     {"set_relationship", "points 0-100", PP::relationship_available, [](ActionArgs& a) {
         const int points = a.integer("points", 0, 100); return !a.failed() && PP::set_relationship(points); }},
     {"increase_fitness_level", "character (\"lucia\" or \"jason\"), skill (\"strength\", \"cardio\", or \"focus\")",

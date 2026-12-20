@@ -528,6 +528,8 @@ bool shutdown() {
         set_status(L"The Cheats hook could not be disabled. The DLL must remain loaded.");
         return false;
     }
+    if (const auto raised = game_speed_hook::raised_substeps())
+        gta6master_log::write("Buoyancy solver got extra substeps " + std::to_string(raised) + " times at speeds above 1x.");
     if (g_runtime.hook_installed) {
         const auto disabled = MH_DisableHook(reinterpret_cast<void*>(g_runtime.update_all));
         if (disabled != MH_OK) {

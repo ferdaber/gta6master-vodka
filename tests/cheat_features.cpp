@@ -80,6 +80,14 @@ int main() {
 
         CHECK(!should_override_unlock(0x12345678u, true, true));
         CHECK(!should_override_unlock(0u, true, true));
+
+        // Forced unlock: only the forced hash, only mask 2, nothing when none is forced.
+        CHECK(should_force_unlock(0x80718941u, 0x80718941u, kUnlockMaskEarned));
+        CHECK(!should_force_unlock(0xEE916660u, 0x80718941u, kUnlockMaskEarned));
+        CHECK(!should_force_unlock(0x80718941u, 0x80718941u, 1));
+        CHECK(!should_force_unlock(0x80718941u, 0, kUnlockMaskEarned));
+        CHECK(!should_force_unlock(0, 0, kUnlockMaskEarned));
+        CHECK(kUnlockMaskEarned == 2);
     }
 
     std::printf("cheat_features_logic: all checks passed.\n");

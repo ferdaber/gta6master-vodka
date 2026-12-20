@@ -234,6 +234,10 @@ bool g_unlock_noop = false;      // unlock does nothing (faults without effect w
 int g_call_extra_locks = 0;      // the script leaves this many extra nested locks
 std::int32_t g_depth_at_call = -1, g_domain_at_enter = -1, g_domain_at_call = -1;
 std::uint64_t g_seen_program = 0, g_seen_arg0 = 0;
+// Return slots: what the fake engine call was asked for, and what it returns (-1 = nothing).
+std::uint32_t g_seen_result_count = 99;
+int g_fake_return = -1;
+std::uint64_t g_fake_return_value = 0;
 std::uint32_t g_seen_offset = 0;
 std::uintptr_t g_arg_context = 0, g_slot_at_call = 0;
 bool g_after_finished = false;
@@ -304,8 +308,9 @@ void fake_enter(void* context, void* thread, void* save, std::uint32_t flag, std
     g_thread_block[core::kThreadStateOffset] = 2;   // enter sets the state byte to 2
     st<std::uint64_t>(core::kTlsSlotOffset, t);     // and makes the thread the active one
 }
-void fake_call(void* thread, ScriptFnRef* fn, std::uint32_t, const std::uint64_t* args, std::uint64_t*, std::uint32_t) {
+void fake_call(void* thread, ScriptFnRef* fn, std::uint32_t, const std::uint64_t* args, std::uint64_t* ret, std::uint32_t nret) {
     g_order.push_back('C');
+    g_seen_result_count = nret;
     CHECK(thread == g_thread_block);
     g_slot_at_call = ld<std::uint64_t>(core::kTlsSlotOffset);
     g_depth_at_call = ld<std::int32_t>(core::kTlsLockCountBase + 2 * 4);
@@ -315,6 +320,7 @@ void fake_call(void* thread, ScriptFnRef* fn, std::uint32_t, const std::uint64_t
     for (int i = 0; i < g_call_extra_locks; ++i) bump(1);
     for (int i = 0; i > g_call_extra_locks; --i) bump(-1);
     if (g_fault == Call) crash();
+    if (g_fake_return >= 0 && nret > 0) ret[0] = g_fake_return_value;
     if (!g_leave_state) g_thread_block[core::kThreadStateOffset] = 2;
 }
 void fake_exit(void*) {
@@ -450,11 +456,11 @@ void test_sequence() {
     o = run_fake();
     CHECK(o.result == Result::ArgsFaulted && o.stage == Stage::Args && !o.latch && o.cleanup_verified && o.fault_code != 0);
     CHECK(order() == "DLFUR" && tls_is(4));
-    // Too many arguments.
+    // Too many arguments (the limit is 12: f_79dee8 takes ten).
     reset();
     {
         Request many;
-        many.fill = [](void*, CallSpec& spec) noexcept { spec.argc = 9; return true; };
+        many.fill = [](void*, CallSpec& spec) noexcept { spec.argc = 13; return true; };
         o = core::run(make_engine(), 0x1234500, many);
         CHECK(o.result == Result::Refused && !o.latch && order() == "DLUR" && tls_is(4));
     }
@@ -698,6 +704,55 @@ core::Outcome run_scope_fake(std::uintptr_t context = 0) {
     return core::run_scope(make_engine(), request);
 }
 
+// Return slots: none asked for by default; when asked, the value comes back and "nothing returned" is marked.
+void test_results() {
+    reset();
+    g_fake_return = -1;
+    auto o = run_fake();
+    CHECK(o.result == Result::Ok && g_seen_result_count == 0);
+
+    static std::uint64_t out[2];
+    static std::uint32_t want = 1;
+    static bool use_out = true;
+    auto fill = [](void*, CallSpec& spec) noexcept {
+        spec.code_offset = 0x19DDD9; spec.program = 0xAABB; spec.argc = 2; spec.args[0] = 0xCAFE; spec.args[1] = 1;
+        if (use_out) spec.result_out = out;
+        spec.result_count = want;
+        return true;
+    };
+    auto run_asking = [&]() {
+        g_order.clear();
+        g_thread_block[core::kThreadStateOffset] = 0;
+        Request req;
+        req.fill = fill;
+        return core::run(make_engine(), 0x1234500, req);
+    };
+    // The function returns 1: it arrives in out[0].
+    reset(); out[0] = out[1] = 7; g_fake_return = 1; g_fake_return_value = 1;
+    o = run_asking();
+    CHECK(o.result == Result::Ok && g_seen_result_count == 1 && out[0] == 1 && out[1] == 7 && tls_is(4));
+    // It returns false (0): that is a result, not "nothing".
+    reset(); g_fake_return = 1; g_fake_return_value = 0;
+    o = run_asking();
+    CHECK(o.result == Result::Ok && out[0] == 0);
+    // It returns nothing: the marker stays.
+    reset(); g_fake_return = -1;
+    o = run_asking();
+    CHECK(o.result == Result::Ok && out[0] == kNoResult);
+    // More slots than the engine call can hold are clamped; no buffer means none are asked for.
+    reset(); want = 100; g_fake_return = 1; g_fake_return_value = 5;
+    o = run_asking();
+    CHECK(o.result == Result::Ok && g_seen_result_count == kMaxResults && out[0] == 5);
+    reset(); want = 1; use_out = false;
+    o = run_asking();
+    CHECK(o.result == Result::Ok && g_seen_result_count == 0);
+    // A fault in the call copies nothing and latches as before.
+    reset(); use_out = true; out[0] = 7; g_fault = Call;
+    o = run_asking();
+    CHECK(o.result == Result::CallFaulted && o.latch && out[0] == 7);
+    g_fault = None; g_fake_return = -1; want = 1; use_out = true;
+}
+
 void test_scope() {
     // Success: domain 2 and the lock held around the body, no thread entered, everything back after.
     reset();
@@ -910,6 +965,7 @@ int main() {
     test_selection();
     test_root_and_rejections();
     test_sequence();
+    test_results();
     if (g_failures) { std::printf("%d check(s) failed\n", g_failures); return 1; }
     std::printf("script_call tests passed\n");
     return 0;
