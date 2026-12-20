@@ -150,14 +150,19 @@ Agents merge their own PRs. Once you have opened a PR, you do not need the maint
    ```
 
    Merging publishes a release to users, so fill in `## What's new`, or put `[skip release]` in the title for docs-only and chore-only PRs.
-3. Wait for the checks, then merge. `main` is not protected and GitHub's auto-merge is off, so nothing stops a merge before the checks finish: you have to wait for the result yourself.
+3. Wait for the checks, then merge, in the same session and without being asked again. `main` is not protected and GitHub's auto-merge is off, so nothing stops a merge before the checks finish: you have to wait for the result yourself. The build takes several minutes. Don't end your turn by telling the user the checks are still running, and don't ask them to tell you when to merge: start the wait below as a **background** command, so you are woken when CI finishes, then merge.
 
    ```powershell
-   gh pr checks <number> --repo ferdaber/gta6master-vodka --watch --fail-fast
+   gh event listen --resource https://github.com/ferdaber/gta6master-vodka/pull/<number> --event com.github.pull_request.check_suite.status.changed.v1 --timeout 40m; gh pr checks <number> --repo ferdaber/gta6master-vodka
+   ```
+
+   When it wakes you, read the `gh pr checks` output. If "Windows x64 Release" is still pending (another suite finished first), start the same wait again. If it passed, merge:
+
+   ```powershell
    gh pr merge <number> --repo ferdaber/gta6master-vodka --squash
    ```
 
-   "Windows x64 Release" must pass; the two release jobs show as skipped on a PR. "No checks reported" means they have not started yet, not that they passed. Use `--merge` instead of `--squash` for upstream syncs.
+   Then do the cleanup in step 5 of "Start every change in a worktree". "Windows x64 Release" must pass; the two release jobs show as skipped on a PR. "No checks reported" means they have not started yet, not that they passed. Use `--merge` instead of `--squash` for upstream syncs.
 4. If a check fails, fix it on the branch and wait again. If `main` has moved and the PR conflicts, merge `origin/main` into the branch, rebuild, run the tests, push and wait for the new checks.
 
 Do not merge when a check fails, when the maintainer asked you to hold the PR, or when the PR is not yours. Never push to `main` directly.
