@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <string>
 
@@ -196,6 +197,83 @@ enum class Outcome : std::uint8_t {
     return "?";
 }
 
+// The two unlock buttons mirror the game's progression. Hashes are processed in this order.
+enum class Group : std::uint8_t {
+    RegistrationAndSelling,   // registration, selling, standard tracker
+    AdvancedTrackers,         // the same three, then the advanced tracker
+};
+struct GroupList {
+    std::size_t count{};
+    std::uint32_t hashes[kHashCount]{};
+};
+[[nodiscard]] constexpr GroupList group_list(Group group) noexcept {
+    GroupList out;
+    out.hashes[0] = kHashRegistration;
+    out.hashes[1] = kHashNoTracker;
+    out.hashes[2] = kHashStandard;
+    out.count = 3;
+    if (group == Group::AdvancedTrackers) out.hashes[out.count++] = kHashAdvanced;
+    return out;
+}
+
+// What one single-hash unlock ended in.
+enum class Step : std::uint8_t { Unlocked, AlreadyUnlocked, Refused, NotChanged, Faulted };
+
+struct GroupProgress {
+    std::size_t newly{};
+    std::size_t already{};
+    bool stopped{};
+    Step stop_step{Step::Unlocked};
+    std::uint32_t stop_hash{};
+    std::string reason;     // filled by the caller on a stop
+};
+// Records a step; returns true when the group goes on with the next hash.
+constexpr bool apply_step(GroupProgress& progress, std::uint32_t hash, Step step) {
+    switch (step) {
+    case Step::Unlocked: ++progress.newly; return true;
+    case Step::AlreadyUnlocked: ++progress.already; return true;
+    default:
+        progress.stopped = true;
+        progress.stop_step = step;
+        progress.stop_hash = hash;
+        return false;
+    }
+}
+[[nodiscard]] constexpr const char* describe(Step step) noexcept {
+    switch (step) {
+    case Step::Unlocked: return "unlocked";
+    case Step::AlreadyUnlocked: return "already unlocked";
+    case Step::Refused: return "refused";
+    case Step::NotChanged: return "not changed";
+    case Step::Faulted: return "faulted";
+    }
+    return "?";
+}
+// The outcome shown for the whole group.
+[[nodiscard]] constexpr Outcome group_outcome(const GroupProgress& progress) noexcept {
+    if (progress.stopped) {
+        switch (progress.stop_step) {
+        case Step::Faulted: return Outcome::Faulted;
+        case Step::NotChanged: return Outcome::NotChanged;
+        default: return Outcome::Refused;
+        }
+    }
+    return progress.newly > 0 ? Outcome::Unlocked : Outcome::AlreadyUnlocked;
+}
+[[nodiscard]] inline std::string summarize(const GroupProgress& progress, std::size_t total) {
+    char head[96];
+    std::snprintf(head, sizeof(head), "%zu newly unlocked, %zu already unlocked (of %zu)", progress.newly,
+                  progress.already, total);
+    std::string out = head;
+    if (progress.stopped) {
+        char hash[16];
+        std::snprintf(hash, sizeof(hash), "0x%08X", progress.stop_hash);
+        out += std::string("; stopped at ") + hash + " (" + describe(progress.stop_step) + ")";
+        if (!progress.reason.empty()) out += ": " + progress.reason;
+    }
+    return out;
+}
+
 struct Status {
     HashStatus hashes[kHashCount]{};
     Outcome outcome{Outcome::None};
@@ -207,7 +285,7 @@ struct Status {
 // Menu thread. Each queues one job on the game script thread; false when not accepted (game not
 // ready, a job is already pending, or for request_unlock: unknown hash or unlocks disabled).
 bool request_check();
-bool request_unlock(std::uint32_t hash);
+bool request_unlock_group(Group group);
 // Menu thread: a copy of the cached state.
 [[nodiscard]] Status status();
 [[nodiscard]] bool busy() noexcept;

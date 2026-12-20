@@ -163,9 +163,13 @@ void job_check() {
     set_outcome(Outcome::Checked, "read at " + std::to_string(GetTickCount64() / 1000) + " s (details in the log)");
 }
 
-void refuse(std::uint32_t hash, const std::string& why) {
+std::string g_reason;   // why the last single-hash unlock did not end in a change (script thread only)
+
+Step refuse(std::uint32_t hash, const std::string& why) {
     note("unlock " + hex8(hash) + ": refused: " + why);
     set_outcome(Outcome::Refused, hex8(hash) + ": " + why);
+    g_reason = why;
+    return Step::Refused;
 }
 
 // What happened inside the scope (filled there; logged afterwards).
@@ -178,7 +182,8 @@ struct BodyResult {
     std::uint8_t after{};
 };
 
-void job_unlock(std::uint32_t hash) {
+Step job_unlock(std::uint32_t hash) {
+    g_reason.clear();
     const std::size_t index = hash_index(hash);
     if (index >= kHashCount) return refuse(hash, "not one of the four Pay 'n' Spray hashes");
     if (g_faulted.load(std::memory_order_acquire))
@@ -201,7 +206,7 @@ void job_unlock(std::uint32_t hash) {
     if (decision == Decision::AlreadyUnlocked) {
         note("unlock " + hex8(hash) + ": already unlocked (flags " + hex2(before.flags) + "); nothing done.");
         set_outcome(Outcome::AlreadyUnlocked, hex8(hash) + ": already unlocked, flags " + hex2(before.flags));
-        return;
+        return Step::AlreadyUnlocked;
     }
     if (decision != Decision::Proceed) return refuse(hash, describe(decision));
     if (before.entry == 0) return refuse(hash, "the entry address is unknown");
@@ -270,7 +275,8 @@ void job_unlock(std::uint32_t hash) {
             "; unlocks are off for this session (the borrowed script thread was not returned).";
         note("unlock " + hex8(hash) + ": FAULT: " + line);
         set_outcome(Outcome::Faulted, hex8(hash) + ": " + line);
-        return;
+        g_reason = line;
+        return Step::Faulted;
     }
     if (result != script_call::Result::Ok)
         return refuse(hash, std::string("the script scope could not be entered: ") + script_call::describe(result) +
@@ -287,10 +293,30 @@ void job_unlock(std::uint32_t hash) {
     if (after.registered && after.flags_readable && earn_succeeded(after.flags)) {
         set_outcome(Outcome::Unlocked, hex8(hash) + ": unlocked, flags " + change);
         note("unlock " + hex8(hash) + ": success.");
+        return Step::Unlocked;
     } else {
         set_outcome(Outcome::NotChanged, hex8(hash) + ": Earn returned but flags are " + change);
         note("unlock " + hex8(hash) + ": NOT changed (re-read does not show both 0x02 and 0x04).");
+        g_reason = "Earn returned but the flags did not change";
+        return Step::NotChanged;
     }
+}
+
+// One queued job: the group's hashes in order, each through job_unlock; stops at the first failure.
+void job_unlock_group(Group group) {
+    const GroupList list = group_list(group);
+    GroupProgress progress;
+    for (std::size_t i = 0; i < list.count; ++i) {
+        const Step step = job_unlock(list.hashes[i]);
+        const bool go = apply_step(progress, list.hashes[i], step);
+        if (!go) {
+            progress.reason = g_reason;
+            break;
+        }
+    }
+    const std::string text = summarize(progress, list.count);
+    note("group unlock: " + text);
+    set_outcome(group_outcome(progress), text);
 }
 
 // Queues one job; only one may be pending or running.
@@ -323,9 +349,9 @@ bool request_check() {
     return queue_job("check", [] { job_check(); });
 }
 
-bool request_unlock(std::uint32_t hash) {
-    if (hash_index(hash) >= kHashCount || g_faulted.load(std::memory_order_acquire)) return false;
-    return queue_job("unlock", [hash] { job_unlock(hash); });
+bool request_unlock_group(Group group) {
+    if (g_faulted.load(std::memory_order_acquire)) return false;
+    return queue_job("unlock group", [group] { job_unlock_group(group); });
 }
 
 Status status() {

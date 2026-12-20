@@ -21,6 +21,35 @@ Decision decide(EntryView entry, std::uint8_t restricted = 0, std::uint32_t mode
 }  // namespace
 
 int main() {
+    // Groups: contents and order.
+    {
+        const auto basic = group_list(Group::RegistrationAndSelling);
+        CHECK(basic.count == 3);
+        CHECK(basic.hashes[0] == 0xC5148B35u && basic.hashes[1] == 0x9DEA54FBu && basic.hashes[2] == 0x9E77F306u);
+        const auto adv = group_list(Group::AdvancedTrackers);
+        CHECK(adv.count == 4);
+        CHECK(adv.hashes[0] == 0xC5148B35u && adv.hashes[1] == 0x9DEA54FBu && adv.hashes[2] == 0x9E77F306u &&
+              adv.hashes[3] == 0x74113C00u);
+    }
+    // Group progress: skip already unlocked, stop at the first failure.
+    {
+        GroupProgress p;
+        CHECK(apply_step(p, 1, Step::AlreadyUnlocked));
+        CHECK(apply_step(p, 2, Step::Unlocked));
+        CHECK(p.newly == 1 && p.already == 1 && !p.stopped);
+        CHECK(group_outcome(p) == Outcome::Unlocked);
+        CHECK(summarize(p, 3) == "1 newly unlocked, 1 already unlocked (of 3)");
+        CHECK(!apply_step(p, 0x9E77F306u, Step::NotChanged));
+        CHECK(p.stopped && p.stop_hash == 0x9E77F306u && group_outcome(p) == Outcome::NotChanged);
+        p.reason = "why";
+        CHECK(summarize(p, 3) == "1 newly unlocked, 1 already unlocked (of 3); stopped at 0x9E77F306 (not changed): why");
+        GroupProgress q;
+        CHECK(apply_step(q, 1, Step::AlreadyUnlocked));
+        CHECK(group_outcome(q) == Outcome::AlreadyUnlocked);
+        CHECK(!apply_step(q, 2, Step::Refused) && group_outcome(q) == Outcome::Refused);
+        GroupProgress r;
+        CHECK(!apply_step(r, 3, Step::Faulted) && group_outcome(r) == Outcome::Faulted);
+    }
     // The hash table.
     CHECK(kHashCount == 4);
     CHECK(hash_index(0xC5148B35u) == 0);

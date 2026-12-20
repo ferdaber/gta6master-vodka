@@ -3073,10 +3073,8 @@ private:
         flow_begin();
         if (flow_button(text(Text::PnsCheck), ready)) pns_unlocks::request_check();
         const bool unlock_ready = ready && !state.unlocks_disabled;
-        if (flow_button(text(Text::PnsUnlockRegistration), unlock_ready)) pns_unlocks::request_unlock(pns_unlocks::kHashRegistration);
-        if (flow_button(text(Text::PnsUnlockNoTracker), unlock_ready)) pns_unlocks::request_unlock(pns_unlocks::kHashNoTracker);
-        if (flow_button(text(Text::PnsUnlockStandard), unlock_ready)) pns_unlocks::request_unlock(pns_unlocks::kHashStandard);
-        if (flow_button(text(Text::PnsUnlockAdvanced), unlock_ready)) pns_unlocks::request_unlock(pns_unlocks::kHashAdvanced);
+        if (flow_button(text(Text::PnsUnlockGroupBasic), unlock_ready)) pns_unlocks::request_unlock_group(pns_unlocks::Group::RegistrationAndSelling);
+        if (flow_button(text(Text::PnsUnlockGroupAdvanced), unlock_ready)) pns_unlocks::request_unlock_group(pns_unlocks::Group::AdvancedTrackers);
     }
 
     void draw_progress_tab() {
