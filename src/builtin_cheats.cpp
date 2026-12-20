@@ -10,9 +10,11 @@
 
 #include <Windows.h>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <initializer_list>
 #include <string>
 
@@ -502,6 +504,20 @@ std::atomic<SlotCheat> g_slot_desired{SlotCheat::None};    // menu: the wanted c
 std::atomic<SlotCheat> g_slot_owned_view{SlotCheat::None}; // mirror of g_slot.owned for the menu
 std::atomic<SlotStatus> g_slot_status{SlotStatus::Idle};
 std::atomic<bool> g_slot_balls_waiting{};                  // Balls is waiting to go off
+std::atomic<bool> g_pair_desired{};  // menu: Vehicle Force beside Attack Force (only with g_slot_desired == AF)
+
+// The force pair (Attack Force and Vehicle Force together, defined further down).
+struct PairState {
+    bool owned{};    // the three Vehicle Force checks compare with AF (confirmed by a read)
+    bool touched{};  // pair_touched_after: something of the pair may be left; clean up, and gate AF/VF alone
+    std::uintptr_t program{};    // program and code base the pair wrote to (reload detection)
+    std::uintptr_t code_base{};
+    ULONGLONG unreadable_since{};  // track_code_unreadable
+    ULONGLONG next_attempt{};
+    ULONGLONG next_failure_log{};
+} g_pair;
+std::atomic<bool> g_pair_stuck{};  // menu: VF acts with AF and cannot be put back (pair_shown_stuck)
+bool pair_blocks(SlotCheat cheat) noexcept;
 
 constexpr ULONGLONG kSlotContextRefreshMs = 5000;
 constexpr ULONGLONG kSlotManagerLostGiveUpMs = 30000;
@@ -530,6 +546,7 @@ struct SlotState {
     ULONGLONG next_off_attempt{};
     ULONGLONG next_guard_log{};
     ULONGLONG next_idle_poll{};
+    ULONGLONG next_pair_wait_log{};
     bool calls_off_logged{};
     bool penalty_warned{};
 } g_slot;
@@ -613,9 +630,12 @@ void set_slot_owned(SlotCheat cheat) noexcept {
 }
 
 // Clears the wanted cheat only if it is still `cheat` (the menu may have chosen another meanwhile).
+// Vehicle Force beside Attack Force goes with it.
 void clear_desired_if(SlotCheat cheat) noexcept {
     auto expected = cheat;
-    g_slot_desired.compare_exchange_strong(expected, SlotCheat::None, std::memory_order_acq_rel);
+    if (g_slot_desired.compare_exchange_strong(expected, SlotCheat::None, std::memory_order_acq_rel) &&
+        cheat == SlotCheat::AttackForce)
+        g_pair_desired.store(false, std::memory_order_release);
 }
 
 bool keep_saving_on() noexcept {
@@ -1202,6 +1222,15 @@ void tick_slot() {
                 g_slot_status.store(SlotStatus::Idle, std::memory_order_release);
                 return;
             }
+            if (pair_blocks(owned)) {
+                // The Vehicle Force checks may still compare with AF: Attack Force alone waits for them.
+                if (now >= g_slot.next_pair_wait_log) {
+                    g_slot.next_pair_wait_log = now + 30000;
+                    note(std::string("slot cheats: ") + slot_cheat_name(owned) +
+                         " waits to be switched on again until the Vehicle Force checks are put back.");
+                }
+                return;
+            }
             note(std::string("slot cheats: the game resumed cheats (") + slot_state_text(s) + "); switching " +
                  slot_cheat_name(owned) + " on again.");
             // The game's suspend switched it off; it is not ours until the on round writes the slot again.
@@ -1289,6 +1318,15 @@ void tick_slot() {
     }
     if (g_slot.owned == SlotCheat::None && desired != SlotCheat::None) {
         if (!current_ped().IsValid()) return;  // switched on once the player exists
+        if (pair_blocks(desired)) {
+            // The Vehicle Force checks may still compare with AF (tick_pair puts them back first).
+            if (now >= g_slot.next_pair_wait_log) {
+                g_slot.next_pair_wait_log = now + 30000;
+                note(std::string("slot cheats: ") + slot_cheat_name(desired) +
+                     " waits until the Vehicle Force checks are put back.");
+            }
+            return;
+        }
         slot_switch_on(desired, false);
     }
 }
@@ -1337,6 +1375,1102 @@ void shutdown_slot() {
     g_slot = {};
     g_slot_status.store(SlotStatus::Idle, std::memory_order_release);
     g_slot_balls_waiting.store(false, std::memory_order_release);
+}
+
+// ---- Exploding Bottles beside the other three (the +76 patch) -------------------------------------
+// The check in f_0675fb is changed to read manager VM +76 instead of the slot, and the trainer writes
+// the Bottles ID to +76. Every write (the code byte and +76) happens inside one locked round
+// (script_call::invoke_scope: domain, VM lock), after the same checks are repeated there. Script
+// thread only, except the atomics.
+enum class BottlesMode : std::uint8_t { Stack, Fallback };
+std::atomic<BottlesMode> g_bottles_mode{BottlesMode::Stack};
+std::atomic<bool> g_bottles_desired{};  // menu: Bottles wanted beside the others (Stack mode only)
+std::atomic<bool> g_bottles_stuck{};    // menu: on and cannot be switched off (bottles_shown_stuck)
+bool g_code_writes_allowed = true;       // false for the session after a failed protection restore
+
+constexpr ULONGLONG kBottlesRetryMs = 2000;
+
+struct BottlesState {
+    bool owned{};            // wanted and in place: the byte reads +76 and +76 is managed by us
+    bool touched{};          // we may have left the byte patched or our ID in +76: clean up when off
+    bool suspended{};        // the last look found the game's suspension (for the log)
+    ULONGLONG next_attempt{};
+    ULONGLONG lost_since{};
+    bool failure_logged{};
+    ULONGLONG next_failure_log{};
+    ULONGLONG unreadable_since{};  // track_code_unreadable
+} g_bottles;
+
+
+// One look at the manager, the statics and the code around the check. Guarded reads only.
+struct BottlesLook {
+    StackInput in{};
+    std::uintptr_t object{};
+    std::uintptr_t program{};
+    std::uintptr_t code_base{};
+    std::uintptr_t window_address{};
+    std::uintptr_t byte_address{};
+};
+
+BottlesLook look_bottles(std::uintptr_t context, bool wanted, bool first_on) noexcept {
+    BottlesLook l;
+    l.in.wanted = wanted;
+    l.in.first_on = first_on;
+    l.in.code_writes_allowed = g_code_writes_allowed;
+    cheat_features::Manager manager;
+    const char* why = nullptr;
+    l.in.manager_valid = cheat_features::revalidate_manager(manager, why) &&
+        mem_read(manager.object + kManagerBottlesFieldOffset, l.in.field);
+    if (l.in.manager_valid) {
+        l.object = manager.object;
+        l.program = manager.program;
+        l.in.flags = manager.flags;
+    }
+    const auto statics = resolve_cheat_statics(ProcessReader{}, context, l.in.manager_valid ? manager.program : 0);
+    l.in.statics_ok = statics.ok && mem_read(statics.address(kStaticSuspended), l.in.static_suspended);
+    // Without a manager (it was lost, or the trainer is closing) the program comes from the statics.
+    if (!l.program && statics.ok) l.program = statics.program;
+    std::uint64_t base = 0;
+    l.in.code_read = l.program >= 0x10000 &&
+        mem_read(l.program + script_context::kProgramHashOffset, l.in.program_hash) &&
+        mem_read(l.program + kProgramCodeOffset, base) && base >= 0x10000 &&
+        mem_read(l.program + kProgramCodeSizeOffset, l.in.code_size);
+    if (l.in.code_read) {
+        l.code_base = static_cast<std::uintptr_t>(base);
+        l.window_address = l.code_base + kBottlesWindowOffset;
+        l.byte_address = l.code_base + kBottlesPatchOffset;
+        // Only read inside the program's own code.
+        l.in.code_read = l.in.code_size >= kBottlesWindowOffset + kBottlesWindow.size() &&
+            mem_read(l.window_address, l.in.window);
+    }
+    return l;
+}
+
+const char* protect_name(std::uint32_t protect) noexcept {
+    switch (protect & 0xFFu) {
+    case kPageNoAccess: return "PAGE_NOACCESS";
+    case kPageReadOnly: return "PAGE_READONLY";
+    case kPageReadWrite: return "PAGE_READWRITE";
+    case kPageWriteCopy: return "PAGE_WRITECOPY";
+    case kPageExecute: return "PAGE_EXECUTE";
+    case kPageExecuteRead: return "PAGE_EXECUTE_READ";
+    case kPageExecuteReadWrite: return "PAGE_EXECUTE_READWRITE";
+    case kPageExecuteWriteCopy: return "PAGE_EXECUTE_WRITECOPY";
+    default: return "other";
+    }
+}
+
+// A write of `size` bytes with a fault guard (no C++ objects here, so __try is allowed).
+bool guarded_write_bytes(std::uintptr_t address, const std::uint8_t* value, std::size_t size) noexcept {
+#if defined(_MSC_VER)
+    __try {
+        for (std::size_t i = 0; i < size; ++i) reinterpret_cast<volatile std::uint8_t*>(address)[i] = value[i];
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+#else
+    SIZE_T written = 0;
+    return WriteProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(address), value, size, &written) &&
+        written == size;
+#endif
+}
+
+// A guarded copy (game_memory), cheap enough for every tick.
+bool mem_read_bytes(std::uintptr_t address, std::uint8_t* out, std::size_t size) noexcept {
+    return address >= 0x10000 && game_memory::read(address, out, size);
+}
+
+// Writes loaded script code (1 to 8 bytes). The page protection of the first and the last byte is
+// queried first: writable pages are written directly; read-only ones are made writable for the
+// write and their protection restored and checked right after; pages that differ, or anything
+// else, are refused. `expected` is read again just before the write.
+struct CodeByteWrite {
+    bool wrote{};
+    std::uint32_t state{};
+    std::uint32_t protect_before{};
+    bool changed{};
+    std::uint32_t protect_temporary{};
+    bool restored{};
+    std::uint32_t protect_after{};
+    bool after_read{};
+    std::uint8_t after{};  // the first byte after the write
+    const char* failure{};
+};
+CodeByteWrite write_code(std::uintptr_t address, const std::uint8_t* expected, const std::uint8_t* value,
+                         std::size_t size) noexcept {
+    CodeByteWrite w;
+    if (size == 0 || size > 8) {
+        w.failure = "bad size";
+        return w;
+    }
+    MEMORY_BASIC_INFORMATION mbi{}, last{};
+    if (!VirtualQuery(reinterpret_cast<const void*>(address), &mbi, sizeof(mbi)) ||
+        !VirtualQuery(reinterpret_cast<const void*>(address + size - 1), &last, sizeof(last))) {
+        w.failure = "VirtualQuery failed";
+        return w;
+    }
+    w.state = mbi.State;
+    w.protect_before = mbi.Protect;
+    const auto plan = code_protect_plan(mbi.State, mbi.Protect);
+    if (plan.plan == ProtectPlan::Refuse || last.State != mbi.State || last.Protect != mbi.Protect) {
+        w.failure = "the page is not committed, or its protection does not allow the write";
+        return w;
+    }
+    std::uint8_t current[8]{};
+    if (!mem_read_bytes(address, current, size) || std::memcmp(current, expected, size) != 0) {
+        w.failure = "the bytes changed before the write";
+        return w;
+    }
+    DWORD old = 0;
+    if (plan.plan == ProtectPlan::Change) {
+        w.protect_temporary = plan.temporary;
+        if (!VirtualProtect(reinterpret_cast<void*>(address), size, plan.temporary, &old)) {
+            w.failure = "VirtualProtect (make writable) failed";
+            return w;
+        }
+        w.changed = true;
+    }
+    w.wrote = guarded_write_bytes(address, value, size);
+    if (w.changed) {
+        DWORD ignored = 0;
+        MEMORY_BASIC_INFORMATION back{}, back_last{};
+        w.restored = VirtualProtect(reinterpret_cast<void*>(address), size, old, &ignored) &&
+            VirtualQuery(reinterpret_cast<const void*>(address), &back, sizeof(back)) && back.Protect == old &&
+            VirtualQuery(reinterpret_cast<const void*>(address + size - 1), &back_last, sizeof(back_last)) &&
+            back_last.Protect == old;
+        w.protect_after = back.Protect;
+    } else {
+        w.restored = true;
+        w.protect_after = mbi.Protect;
+    }
+    w.after_read = mem_read(address, w.after);
+    if (!w.wrote && !w.failure) w.failure = "the write faulted";
+    return w;
+}
+CodeByteWrite write_code_byte(std::uintptr_t address, std::uint8_t expected, std::uint8_t value) noexcept {
+    return write_code(address, &expected, &value, 1);
+}
+
+// One locked round: looks again inside the lock, plans, and writes.
+struct BottlesRound {
+    bool wanted{};
+    bool first_on{};
+    std::uintptr_t context{};
+    // Results.
+    BottlesLook look{};
+    StackPlan plan{};
+    bool ran{};
+    CodeByteWrite code{};
+    bool code_attempted{};
+    bool field_written{};
+    bool field_rolled_back{};
+    bool field_after_read{};
+    std::uint32_t field_after{};
+    bool byte_after_read{};
+    std::uint8_t byte_after{};
+};
+
+script_call::Result run_bottles_round(BottlesRound& r, const char* caller) noexcept {
+    auto body = [&r]() noexcept -> bool {
+        r.ran = true;
+        r.look = look_bottles(r.context, r.wanted, r.first_on);
+        r.plan = plan_stack_round(r.look.in);
+        const auto& l = r.look;
+        const auto field_address = l.object + kManagerBottlesFieldOffset;
+        auto write_field = [&](std::uint32_t value) noexcept {
+            return l.object && mem_write(field_address, value);
+        };
+        auto write_byte = [&]() noexcept {
+            r.code_attempted = true;
+            const bool apply = r.plan.patch == PatchStep::Apply;
+            r.code = write_code_byte(l.byte_address, apply ? kBottlesByteOriginal : kBottlesBytePatched,
+                                     apply ? kBottlesBytePatched : kBottlesByteOriginal);
+            return r.code.wrote;
+        };
+        if (r.plan.refusal == StackRefusal::None || !r.wanted) {
+            if (r.wanted) {
+                // On: +76 first (harmless while the check still reads the slot), then the byte. If the
+                // byte cannot be written, +76 goes back to 0.
+                if (r.plan.write_field) r.field_written = write_field(r.plan.field_value);
+                if (r.plan.patch == PatchStep::Apply && !write_byte() && r.field_written &&
+                    r.plan.field_value != 0)
+                    r.field_rolled_back = write_field(0u);
+            } else {
+                // Off: the byte first, then +76.
+                if (r.plan.patch == PatchStep::Restore) write_byte();
+                if (r.plan.write_field) r.field_written = write_field(0u);
+            }
+        }
+        if (l.object) r.field_after_read = mem_read(field_address, r.field_after);
+        if (l.byte_address) r.byte_after_read = mem_read(l.byte_address, r.byte_after);
+        return true;
+    };
+    return script_call::invoke_scope(caller, body);
+}
+
+std::string byte_hex(std::uint8_t value) {
+    char text[8];
+    std::snprintf(text, sizeof(text), "%02X", value);
+    return text;
+}
+
+std::string bottles_round_text(const BottlesRound& r, script_call::Result result) {
+    const auto& l = r.look;
+    const auto i = kBottlesWindowPatchIndex;
+    std::string text = "manager=" + hex(l.object) + " flags " + hex(l.in.flags) + " program=" + hex(l.program) +
+        " code=" + hex(l.code_base) + " check at " + hex(l.code_base ? l.code_base + kBottlesCheckOffset : 0) + " bytes " +
+        (l.in.code_read ? byte_hex(l.in.window[i - 2]) + " " + byte_hex(l.in.window[i - 1]) + " " + byte_hex(l.in.window[i])
+                        : std::string("unread")) +
+        " -> " + (r.byte_after_read ? "?? ?? " + byte_hex(r.byte_after) : std::string("unread")) + ", +76 " +
+        (l.in.manager_valid ? hex(l.in.field) : std::string("unread")) + " -> " +
+        (r.field_after_read ? hex(r.field_after) : std::string("unread")) + (r.plan.suspended ? ", suspended by the game" : "");
+    if (r.code_attempted) {
+        text += std::string(", protection ") + protect_name(r.code.protect_before) + " (" + hex(r.code.protect_before) + ")";
+        if (r.code.changed)
+            text += std::string(" changed to ") + protect_name(r.code.protect_temporary) + " for the write, " +
+                (r.code.restored ? "restored to " : "NOT restored, now ") + protect_name(r.code.protect_after);
+        else
+            text += " (written directly)";
+        if (r.code.failure) text += std::string(", byte write failed: ") + r.code.failure;
+    }
+    if (r.field_rolled_back) text += ", +76 put back to 0 because the byte was not written";
+    if (r.plan.refusal != StackRefusal::None) text += std::string(", refused: ") + describe(r.plan.refusal);
+    text += std::string(", result=") + script_call::describe(result);
+    return text;
+}
+
+BottlesEvidence round_evidence(const BottlesRound& r) noexcept {
+    return {r.plan.code_ok, r.byte_after_read, r.byte_after, r.look.in.manager_valid && r.field_after_read, r.field_after};
+}
+BottlesEvidence look_evidence(const BottlesLook& l) noexcept {
+    return {plan_stack_round(l.in).code_ok, l.in.code_read, l.in.window[kBottlesWindowPatchIndex], l.in.manager_valid,
+            l.in.field};
+}
+
+// A protection we changed and could not restore: warn, and no code write for the rest of the session.
+void check_protection_restore(const BottlesRound& r) {
+    if (!r.code_attempted || !r.code.changed || r.code.restored) return;
+    g_code_writes_allowed = false;
+    note(std::string("slot cheats: WARNING: the page protection at ") + hex(r.look.byte_address) + " could not be restored to " +
+         protect_name(r.code.protect_before) + " (now " + protect_name(r.code.protect_after) +
+         "); no more code writes this session.");
+    game_features::report_status(Text::GameCheatFailed);
+}
+
+// The round reached the state it planned. On: byte 79 and +76 equal to the target. Off: a read
+// confirms the effect is off (bottles_off_done).
+bool bottles_round_done(const BottlesRound& r) noexcept {
+    if (!r.ran) return false;
+    const bool protection_ok = !r.code_attempted || !r.code.changed || r.code.restored;
+    if (r.wanted) {
+        return protection_ok && r.plan.refusal == StackRefusal::None && r.byte_after_read &&
+            r.byte_after == kBottlesBytePatched && r.field_after_read && r.field_after == r.plan.field_value;
+    }
+    return bottles_off_done(round_evidence(r), r.code_attempted && r.code.changed, r.code_attempted && r.code.restored);
+}
+
+// Unreadable code inside the lock is retried for 30 s before it counts as permanent (a script
+// reload may be in progress). Returns true when the caller should simply retry later.
+bool bottles_unreadable_retry(const BottlesRound& r, StackRefusal refusal) {
+    const auto now = GetTickCount64();
+    g_bottles.unreadable_since = track_code_unreadable(g_bottles.unreadable_since, !r.ran || r.look.in.code_read, now);
+    if (refusal != StackRefusal::CodeUnreadable || code_unreadable_long(g_bottles.unreadable_since, now)) return false;
+    if (now >= g_bottles.next_failure_log) {
+        g_bottles.next_failure_log = now + 30000;
+        note("slot cheats: Exploding Bottles: the code could not be read (a script reload?); retried, and given up after 30 s.");
+    }
+    return true;
+}
+
+bool other_slot_cheat_on() noexcept {
+    return g_slot.owned != SlotCheat::None || g_slot_desired.load(std::memory_order_acquire) != SlotCheat::None;
+}
+
+// Bottles wanted while the patch is refused: today's single-slot behaviour. When none of the
+// other three is wanted or on, Bottles goes straight into the slot path; otherwise it is unticked
+// and the user is told, so ticking it again switches to it alone.
+void bottles_to_slot(const char* why) {
+    auto expected = SlotCheat::None;
+    if (g_slot.owned == SlotCheat::None &&
+        g_slot_desired.compare_exchange_strong(expected, SlotCheat::ExplodingBottles, std::memory_order_acq_rel)) {
+        note(std::string("slot cheats: Exploding Bottles uses the single slot instead (") + why + ").");
+        return;
+    }
+    note(std::string("slot cheats: Exploding Bottles unticked: it cannot run beside ") +
+         slot_cheat_name(expected != SlotCheat::None ? expected : g_slot.owned) + " (" + why +
+         "). Ticking it again switches to it alone.");
+    game_features::report_status(Text::BottlesStackRefused);
+}
+
+void bottles_fallback(StackRefusal refusal) {
+    g_bottles_mode.store(BottlesMode::Fallback, std::memory_order_release);
+    note(std::string("slot cheats: Exploding Bottles beside the others is OFF for this session: ") + describe(refusal) +
+         ". From now on it shares the slot with the other three, as before.");
+}
+
+// Refuses switching Bottles on (beside the others) for a reason that may pass.
+void bottles_refuse(const std::string& why, Text status) {
+    note("slot cheats: refused to switch on Exploding Bottles (beside the others): " + why + ".");
+    g_bottles_desired.store(false, std::memory_order_release);
+    game_features::report_status(status);
+}
+
+// Off (or close): one round that puts the byte back and clears +76. Returns true once a read
+// confirms the effect is off. `allow_scan` false (the close) uses only the cached manager.
+bool bottles_clean_up(const char* why, bool allow_scan) {
+    const auto now = GetTickCount64();
+    const bool log_failure = now >= g_bottles.next_failure_log;
+    if (!script_call::usable()) {
+        if (log_failure) {
+            g_bottles.next_failure_log = now + 30000;
+            note(std::string("slot cheats: Exploding Bottles (") + why +
+                 "): cannot put the byte back or clear +76, script_call is unavailable or latched off.");
+        }
+        return false;
+    }
+    if (allow_scan) {
+        // Refresh the cached manager outside the lock (it may have moved); the round revalidates it.
+        cheat_features::Manager manager;
+        const char* why_manager = nullptr;
+        cheat_features::locate_manager(manager, why_manager, false);
+    }
+    BottlesRound r;
+    r.wanted = false;
+    r.context = slot_context(true);
+    const auto result = run_bottles_round(r, "Slot cheats (Bottles off)");
+    check_protection_restore(r);
+    const bool done = result == script_call::Result::Ok && bottles_round_done(r);
+    if (done || log_failure) {
+        if (!done) g_bottles.next_failure_log = now + 30000;
+        note(std::string("slot cheats: Exploding Bottles off (") + why + "): " + bottles_round_text(r, result) +
+             (!r.look.in.manager_valid ? "; the cheat manager could not be validated, the byte was handled through the program" : "") +
+             (done ? (r.byte_after_read && r.byte_after == kBottlesBytePatched
+                          ? "; +76 no longer holds our ID, but the byte still reads 79 (the game's own Bottles combination "
+                            "will not work until the story scripts are reloaded)."
+                          : "; confirmed off.")
+                   : "; NOT confirmed off, retried later."));
+    }
+    if (done) {
+        const bool was_owned = g_bottles.owned;
+        g_bottles = {};
+        g_bottles_stuck.store(false, std::memory_order_release);
+        if (was_owned) game_features::report_status(Text::SlotCheatOff);
+    }
+    return done;
+}
+
+// A permanent refusal found inside a locked round.
+void bottles_permanent(StackRefusal refusal) {
+    g_bottles_desired.store(false, std::memory_order_release);
+    g_bottles.owned = false;
+    bottles_fallback(refusal);
+    bottles_clean_up("the patch was refused", true);
+    switch (bottles_fallback_action(refusal, true, other_slot_cheat_on())) {
+    case FallbackAction::ToSlot:
+        bottles_to_slot(describe(refusal));  // moves Bottles to the slot (or unticks if one was ticked meanwhile)
+        break;
+    case FallbackAction::Untick:
+        note(std::string("slot cheats: Exploding Bottles unticked: it cannot run beside ") +
+             slot_cheat_name(g_slot.owned != SlotCheat::None ? g_slot.owned : g_slot_desired.load(std::memory_order_acquire)) +
+             " (" + describe(refusal) + "). Ticking it again switches to it alone.");
+        game_features::report_status(Text::BottlesStackRefused);
+        break;
+    default:
+        break;
+    }
+}
+
+// Switching on: the same checks as the slot cheats, the activation round if needed, then one round.
+// Permanent refusals are only acted on when the locked round finds them too.
+void bottles_switch_on() {
+    if (!script_call::usable()) {
+        bottles_refuse(script_call::suspect() ? "script_call is latched off after an earlier failure"
+                                              : "script_call was not found at startup",
+                       Text::GameCheatUnavailable);
+        return;
+    }
+    const auto context = slot_context(true);
+    if (!context) {
+        bottles_refuse("no running script context runs both c3607fd5 and 17ca1d94", Text::GameCheatFailed);
+        return;
+    }
+    cheat_features::Manager manager;
+    const char* why = nullptr;
+    if (!cheat_features::locate_manager(manager, why, true)) {
+        bottles_refuse(std::string("manager: ") + (why ? why : "unknown"), Text::GameCheatNoManager);
+        return;
+    }
+    auto pre = plan_stack_round(look_bottles(context, true, true).in);
+    if (pre.refusal == StackRefusal::Inactive) {
+        std::uint32_t slot = 0;
+        if (!mem_read(manager.object + kManagerSlotOffset, slot) || slot != 0) {
+            // f_0975a2(true) zeroes the slot: never with a cheat in it.
+            bottles_refuse("the cheat system is not active and the slot is not empty (" + hex(slot) + ")", Text::GameCheatFailed);
+            return;
+        }
+        std::uint32_t flags_after = 0;
+        bool flags_read = false;
+        const auto result = run_slot_activation(context, flags_after, flags_read);
+        if (result != script_call::Result::Ok || !flags_read || !cheat_system_active(flags_after)) {
+            bottles_refuse(std::string("the cheat system could not be activated (f_0975a2: ") + script_call::describe(result) +
+                           ", flags after " + (flags_read ? hex(flags_after) : std::string("?")) + ")",
+                           Text::GameCheatFailed);
+            return;
+        }
+        note("slot cheats: cheat system activated for Exploding Bottles, flags " + hex(manager.flags) + " -> " +
+             hex(flags_after) + ".");
+        pre = plan_stack_round(look_bottles(context, true, true).in);
+    }
+    if (pre.refusal != StackRefusal::None && !stack_refusal_permanent(pre.refusal)) {
+        bottles_refuse(describe(pre.refusal), pre.refusal == StackRefusal::Suspended ? Text::SlotCheatSuspendedTryLater
+                                              : pre.refusal == StackRefusal::NoManager ? Text::GameCheatNoManager
+                                                                                       : Text::GameCheatFailed);
+        return;
+    }
+    if (pre.refusal != StackRefusal::None)
+        note(std::string("slot cheats: Exploding Bottles: ") + describe(pre.refusal) + " (read outside the lock); checking again inside it.");
+    BottlesRound r;
+    r.wanted = true;
+    r.first_on = true;
+    r.context = context;
+    g_bottles.touched = true;  // from here on the close puts things back
+    const auto result = run_bottles_round(r, "Slot cheats (Bottles on)");
+    check_protection_restore(r);
+    const bool done = result == script_call::Result::Ok && bottles_round_done(r);
+    note(std::string("slot cheats: on Exploding Bottles beside the others: ") + bottles_round_text(r, result) +
+         (done ? "; the check reads +76, which holds the Bottles ID." : "; NOT on."));
+    if (done) {
+        g_bottles.owned = true;
+        g_bottles.suspended = r.plan.suspended;
+        g_bottles.lost_since = 0;
+        g_bottles.failure_logged = false;
+        game_features::report_status(Text::SlotCheatOn);
+        return;
+    }
+    auto refusal = r.ran ? r.plan.refusal : StackRefusal::None;
+    if (refusal == StackRefusal::None && r.code_attempted && !r.code.wrote) refusal = StackRefusal::SiteForeign;
+    if (refusal == StackRefusal::None && !g_code_writes_allowed) refusal = StackRefusal::CodeWritesOff;
+    if (bottles_unreadable_retry(r, refusal)) return;  // still wanted: tick_bottles tries again
+    if (bottles_fallback_action(refusal, true, other_slot_cheat_on()) != FallbackAction::None) {
+        if (r.code_attempted && !r.code.wrote)
+            note(std::string("slot cheats: the Bottles check could not be written (") + (r.code.failure ? r.code.failure : "?") + ").");
+        bottles_permanent(refusal);
+        return;
+    }
+    g_bottles_desired.store(false, std::memory_order_release);
+    bottles_clean_up("the switch on did not complete", true);
+    game_features::report_status(Text::GameCheatFailed);
+}
+
+// Keeps the menu honest while Bottles is off but its cleanup cannot run: a plain guarded look.
+void update_stuck(std::uintptr_t context) noexcept {
+    const auto look = look_bottles(context, false, false);
+    const bool possible = bottles_cleanup_possible(script_call::usable(), g_code_writes_allowed, look.in.manager_valid);
+    const bool stuck = bottles_shown_stuck(look_evidence(look), possible);
+    if (stuck != g_bottles_stuck.exchange(stuck, std::memory_order_acq_rel))
+        note(stuck ? "slot cheats: Exploding Bottles is still on and cannot be switched off now (script_call unavailable); "
+                     "it stays on until the game reloads its story scripts (load a save)."
+                   : "slot cheats: Exploding Bottles is no longer known to be on.");
+}
+
+void tick_bottles() {
+    const auto now = GetTickCount64();
+    if (g_bottles_mode.load(std::memory_order_acquire) == BottlesMode::Fallback &&
+        g_bottles_desired.exchange(false, std::memory_order_acq_rel))
+        bottles_to_slot("the patch was refused earlier in this session");
+    const bool wanted = g_bottles_desired.load(std::memory_order_acquire);
+    if (!wanted && !g_bottles.touched) return;
+    if (now < g_bottles.next_attempt) return;
+
+    if (!wanted) {
+        if (!bottles_clean_up("switched off by the user", true)) {
+            g_bottles.next_attempt = now + kBottlesRetryMs;
+            update_stuck(slot_context(false));
+        }
+        return;
+    }
+    g_bottles_stuck.store(false, std::memory_order_release);  // wanted: the box is ticked anyway
+    if (!g_bottles.owned) {
+        if (!current_ped().IsValid()) return;  // switched on once the player exists
+        bottles_switch_on();
+        if (!g_bottles.owned) g_bottles.next_attempt = now + kBottlesRetryMs;
+        return;
+    }
+
+    // Ours: plain guarded reads first; a round only when something has to change or looks wrong.
+    const auto context = slot_context(false);
+    const auto look = look_bottles(context, true, false);
+    if (!look.in.manager_valid) {
+        if (!g_bottles.lost_since) {
+            g_bottles.lost_since = now;
+            note("slot cheats: the cheat manager could not be validated while Exploding Bottles is on; looking for it again.");
+        }
+        cheat_features::Manager manager;
+        const char* why = nullptr;
+        if (!cheat_features::locate_manager(manager, why, false)) {
+            g_bottles.next_attempt = now + kBottlesRetryMs;
+            if (now - g_bottles.lost_since >= kSlotManagerLostGiveUpMs) {
+                note("slot cheats: Exploding Bottles switched off: the cheat manager was not found for 30 s.");
+                g_bottles_desired.store(false, std::memory_order_release);
+                g_bottles.owned = false;  // `touched` stays: the byte is put back when the program can be checked
+            }
+        }
+        return;
+    }
+    g_bottles.lost_since = 0;
+    if (!cheat_system_active(look.in.flags)) {
+        note("slot cheats: the cheat system is no longer active (flags " + hex(look.in.flags) +
+             "); Exploding Bottles is switched off.");
+        g_bottles_desired.store(false, std::memory_order_release);
+        g_bottles.owned = false;
+        bottles_clean_up("the cheat system was switched off", true);
+        return;
+    }
+    const auto plan = plan_stack_round(look.in);
+    if (plan.suspended != g_bottles.suspended) {
+        g_bottles.suspended = plan.suspended;
+        note(std::string("slot cheats: ") + (plan.suspended ? "the game suspended cheats" : "the game resumed cheats") +
+             " while Exploding Bottles is on (flags " + hex(look.in.flags) + ", static 0x220=" +
+             (look.in.statics_ok ? std::to_string(look.in.static_suspended) : std::string("unresolved")) + ", +76 " +
+             hex(look.in.field) + "); +76 is " + (plan.suspended ? "cleared until the suspension ends." : "set again."));
+    }
+    if (plan.refusal == StackRefusal::None && !plan.writes()) return;
+    if (bottles_fallback_action(plan.refusal, false, other_slot_cheat_on()) == FallbackAction::RecheckLocked)
+        note(std::string("slot cheats: Exploding Bottles: ") + describe(plan.refusal) +
+             " (read outside the lock); checking again inside it.");
+    if (!script_call::usable()) {
+        if (!g_bottles.failure_logged) {
+            g_bottles.failure_logged = true;
+            note("slot cheats: Exploding Bottles needs a change (" + std::string(plan.patch == PatchStep::Apply ? "byte reads ED again" : "+76") +
+                 ") but script_call is unavailable or latched off.");
+        }
+        g_bottles.next_attempt = now + kBottlesRetryMs;
+        return;
+    }
+    // A change: the program was reloaded (byte ED again), the manager was replaced (+76 is 0), the
+    // suspension started or ended, or the outside look found a refusal to check again.
+    BottlesRound r;
+    r.wanted = true;
+    r.context = slot_context(true);
+    const auto result = run_bottles_round(r, "Slot cheats (Bottles keep)");
+    check_protection_restore(r);
+    const bool done = result == script_call::Result::Ok && bottles_round_done(r);
+    note(std::string("slot cheats: Exploding Bottles kept in place: ") + bottles_round_text(r, result) + (done ? "." : "; NOT done, retried."));
+    if (done) return;
+    g_bottles.next_attempt = now + kBottlesRetryMs;
+    auto refusal = r.ran ? r.plan.refusal : StackRefusal::None;
+    if (refusal == StackRefusal::None && r.code_attempted && !r.code.wrote) refusal = StackRefusal::SiteForeign;
+    if (refusal == StackRefusal::None && !g_code_writes_allowed) refusal = StackRefusal::CodeWritesOff;
+    if (bottles_unreadable_retry(r, refusal)) return;
+    if (bottles_fallback_action(refusal, true, other_slot_cheat_on()) != FallbackAction::None) {
+        note(std::string("slot cheats: Exploding Bottles can no longer run beside the others: ") + describe(refusal) + ".");
+        bottles_permanent(refusal);
+    }
+}
+
+void shutdown_bottles() {
+    g_bottles_desired.store(false, std::memory_order_release);
+    if (!g_bottles.touched) return;
+    note("slot cheats: trainer closing with Exploding Bottles " + std::string(g_bottles.owned ? "on" : "off") +
+         " beside the others; putting the byte back and clearing +76 (cached manager only, no heap scan).");
+    g_bottles.next_failure_log = 0;  // always log the close
+    if (!bottles_clean_up("trainer closing", false))
+        note("slot cheats: WARNING: Exploding Bottles could not be cleaned up at close; the Bottles check may still read +76 "
+             "until the game reloads its story scripts (load a save). No save penalty: neither the slot nor static 0x224 is involved.");
+    g_bottles = {};
+    g_bottles_stuck.store(false, std::memory_order_release);
+}
+
+// ---- Attack Force and Vehicle Force together (the force pair) ---------------------------------------
+// Attack Force holds the slot the normal way; the three Vehicle Force checks are patched to compare
+// the slot with the AF ID (report section 9). Every write (the code and +180) happens inside one
+// locked round (script_call::invoke_scope) after the same checks are repeated there. Script thread
+// only, except the atomics.
+enum class PairMode : std::uint8_t { Stack, Fallback };
+std::atomic<PairMode> g_pair_mode{PairMode::Stack};
+
+constexpr ULONGLONG kPairRetryMs = 2000;
+
+// One look at the manager, the statics and the code around the three checks. Guarded reads only.
+struct PairLook {
+    PairInput in{};
+    std::uintptr_t object{};
+    std::uintptr_t program{};
+    std::uintptr_t code_base{};
+    bool operands_read{};
+    std::array<ForceOperand, kForceSiteCount> operands{ForceOperand::Other, ForceOperand::Other, ForceOperand::Other};
+};
+
+PairLook look_pair(std::uintptr_t context, bool wanted, bool full) noexcept {
+    PairLook l;
+    l.in.wanted = wanted;
+    l.in.code_writes_allowed = g_code_writes_allowed;
+    cheat_features::Manager manager;
+    const char* why = nullptr;
+    l.in.manager_valid = cheat_features::revalidate_manager(manager, why) &&
+        mem_read(manager.object + kManagerSlotOffset, l.in.slot);
+    if (l.in.manager_valid) {
+        l.object = manager.object;
+        l.program = manager.program;
+        l.in.flags = manager.flags;
+        std::array<std::uint8_t, kManagerVehicleSize> vehicle{};
+        l.in.vehicle_read = mem_read(manager.object + kManagerVehicleOffset, vehicle);
+        for (const auto b : vehicle) l.in.vehicle_set = l.in.vehicle_set || b != 0;
+    }
+    const auto statics = resolve_cheat_statics(ProcessReader{}, context, l.in.manager_valid ? manager.program : 0);
+    l.in.statics_ok = statics.ok && mem_read(statics.address(kStaticSuspended), l.in.static_suspended);
+    // Without a manager (it was lost, or the trainer is closing) the program comes from the statics.
+    if (!l.program && statics.ok) l.program = statics.program;
+    std::uint64_t base = 0;
+    const bool program_read = l.program >= 0x10000 &&
+        mem_read(l.program + script_context::kProgramHashOffset, l.in.program_hash) &&
+        mem_read(l.program + kProgramCodeOffset, base) && base >= 0x10000 &&
+        mem_read(l.program + kProgramCodeSizeOffset, l.in.code_size);
+    if (!program_read) return l;  // code_read false: CodeUnreadable
+    l.code_base = static_cast<std::uintptr_t>(base);
+    if (l.in.program_hash != kCheatsProgramHash || l.in.code_size < force_sites_end()) {
+        l.in.code_read = full;  // read, but not our code: ProgramMismatch or CodeMismatch; nothing more is read
+        return l;
+    }
+    // The 12 operand bytes (every tick); the full windows only for a round.
+    l.operands_read = true;
+    for (std::size_t i = 0; i < kForceSiteCount; ++i) {
+        std::uint8_t op[kForcePatchSize]{};
+        l.operands_read = l.operands_read && mem_read_bytes(l.code_base + kForceSites[i].patch_offset(), op, kForcePatchSize);
+        l.operands[i] = classify_force_operand(op);
+    }
+    if (full) {
+        l.in.code_read = true;
+        for (std::size_t i = 0; i < kForceSiteCount && l.in.code_read; ++i)
+            l.in.code_read = mem_read_bytes(l.code_base + kForceSites[i].window_offset, l.in.windows[i].data(),
+                                            kForceSites[i].size);
+    }
+    return l;
+}
+
+// What the pair may have left, from a look (and what the round just tried).
+PairResidue pair_residue(const PairLook& l, bool wrote_code) noexcept {
+    PairResidue r;
+    r.previously_touched = g_pair.touched;
+    r.wrote_code = wrote_code;
+    r.operands_read = l.operands_read;
+    r.operands = l.operands;
+    r.program_changed = g_pair.code_base && l.code_base &&
+        (l.program != g_pair.program || l.code_base != g_pair.code_base);
+    r.vehicle_pending = l.in.manager_valid && l.in.vehicle_read && l.in.vehicle_set && l.in.slot != kVehicleForceId;
+    return r;
+}
+
+// Records the result of a round or look in g_pair.touched (and where the pair wrote).
+void update_pair_touched(const PairLook& l, bool wrote_code) noexcept {
+    const auto residue = pair_residue(l, wrote_code);
+    g_pair.touched = pair_touched_after(residue);
+    bool af_seen = false;
+    if (l.operands_read)
+        for (const auto op : l.operands) af_seen = af_seen || op == ForceOperand::Af;
+    if ((wrote_code || af_seen) && l.code_base) {
+        g_pair.program = l.program;
+        g_pair.code_base = l.code_base;
+    }
+    if (!g_pair.touched) {
+        g_pair.program = 0;
+        g_pair.code_base = 0;
+    }
+}
+
+// One locked round: looks again inside the lock, plans, writes, and reads everything back.
+struct PairRound {
+    bool wanted{};
+    std::uintptr_t context{};
+    // Results.
+    PairLook look{};
+    PairPlan plan{};
+    bool ran{};
+    std::array<CodeByteWrite, kForceSiteCount> code{};
+    std::array<bool, kForceSiteCount> attempted{};
+    std::array<bool, kForceSiteCount> rolled_back{};
+    std::array<CodeByteWrite, kForceSiteCount> rollback{};
+    bool vehicle_attempted{};
+    bool vehicle_written{};
+    bool after_ran{};
+    PairLook after{};
+    PairPlan after_plan{};
+};
+
+script_call::Result run_pair_round(PairRound& r, const char* caller) noexcept {
+    auto body = [&r]() noexcept -> bool {
+        r.ran = true;
+        r.look = look_pair(r.context, r.wanted, true);
+        r.plan = plan_pair_round(r.look.in);
+        const auto& l = r.look;
+        auto write_site = [&](std::size_t i, bool apply) noexcept {
+            const auto address = l.code_base + kForceSites[i].patch_offset();
+            const auto& from = apply ? kForceOperandVf : kForceOperandAf;
+            const auto& to = apply ? kForceOperandAf : kForceOperandVf;
+            return write_code(address, from.data(), to.data(), kForcePatchSize);
+        };
+        if (r.wanted && r.plan.refusal == PairRefusal::None) {
+            // On: every original site gets the AF constant. If one write fails, the ones already
+            // written in this round are put back.
+            for (std::size_t i = 0; i < kForceSiteCount; ++i) {
+                if (r.plan.steps[i] != PatchStep::Apply) continue;
+                r.attempted[i] = true;
+                r.code[i] = write_site(i, true);
+                if (r.code[i].wrote) continue;
+                for (std::size_t j = 0; j < i; ++j) {
+                    if (!r.attempted[j] || !r.code[j].wrote) continue;
+                    r.rollback[j] = write_site(j, false);
+                    r.rolled_back[j] = r.rollback[j].wrote;
+                }
+                break;
+            }
+        } else if (!r.wanted) {
+            // Off: the code first, then +180 (as Vehicle Force's own off zeroes it).
+            for (std::size_t i = 0; i < kForceSiteCount; ++i) {
+                if (r.plan.steps[i] != PatchStep::Restore) continue;
+                r.attempted[i] = true;
+                r.code[i] = write_site(i, false);
+            }
+            if (r.plan.clear_vehicle && l.object) {
+                r.vehicle_attempted = true;
+                const std::array<std::uint8_t, kManagerVehicleSize> zero{};
+                r.vehicle_written = mem_write(l.object + kManagerVehicleOffset, zero);
+            }
+        }
+        r.after_ran = true;
+        r.after = look_pair(r.context, r.wanted, true);
+        r.after_plan = plan_pair_round(r.after.in);
+        return true;
+    };
+    return script_call::invoke_scope(caller, body);
+}
+
+bool pair_protection_ok(const PairRound& r) noexcept {
+    for (std::size_t i = 0; i < kForceSiteCount; ++i) {
+        if (r.attempted[i] && r.code[i].changed && !r.code[i].restored) return false;
+        if (r.rollback[i].changed && !r.rollback[i].restored) return false;
+    }
+    return true;
+}
+
+PairEvidence pair_evidence(const PairLook& l, const PairPlan& p) noexcept {
+    return {p.code_ok, p.sites, l.in.vehicle_read, l.in.vehicle_set, l.in.manager_valid, l.in.slot};
+}
+
+const char* force_site_name(ForceSiteState state) noexcept {
+    switch (state) {
+    case ForceSiteState::Original: return "VF";
+    case ForceSiteState::Patched: return "AF";
+    case ForceSiteState::Foreign: return "unexpected";
+    }
+    return "?";
+}
+
+std::string pair_round_text(const PairRound& r, script_call::Result result) {
+    const auto& l = r.look;
+    std::string text = "manager=" + hex(l.object) + " slot " + (l.in.manager_valid ? hex(l.in.slot) : std::string("unread")) +
+        " flags " + hex(l.in.flags) + " program=" + hex(l.program) + " code=" + hex(l.code_base) + ", checks";
+    for (std::size_t i = 0; i < kForceSiteCount; ++i) {
+        text += std::string(" ") + kForceSites[i].function + " at " +
+            hex(l.code_base ? l.code_base + kForceSites[i].push_offset : 0) + " " +
+            (l.in.code_read ? force_site_name(r.plan.sites[i]) : "unread") + " -> " +
+            (r.after.in.code_read ? force_site_name(r.after_plan.sites[i]) : "unread");
+        if (r.attempted[i]) {
+            const auto& c = r.code[i];
+            text += std::string(" (") + protect_name(c.protect_before);
+            if (c.changed)
+                text += std::string(" changed to ") + protect_name(c.protect_temporary) + ", " +
+                    (c.restored ? "restored" : "NOT restored, now ") + (c.restored ? "" : protect_name(c.protect_after));
+            if (c.failure) text += std::string(", write failed: ") + c.failure;
+            if (r.rolled_back[i]) text += ", put back";
+            text += ")";
+        }
+        text += i + 1 < kForceSiteCount ? "," : "";
+    }
+    text += std::string(", +180 ") + (l.in.vehicle_read ? (l.in.vehicle_set ? "set" : "zero") : "unread") + " -> " +
+        (r.after.in.vehicle_read ? (r.after.in.vehicle_set ? "set" : "zero") : "unread");
+    if (r.vehicle_attempted && !r.vehicle_written) text += " (write FAILED)";
+    if (r.plan.suspended) text += ", suspended by the game";
+    if (r.plan.refusal != PairRefusal::None) text += std::string(", refused: ") + describe(r.plan.refusal);
+    text += std::string(", result=") + script_call::describe(result);
+    return text;
+}
+
+// A protection we changed and could not restore: warn, and no code write for the rest of the session.
+void check_pair_protection(const PairRound& r) {
+    for (std::size_t n = 0; n < 2 * kForceSiteCount; ++n) {
+        const std::size_t i = n % kForceSiteCount;
+        const auto& c = n < kForceSiteCount ? r.code[i] : r.rollback[i];
+        if (!c.changed || c.restored) continue;
+        g_code_writes_allowed = false;
+        note(std::string("slot cheats: WARNING: the page protection at ") +
+             hex(r.look.code_base + kForceSites[i].patch_offset()) + " could not be restored to " +
+             protect_name(c.protect_before) + " (now " + protect_name(c.protect_after) + "); no more code writes this session.");
+        game_features::report_status(Text::GameCheatFailed);
+        return;
+    }
+}
+
+bool round_wrote_code(const PairRound& r) noexcept {
+    for (std::size_t i = 0; i < kForceSiteCount; ++i)
+        if (r.attempted[i] || r.rollback[i].wrote || r.rollback[i].failure || r.rollback[i].changed) return true;
+    return false;
+}
+
+// After a round: the touched state from what the round tried and what reads back. A round that
+// did not run its body changes nothing.
+void after_pair_round(const PairRound& r) noexcept {
+    if (!r.ran) return;
+    const bool wrote = round_wrote_code(r);
+    // The body ran its after-look only if it got that far (a fault stops it); without it, the
+    // before-look and the writes it tried stand for it.
+    const auto& l = r.after_ran ? r.after : r.look;
+    update_pair_touched(l, wrote);
+    g_pair.unreadable_since = track_code_unreadable(g_pair.unreadable_since, l.in.code_read, GetTickCount64());
+}
+
+bool pair_round_on(const PairRound& r, script_call::Result result) noexcept {
+    if (result != script_call::Result::Ok || !r.ran || r.plan.refusal != PairRefusal::None) return false;
+    return pair_on_done(pair_evidence(r.after, r.after_plan), pair_protection_ok(r));
+}
+
+// The refusal a failed on round stands for (a failed write counts as code that is not ours).
+PairRefusal pair_round_refusal(const PairRound& r) noexcept {
+    auto refusal = r.ran ? r.plan.refusal : PairRefusal::None;
+    bool write_failed = false;
+    for (std::size_t i = 0; i < kForceSiteCount; ++i) write_failed = write_failed || (r.attempted[i] && !r.code[i].wrote);
+    if (refusal == PairRefusal::None && write_failed) refusal = PairRefusal::CodeMismatch;
+    if (refusal == PairRefusal::None && !g_code_writes_allowed) refusal = PairRefusal::CodeWritesOff;
+    return refusal;
+}
+
+bool pair_unreadable_long() noexcept {
+    return code_unreadable_long(g_pair.unreadable_since, GetTickCount64());
+}
+
+// Keeps the menu honest while the pair should be off but cannot be put back: a plain guarded look.
+void update_pair_stuck(std::uintptr_t context) noexcept {
+    const auto look = look_pair(context, false, false);
+    bool af_seen = false;
+    if (look.operands_read)
+        for (const auto op : look.operands) af_seen = af_seen || op == ForceOperand::Af;
+    const bool possible = script_call::usable() && g_code_writes_allowed;
+    const bool stuck = pair_shown_stuck(af_seen, look.in.manager_valid && look.in.slot == kAttackForceId, possible);
+    if (stuck != g_pair_stuck.exchange(stuck, std::memory_order_acq_rel))
+        note(stuck ? "slot cheats: Vehicle Force is still acting with Attack Force and its checks cannot be put back now "
+                     "(script_call unavailable or code writes off); it stays on with Attack Force until the game reloads "
+                     "its story scripts (load a save)."
+                   : "slot cheats: Vehicle Force is no longer known to act with Attack Force.");
+}
+
+// Off (pair ended, suspension, close): one round that puts the three checks back and zeroes +180.
+// Returns true once nothing of the pair is left (pair_touched_after). `allow_scan` false (the
+// close) uses only the cached manager.
+bool pair_clean_up(const char* why, bool allow_scan, bool report_off) {
+    const auto now = GetTickCount64();
+    const bool log_failure = now >= g_pair.next_failure_log;
+    if (!script_call::usable()) {
+        if (log_failure) {
+            g_pair.next_failure_log = now + 30000;
+            note(std::string("slot cheats: Vehicle Force beside Attack Force (") + why +
+                 "): cannot put the three checks back, script_call is unavailable or latched off.");
+        }
+        return false;
+    }
+    if (allow_scan) {
+        // Refresh the cached manager outside the lock (it may have moved); the round revalidates it.
+        cheat_features::Manager manager;
+        const char* why_manager = nullptr;
+        cheat_features::locate_manager(manager, why_manager, false);
+    }
+    PairRound r;
+    r.wanted = false;
+    r.context = slot_context(true);
+    const auto result = run_pair_round(r, "Slot cheats (forces apart)");
+    check_pair_protection(r);
+    after_pair_round(r);
+    const bool done = r.ran && !g_pair.touched;
+    if (done || log_failure) {
+        if (!done) g_pair.next_failure_log = now + 30000;
+        note(std::string("slot cheats: Vehicle Force beside Attack Force off (") + why + "): " + pair_round_text(r, result) +
+             (!r.look.in.manager_valid ? "; the cheat manager could not be validated, the code was handled through the program" : "") +
+             (done ? "; nothing of the pair is left." : "; NOT confirmed off, retried later."));
+    }
+    if (done) {
+        const bool was_owned = g_pair.owned;
+        g_pair = {};
+        g_pair_stuck.store(false, std::memory_order_release);
+        if (was_owned && report_off) game_features::report_status(Text::SlotCheatOff);
+    }
+    return done;
+}
+
+// A permanent refusal found inside a locked round: Vehicle Force is unticked (Attack Force stays),
+// and the two exclude each other again for the session.
+void pair_permanent(PairRefusal refusal) {
+    g_pair_mode.store(PairMode::Fallback, std::memory_order_release);
+    g_pair_desired.store(false, std::memory_order_release);
+    g_pair.owned = false;
+    note(std::string("slot cheats: Vehicle Force beside Attack Force is OFF for this session: ") + describe(refusal) +
+         ". Vehicle Force is unticked; from now on the two exclude each other, as before.");
+    if (g_pair.touched) pair_clean_up("the patch was refused", true, false);
+    game_features::report_status(Text::ForcePairRefused);
+}
+
+// Refuses the pair for a reason that may pass: Vehicle Force is unticked, Attack Force stays.
+void pair_refuse(const std::string& why, Text status) {
+    note("slot cheats: refused to switch on Vehicle Force beside Attack Force: " + why + ".");
+    g_pair_desired.store(false, std::memory_order_release);
+    game_features::report_status(status);
+}
+
+// After a refused or failed on (or keep) round: permanent -> fallback; unreadable code for a short
+// time -> retried; anything else -> whatever the round may have left is put back.
+void pair_round_failed(const PairRound& r) {
+    const auto refusal = pair_round_refusal(r);
+    if (pair_fallback_action(refusal, true, pair_unreadable_long()) == PairFallback::Untick) {
+        pair_permanent(refusal);
+        return;
+    }
+    if (refusal == PairRefusal::CodeUnreadable) {
+        const auto now = GetTickCount64();
+        if (now >= g_pair.next_failure_log) {
+            g_pair.next_failure_log = now + 30000;
+            note("slot cheats: Vehicle Force beside Attack Force: the code could not be read (a script reload?); retried, "
+                 "and given up after 30 s.");
+        }
+    }
+    if (g_pair.touched) pair_clean_up("the round did not complete", true, false);
+}
+
+// Switching on (Attack Force is ours in the slot): one round that patches the three checks.
+void pair_switch_on() {
+    if (!script_call::usable()) {
+        pair_refuse(script_call::suspect() ? "script_call is latched off after an earlier failure"
+                                           : "script_call was not found at startup",
+                    Text::GameCheatUnavailable);
+        return;
+    }
+    const auto context = slot_context(true);
+    if (!context) {
+        pair_refuse("no running script context runs both c3607fd5 and 17ca1d94", Text::GameCheatFailed);
+        return;
+    }
+    const auto pre = plan_pair_round(look_pair(context, true, true).in);
+    if (pre.refusal != PairRefusal::None && !pair_refusal_permanent(pre.refusal)) {
+        // Attack Force is ours, so this passes (the slot side handles a suspension or a takeover).
+        const auto now = GetTickCount64();
+        if (now >= g_pair.next_failure_log) {
+            g_pair.next_failure_log = now + 30000;
+            note(std::string("slot cheats: Vehicle Force beside Attack Force waits: ") + describe(pre.refusal) + ".");
+        }
+        return;
+    }
+    if (pre.refusal != PairRefusal::None)
+        note(std::string("slot cheats: Vehicle Force beside Attack Force: ") + describe(pre.refusal) +
+             " (read outside the lock); checking again inside it.");
+    PairRound r;
+    r.wanted = true;
+    r.context = context;
+    const auto result = run_pair_round(r, "Slot cheats (forces together)");
+    check_pair_protection(r);
+    after_pair_round(r);
+    const bool done = pair_round_on(r, result);
+    note(std::string("slot cheats: on Vehicle Force beside Attack Force: ") + pair_round_text(r, result) +
+         (done ? "; the three Vehicle Force checks compare the slot with Attack Force's ID." : "; NOT on.") +
+         (g_pair.touched ? "" : " Nothing was left in the code."));
+    if (done) {
+        g_pair.owned = true;
+        g_pair.next_failure_log = 0;
+        g_pair_stuck.store(false, std::memory_order_release);
+        game_features::report_status(Text::ForcePairOn);
+        return;
+    }
+    pair_round_failed(r);
+}
+
+// Whether a switch-on of `cheat` alone must wait for the pair's cleanup.
+bool pair_blocks(SlotCheat cheat) noexcept {
+    const bool with_af = g_pair_desired.load(std::memory_order_acquire) &&
+        g_slot_desired.load(std::memory_order_acquire) == SlotCheat::AttackForce;
+    return pair_blocks_slot_on(cheat, g_pair.touched, with_af);
+}
+
+void tick_pair() {
+    const auto now = GetTickCount64();
+    if (g_pair_mode.load(std::memory_order_acquire) == PairMode::Fallback &&
+        g_pair_desired.exchange(false, std::memory_order_acq_rel)) {
+        note("slot cheats: Vehicle Force unticked: it cannot run beside Attack Force (the patch was refused earlier in this session).");
+        game_features::report_status(Text::ForcePairRefused);
+    }
+    const bool wanted = pair_wanted(g_pair_desired.load(std::memory_order_acquire),
+                                    g_slot_desired.load(std::memory_order_acquire), g_slot.owned, g_slot.suspended);
+    if (!wanted && !g_pair.touched) {
+        g_pair_stuck.store(false, std::memory_order_release);
+        return;
+    }
+    if (now < g_pair.next_attempt) return;
+
+    if (!wanted) {
+        g_pair.owned = false;
+        const bool user = !g_pair_desired.load(std::memory_order_acquire) ||
+            g_slot_desired.load(std::memory_order_acquire) != SlotCheat::AttackForce;
+        const char* why = user ? "Attack Force or Vehicle Force unticked"
+            : g_slot.suspended ? "the game suspended cheats" : "Attack Force is not ours in the slot";
+        if (!pair_clean_up(why, true, user)) {
+            g_pair.next_attempt = now + kPairRetryMs;
+            update_pair_stuck(slot_context(false));
+        }
+        return;
+    }
+    g_pair_stuck.store(false, std::memory_order_release);  // wanted: the box is ticked anyway
+    if (!g_pair.owned) {
+        pair_switch_on();
+        if (!g_pair.owned) g_pair.next_attempt = now + kPairRetryMs;
+        return;
+    }
+
+    // Ours: a cheap guarded look first (program, code base, the 12 operand bytes); a locked round
+    // with the full checks only when something changed (a reloaded program, or VF operands again).
+    const auto look = look_pair(slot_context(false), true, false);
+    const bool same_program = look.code_base && look.program == g_pair.program && look.code_base == g_pair.code_base;
+    if (pair_keep_ok(same_program, look.operands_read, look.operands)) return;
+    if (!look.in.manager_valid || look.in.slot != kAttackForceId) return;  // the slot side decides first
+    if (!script_call::usable()) {
+        g_pair.next_attempt = now + kPairRetryMs;
+        return;
+    }
+    PairRound r;
+    r.wanted = true;
+    r.context = slot_context(true);
+    const auto result = run_pair_round(r, "Slot cheats (forces kept together)");
+    check_pair_protection(r);
+    after_pair_round(r);
+    const bool done = pair_round_on(r, result);
+    note(std::string("slot cheats: Vehicle Force beside Attack Force kept in place: ") + pair_round_text(r, result) +
+         (done ? "." : "; NOT done, retried."));
+    if (done) return;
+    g_pair.next_attempt = now + kPairRetryMs;
+    const auto refusal = pair_round_refusal(r);
+    if (refusal == PairRefusal::None || !pair_refusal_permanent(refusal)) return;  // transient: retried
+    if (refusal == PairRefusal::CodeUnreadable && !pair_unreadable_long()) return;  // a reload in progress: retried
+    g_pair.owned = false;
+    pair_round_failed(r);
+}
+
+void shutdown_pair() {
+    g_pair_desired.store(false, std::memory_order_release);
+    if (!g_pair.touched) return;
+    note("slot cheats: trainer closing with Vehicle Force beside Attack Force " + std::string(g_pair.owned ? "on" : "off") +
+         "; putting the three checks back and zeroing +180 (cached manager only, no heap scan).");
+    g_pair.next_failure_log = 0;  // always log the close
+    if (!pair_clean_up("trainer closing", false, false))
+        note("slot cheats: WARNING: the Vehicle Force checks could not be put back at close; while the game's Attack Force is "
+             "on, Vehicle Force's effects come with it, and the game's own Vehicle Force combination does not work until the "
+             "game reloads its story scripts (load a save). No save penalty: the slot and static 0x224 are not involved.");
+    g_pair = {};
+    g_pair_stuck.store(false, std::memory_order_release);
 }
 
 // Polls the spawn state about every 100 ms. The request object can move with the GC, so its
@@ -1626,10 +2760,19 @@ bool spawn_vehicle(std::size_t index) {
 
 bool slot_cheats_available() noexcept { return game_cheats_available(); }
 
+bool bottles_stacks() noexcept { return g_bottles_mode.load(std::memory_order_acquire) == BottlesMode::Stack; }
+bool bottles_stuck() noexcept { return g_bottles_stuck.load(std::memory_order_acquire); }
+bool forces_stack() noexcept { return g_pair_mode.load(std::memory_order_acquire) == PairMode::Stack; }
+bool pair_stuck() noexcept { return g_pair_stuck.load(std::memory_order_acquire); }
+
 bool slot_cheat_shown(SlotCheat cheat) noexcept {
     if (cheat == SlotCheat::None) return false;
+    if (cheat == SlotCheat::ExplodingBottles && (g_bottles_desired.load(std::memory_order_acquire) ||
+                                                 g_bottles_stuck.load(std::memory_order_acquire)))
+        return true;
     const auto desired = g_slot_desired.load(std::memory_order_acquire);
-    if (desired == cheat) return true;
+    if (slot_wish_shows({desired, g_pair_desired.load(std::memory_order_acquire)}, cheat)) return true;
+    if (cheat == SlotCheat::VehicleForce && g_pair_stuck.load(std::memory_order_acquire)) return true;
     // Exploding Balls waiting for a safe moment still holds the slot: shown on until it is off,
     // unless another cheat is already wanted (at most one box is ticked).
     return desired == SlotCheat::None && cheat == SlotCheat::ExplodingBalls &&
@@ -1637,19 +2780,38 @@ bool slot_cheat_shown(SlotCheat cheat) noexcept {
         g_slot_balls_waiting.load(std::memory_order_acquire);
 }
 
+std::string slot_wish_text(SlotWish wish) {
+    if (wish.cheat == SlotCheat::AttackForce && wish.pair) return "Attack Force + Vehicle Force";
+    return slot_cheat_name(wish.cheat);
+}
+
 bool set_slot_cheat(SlotCheat cheat, bool value) {
     if (!slot_cheat_info(cheat) || g_stopping.load(std::memory_order_acquire)) return false;
     if (value) {
         if (!slot_cheats_available()) return false;
-        const auto previous = g_slot_desired.exchange(cheat, std::memory_order_acq_rel);
-        if (previous != cheat)
-            note(std::string("slot cheats: ") + slot_cheat_name(cheat) + " ticked" +
-                 (previous != SlotCheat::None ? std::string(" (replaces ") + slot_cheat_name(previous) + ")" : std::string()) + ".");
-        return true;
+        if (!slot_cheat_exclusive(cheat, bottles_stacks())) {
+            // Exploding Bottles beside the others: its own wish, the slot is left alone.
+            if (!g_bottles_desired.exchange(true, std::memory_order_acq_rel))
+                note(std::string("slot cheats: ") + slot_cheat_name(cheat) + " ticked (beside the others).");
+            return true;
+        }
+    } else if (cheat == SlotCheat::ExplodingBottles && g_bottles_desired.exchange(false, std::memory_order_acq_rel)) {
+        note(std::string("slot cheats: ") + slot_cheat_name(cheat) + " unticked (beside the others).");
     }
-    auto expected = cheat;
-    if (g_slot_desired.compare_exchange_strong(expected, SlotCheat::None, std::memory_order_acq_rel)) {
-        note(std::string("slot cheats: ") + slot_cheat_name(cheat) + " unticked.");
+    // The slot wish (next_slot_wish). The pair flag is stored first: it only counts together with
+    // Attack Force, so the script thread never acts on a half-made wish. The slot cheat is changed
+    // by compare and exchange, so a refusal the script thread stored meanwhile is not overwritten.
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        auto current = g_slot_desired.load(std::memory_order_acquire);
+        const SlotWish now{current, current == SlotCheat::AttackForce && g_pair_desired.load(std::memory_order_acquire)};
+        const auto next = next_slot_wish(now, cheat, value, forces_stack());
+        if (next == now) return true;
+        g_pair_desired.store(next.pair, std::memory_order_release);
+        if (g_slot_desired.compare_exchange_strong(current, next.cheat, std::memory_order_acq_rel)) {
+            note(std::string("slot cheats: ") + slot_cheat_name(cheat) + (value ? " ticked" : " unticked") + ": " +
+                 slot_wish_text(now) + " -> " + slot_wish_text(next) + ".");
+            return true;
+        }
     }
     return true;
 }
@@ -1676,14 +2838,22 @@ PlacedSpawn poll_placed_spawn(Entity& vehicle) {
 void tick() {
     if (g_stopping.load(std::memory_order_acquire)) return;
     // The slot cheats' state check comes first on every tick (spec 7.3).
-    if (native_invoker::ready()) tick_slot();
+    if (native_invoker::ready()) {
+        tick_slot();
+        tick_pair();
+        tick_bottles();
+    }
     tick_impl();
 }
 
 void shutdown() {
     // Slot cheats first: the off round needs the cheat manager that cheat_features::shutdown()
     // forgets, so game_features calls this shutdown before that one.
-    if (native_invoker::ready()) shutdown_slot();
+    if (native_invoker::ready()) {
+        shutdown_bottles();
+        shutdown_pair();  // before the slot: the checks go back while Attack Force still holds it
+        shutdown_slot();
+    }
     g_stopping.store(true, std::memory_order_release);
     for (auto& flag : g_enabled) flag.store(false, std::memory_order_release);
     g_shotgun_grant_pending.store(false, std::memory_order_release);
