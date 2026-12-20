@@ -85,6 +85,7 @@ inline void set_section(std::string_view label) {
 #define builtin_cheats shim_builtin_cheats
 #define ride_skip shim_ride_skip
 #define scooter_bros shim_scooter_bros
+#define tool_unlocks shim_tool_unlocks
 #define vehicle_spawn shim_vehicle_spawn
 #define vehicle_paint shim_vehicle_paint
 #define world_features shim_world_features

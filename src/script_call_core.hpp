@@ -75,9 +75,18 @@ struct CallSpec {
     std::uint32_t code_offset{};
     std::uint64_t program{};
     std::uint32_t argc{};
-    std::uint64_t args[8]{};
+    std::uint64_t args[12]{};
+    // Optional return slots. When result_out is set and result_count is 1 to 4, the engine is asked for
+    // that many return slots and they are copied to result_out (a caller-owned buffer that outlives the
+    // call) right after the call. Slots the function did not return hold kNoResult, so "returned
+    // nothing" is never read as 0. Left unset (the default) the call asks for none, as before.
+    std::uint64_t* result_out{};
+    std::uint32_t result_count{};
     const char* refusal{};   // set by fill when it returns false (a string literal)
 };
+
+inline constexpr std::uint64_t kNoResult = 0xBAD0BAD0BAD0BAD0ull;
+inline constexpr std::uint32_t kMaxResults = 4;
 
 struct Request {
     // Required. Runs inside the lock under the fault guard. Returns false to refuse: nothing is
@@ -430,13 +439,17 @@ inline Outcome run(const Engine& e, std::uintptr_t context, const Request& req) 
     std::uint8_t saved_state = 0;
     if (!fault_guard::guarded([&] { saved_state = *reinterpret_cast<volatile std::uint8_t*>(thread + kThreadStateOffset); }))
         return finish(Result::BadThreadState, Stage::Call, 0, true, true);
-    std::uint64_t return_buffer[4] = {};
+    std::uint64_t return_buffer[kMaxResults] = {};
+    const std::uint32_t result_slots =
+        spec.result_out ? (spec.result_count < kMaxResults ? spec.result_count : kMaxResults) : 0;
+    for (std::uint32_t i = 0; i < result_slots; ++i) return_buffer[i] = kNoResult;
     ScriptFnRef function{spec.code_offset, 0, spec.program};
     std::uint8_t after_state = 0;
     std::uint32_t call_code = 0;
     const bool call_ok = fault_guard::guarded_with_cleanup([&] {
         *reinterpret_cast<volatile std::uint8_t*>(thread + kThreadStateOffset) = kThreadStateRunning;
-        e.call(reinterpret_cast<void*>(thread), &function, spec.argc, spec.args, return_buffer, 0);
+        e.call(reinterpret_cast<void*>(thread), &function, spec.argc, spec.args, return_buffer, result_slots);
+        for (std::uint32_t i = 0; i < result_slots; ++i) spec.result_out[i] = return_buffer[i];
         after_state = *reinterpret_cast<volatile std::uint8_t*>(thread + kThreadStateOffset);
     }, [&] {
         *reinterpret_cast<volatile std::uint8_t*>(thread + kThreadStateOffset) = saved_state;
