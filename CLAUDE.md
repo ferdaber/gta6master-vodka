@@ -26,7 +26,7 @@ Several agents work on this repository at the same time. **Before the first edit
    ```
 
    Use the `feat/`, `fix/`, `docs/` or `ci/` prefix. Then run every command from `../wt-<topic>`.
-2. **Build and test in the worktree.** Each worktree has its own ignored `build/` folder, so its output is enough to test a change: run `build/ci/bin/Release/gta6master.exe` from the worktree. The loader injects the `gta6master.dll` beside it. Never copy builds into the main checkout or another worktree. When you report work that needs checking in the game, give the full path of that `gta6master.exe`.
+2. **Build and test in the worktree.** Each worktree has its own ignored `build/` folder, so its output is enough to test a change: run `build/ci/bin/Release/gta6master.exe` from the worktree. The loader injects the `gta6master.dll` beside it. Never copy builds into the main checkout or another worktree. See "Building while the game runs" below for a locked output folder and for how to hand a build over.
 3. **Commit as you go**, on the branch. Never end a turn with your changes uncommitted; commit unfinished work with a `WIP:` subject. You do not need to ask before committing or pushing your own branch.
 4. **Open a PR and merge it yourself** when the change is finished: see "Pull requests" below.
 5. **Clean up after the merge**, from the main checkout: `git worktree remove ../wt-<topic>`, then `git branch -D feat/<topic>` and `git push origin --delete feat/<topic>`.
@@ -37,6 +37,19 @@ Shared between worktrees, so take care:
 - **The stash** is one list for all worktrees. Use a `WIP:` commit instead.
 - **The running game and the test host.** A game process can hold only one `gta6master.dll`, so unload one build before injecting another. The smoke tests open real windows; do not run `ctest` in two worktrees at once.
 - **User data.** Every build reads and writes the same `HKCU\Software\gta6master` and `%LOCALAPPDATA%\gta6master`.
+
+### Building while the game runs
+
+The user often plays while changes are developed, and an older build may still be running. Don't ask them to close anything.
+
+- **Don't depend on the game being closed.** Build, test and investigate with it running. Never close, kill or restart the game, or a loader or injected DLL you did not start. If a step really cannot be done with the game open, find another way first; if there is none, say which step and why, and carry on with the rest.
+- **Locked output folder: build next to it.** If `build/ci/bin/Release/` is in use (a running `gta6master.exe`, or its `gta6master.dll` loaded in the game), configure a second tree in the same worktree, `cmake -S . -B build/ci-2 -A x64 -DBUILD_TESTING=OFF` then `cmake --build build/ci-2 --config Release` (`ci-3` and so on if that one is in use too), and hand over that tree's `bin/Release/gta6master.exe`. Keep every build tree inside the worktree's `build/` folder, never in `%TEMP%` or elsewhere: the antivirus exclusion covers only the workspace.
+- **Read the logs yourself.** Every run writes `%LOCALAPPDATA%\gta6master\logs\gta6master-<PID>.log` (the newest is usually the one wanted; Settings > About shows the current path). Read them whenever useful; never ask the user for the path or to paste lines.
+- **Hand over a build as a command.** When a change needs checking in the game, give a single-line `powershell` code block that starts the build, with full absolute paths, so the user can run it from Claude Desktop:
+
+  ```powershell
+  Start-Process -FilePath "C:\Users\Ferdy\dev\gta6\wt-<topic>\build\ci\bin\Release\gta6master.exe" -WorkingDirectory "C:\Users\Ferdy\dev\gta6\wt-<topic>\build\ci\bin\Release"
+  ```
 
 ## Build and test
 
