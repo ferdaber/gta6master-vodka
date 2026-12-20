@@ -5,6 +5,12 @@
 Um trainer para o modo single-player de GTA VI no Windows x64, que funciona com os runners [vodka](https://github.com/skuza-oss/vodka) (larp) e [VIctory](https://github.com/Marvisak/VIctory). Ele é feito para a build Scarlett `1.0.2.1`. É um fork do [oakboat/gta6master](https://github.com/oakboat/gta6master) adaptado para o vodka.
 
 <p align="center">
+  <a href="https://www.buymeacoffee.com/dliedke" target="_blank" rel="noopener noreferrer"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="45"></a>
+</p>
+
+<p align="center">☕ Se o trainer deixou seu jogo mais divertido, que tal me pagar um café? Isso ajuda a manter as atualizações chegando. Muito obrigado pelo apoio! ❤️</p>
+
+<p align="center">
   <img src="images/menu-favorites.png" alt="Favoritos" width="49%">
   <img src="images/menu-vehicle.png" alt="Veículo" width="49%">
 </p>
@@ -46,7 +52,7 @@ Injete no `vodka.exe`, não no `vodka-launcher.exe`. Enquanto o menu está abert
 | Cheats do jogo | Os cheats do próprio jogo, combináveis: sem dano de queda, munição incendiária, escopeta explosiva, filtros de tela, dinheiro, colete, paraquedas, hora e clima, veículos de cheat |
 | Teletransporte | Teleporte para o waypoint e automático, locais salvos, coordenadas, desfazer teleporte |
 | Mundo | Hora e clima, velocidade do jogo (0.1x-2x), densidade de trânsito e pedestres, apagão, ações na área próxima |
-| Progresso | Níveis do personagem, perfil criminal, relacionamentos e dinheiro |
+| Progresso | Níveis do personagem, perfil criminal e pontuação, relacionamento (ambos podem ser travados), dinheiro e depósitos no banco BuckMe |
 | Scripts | Suas próprias abas e automações em Lua |
 | Configurações | Idioma, teclas do menu e tecla do waypoint, velocímetro na tela e unidade, log |
 
@@ -89,3 +95,36 @@ Os programas são gerados em `build\bin\Release`. O GitHub Actions também gera 
 - **[oakboat/gta6master](https://github.com/oakboat/gta6master)**, de oakboat e colaboradores, é o trainer original. Quase tudo aqui vem desse projeto. Deixe uma estrela e apoie.
 - **[vodka](https://github.com/skuza-oss/vodka)** e **[VIctory](https://github.com/Marvisak/VIctory)** são os runners com que o trainer funciona.
 - **[Dear ImGui](https://github.com/ocornut/imgui)**, **[MinHook](https://github.com/TsudaKageyu/minhook)** e **[Lua](https://www.lua.org/)** são usados sob suas próprias licenças, que vêm no ZIP da release.
+
+## Dica: o final feliz
+
+GTA VI tem um final feliz, **Dois Anos Depois** (Two Years Later), em que Jason e Lucia sobrevivem e ficam juntos com o filho. Abaixo há spoilers do fim da história.
+
+<details>
+<summary>Como conseguir o final <b>Dois Anos Depois</b></summary>
+
+**1. Requisitos antes da última missão**
+
+| Requisito | Necessário | No trainer |
+| --- | --- | --- |
+| Relacionamento | 🔥 Pegando Fogo (4/4) | Aba **Progresso**: coloque **Pontos de relacionamento** em 100, clique em **Definir** e ligue **Travar o relacionamento** |
+| Perfil criminal do Jason | Profissional | Aba **Progresso**, **Jason**: escolha **Profissional** em **Perfil do Jason** e ligue **Travar o perfil do Jason** |
+| Perfil criminal da Lucia | Profissional | Aba **Progresso**, **Lucia**: escolha **Profissional** em **Perfil da Lucia** e ligue **Travar o perfil da Lucia** |
+| Poupança familiar no BuckMe | US$ 2.000.000 | Aba **Progresso**, **Dinheiro e vantagens**: deposite o dinheiro e depois passe para a poupança familiar no jogo |
+
+O dinheiro precisa estar depositado na poupança familiar. Dinheiro nas contas individuais não conta.
+
+**2. Escolhas na missão final**
+
+1. Atire no Méndez e recuse o acordo dele.
+2. Na ponte, escolha **Fugir a nado** (Swim for It).
+3. Quando aparecer a opção **Sair** (Exit), saia do carro com a Lucia antes que o tempo acabe.
+4. Jason precisa sair desarmado.
+
+**3. O que acontece no final feliz?**
+
+Jason é preso, Lucia consegue escapar e, dois anos depois, usa o dinheiro para conseguir a liberdade dele. Os dois vão embora juntos com o filho.
+
+Se você já zerou, não precisa necessariamente começar de novo. Depois dos créditos, você ainda pode melhorar o perfil criminal e juntar dinheiro. Porém, o nível do relacionamento fica travado, então pode ser preciso um save anterior.
+
+</details>

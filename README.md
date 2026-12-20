@@ -5,6 +5,12 @@
 A single-player GTA VI trainer for Windows x64 that runs with the [vodka](https://github.com/skuza-oss/vodka) (larp) and [VIctory](https://github.com/Marvisak/VIctory) runners. It targets the Scarlett `1.0.2.1` build. This is a fork of [oakboat/gta6master](https://github.com/oakboat/gta6master), adapted for vodka.
 
 <p align="center">
+  <a href="https://www.buymeacoffee.com/dliedke" target="_blank" rel="noopener noreferrer"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="45"></a>
+</p>
+
+<p align="center">☕ If the trainer made your game more fun, consider buying me a coffee. It keeps the updates coming. Thank you so much for the support! ❤️</p>
+
+<p align="center">
   <img src="docs/images/menu-favorites.png" alt="Favorites" width="49%">
   <img src="docs/images/menu-vehicle.png" alt="Vehicle" width="49%">
 </p>
@@ -46,7 +52,7 @@ Inject into `vodka.exe`, not `vodka-launcher.exe`. While the menu is open, the g
 | In-Game Cheats | The game's own cheats, combinable: no fall damage, incendiary ammo, explosive shotgun, screen filters, cash, armour, parachute, time and weather, cheat vehicle spawns |
 | Teleport | Waypoint teleport and auto-teleport, saved locations, coordinates, undo teleport |
 | World | Time and weather control, game speed (0.1x-2x), traffic and pedestrian density, blackout, nearby-area actions |
-| Progress | Character ranks, criminal profile, relationships and cash |
+| Progress | Character ranks, criminal profile and score, relationship (both can be locked), cash and BuckMe bank deposits |
 | Scripts | Your own Lua tabs and automations |
 | Settings | Language, menu keys and the waypoint key, speedometer overlay and speed unit, the log |
 
@@ -89,3 +95,36 @@ The programs are written to `build\bin\Release`. GitHub Actions also builds a Re
 - **[oakboat/gta6master](https://github.com/oakboat/gta6master)** by oakboat and contributors is the original trainer. Almost everything here comes from that project. Please star and support it.
 - **[vodka](https://github.com/skuza-oss/vodka)** and **[VIctory](https://github.com/Marvisak/VIctory)** are the runners the trainer works with.
 - **[Dear ImGui](https://github.com/ocornut/imgui)**, **[MinHook](https://github.com/TsudaKageyu/minhook)** and **[Lua](https://www.lua.org/)** are used under their own licenses, which are included in the release ZIP.
+
+## Tip: the happy ending
+
+GTA VI has a happy ending, **Two Years Later**, where Jason and Lucia survive and stay together with their son. Spoilers for the end of the story below.
+
+<details>
+<summary>How to get the <b>Two Years Later</b> ending</summary>
+
+**1. Before the last mission**
+
+| Requirement | Needed | In the trainer |
+| --- | --- | --- |
+| Relationship | 🔥 Highest level (4/4) | **Progress** tab: set **Relationship points** to 100, click **Set**, then turn on **Lock relationship** |
+| Jason's criminal profile | Professional | **Progress** tab, **Jason**: pick **Professional** in **Jason's profile**, then turn on **Lock Jason's profile** |
+| Lucia's criminal profile | Professional | **Progress** tab, **Lucia**: pick **Professional** in **Lucia's profile**, then turn on **Lock Lucia's profile** |
+| BuckMe family savings | $2,000,000 | **Progress** tab, **Money and perks**: deposit the money, then move it to the family savings in the game |
+
+The money must be in the family savings. Money in the personal accounts does not count.
+
+**2. Choices in the final mission**
+
+1. Shoot Méndez and refuse his deal.
+2. On the bridge, choose **Swim for It**.
+3. When **Exit** appears, get out of the car with Lucia before the timer runs out.
+4. Jason must get out unarmed.
+
+**3. What happens in the happy ending?**
+
+Jason is arrested and Lucia gets away. Two years later she uses the money to buy his freedom, and the two leave together with their son.
+
+If you have already finished the story, you don't necessarily have to start over. After the credits you can still improve the criminal profiles and save up money. The relationship level stays fixed, though, so you may need an earlier save.
+
+</details>

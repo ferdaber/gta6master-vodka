@@ -5,6 +5,12 @@
 Un trainer per la modalità giocatore singolo di GTA VI su Windows x64, che funziona con i runner [vodka](https://github.com/skuza-oss/vodka) (larp) e [VIctory](https://github.com/Marvisak/VIctory). Supporta la build Scarlett `1.0.2.1`. È un fork di [oakboat/gta6master](https://github.com/oakboat/gta6master) adattato per vodka.
 
 <p align="center">
+  <a href="https://www.buymeacoffee.com/dliedke" target="_blank" rel="noopener noreferrer"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="45"></a>
+</p>
+
+<p align="center">☕ Se il trainer ha reso il tuo gioco più divertente, offrimi un caffè. Aiuta a continuare con gli aggiornamenti. Grazie mille per il supporto! ❤️</p>
+
+<p align="center">
   <img src="images/menu-favorites.png" alt="Preferiti" width="49%">
   <img src="images/menu-vehicle.png" alt="Veicolo" width="49%">
 </p>
@@ -46,7 +52,7 @@ Inietta in `vodka.exe`, non in `vodka-launcher.exe`. Mentre il menu è aperto, i
 | Trucchi del gioco | I trucchi del gioco stesso, combinabili: niente danni da caduta, munizioni incendiarie, fucile a pompa esplosivo, filtri schermo, denaro, armatura, paracadute, ora e meteo, veicoli dei trucchi |
 | Teletrasporto | Teletrasporto al waypoint e automatico, posizioni salvate, coordinate, annulla teletrasporto |
 | Mondo | Ora e meteo, velocità di gioco (0.1x-2x), densità di traffico e pedoni, blackout, azioni nella zona vicina |
-| Progressi | Gradi del personaggio, profilo criminale, relazioni e denaro |
+| Progressi | Gradi del personaggio, profilo criminale e punteggio, relazione (entrambi bloccabili), denaro e depositi bancari BuckMe |
 | Script | Le tue schede e automazioni Lua |
 | Impostazioni | Lingua, tasti del menu e tasto del waypoint, tachimetro in sovrimpressione e unità, log |
 
@@ -89,3 +95,36 @@ I programmi vengono creati in `build\bin\Release`. GitHub Actions crea anche uno
 - **[oakboat/gta6master](https://github.com/oakboat/gta6master)** di oakboat e collaboratori è il trainer originale. Quasi tutto qui viene da quel progetto. Lasciagli una stella e sostienilo.
 - **[vodka](https://github.com/skuza-oss/vodka)** e **[VIctory](https://github.com/Marvisak/VIctory)** sono i runner con cui funziona il trainer.
 - **[Dear ImGui](https://github.com/ocornut/imgui)**, **[MinHook](https://github.com/TsudaKageyu/minhook)** e **[Lua](https://www.lua.org/)** sono usati secondo le rispettive licenze, incluse nello ZIP della release.
+
+## Suggerimento: il finale felice
+
+GTA VI ha un finale felice, **Two Years Later** (Due anni dopo), in cui Jason e Lucia sopravvivono e restano insieme con il figlio. Più sotto ci sono spoiler sul finale della storia.
+
+<details>
+<summary>Come ottenere il finale <b>Two Years Later</b></summary>
+
+**1. Prima dell’ultima missione**
+
+| Requisito | Necessario | Nel trainer |
+| --- | --- | --- |
+| Relazione | 🔥 Livello massimo (4/4) | Scheda **Progressi**: imposta **Punti relazione** a 100, clicca **Imposta** e attiva **Blocca la relazione** |
+| Profilo criminale di Jason | Professionista | Scheda **Progressi**, **Jason**: scegli **Professionista** in **Profilo di Jason** e attiva **Blocca il profilo di Jason** |
+| Profilo criminale di Lucia | Professionista | Scheda **Progressi**, **Lucia**: scegli **Professionista** in **Profilo di Lucia** e attiva **Blocca il profilo di Lucia** |
+| Risparmi di famiglia BuckMe | 2.000.000 $ | Scheda **Progressi**, **Denaro e vantaggi**: deposita il denaro e poi spostalo nei risparmi di famiglia nel gioco |
+
+Il denaro deve stare nei risparmi di famiglia. Quello sui conti personali non conta.
+
+**2. Scelte nella missione finale**
+
+1. Spara a Méndez e rifiuta il suo accordo.
+2. Sul ponte, scegli **Swim for It** (Fuggire a nuoto).
+3. Quando compare **Exit** (Esci), scendi dall’auto con Lucia prima che scada il tempo.
+4. Jason deve scendere disarmato.
+
+**3. Cosa succede nel finale felice?**
+
+Jason viene arrestato e Lucia riesce a fuggire. Due anni dopo usa il denaro per ottenere la sua libertà, e i due se ne vanno insieme con il figlio.
+
+Se hai già finito la storia, non devi per forza ricominciare. Dopo i titoli di coda puoi ancora migliorare i profili criminali e mettere da parte denaro. Il livello della relazione però resta bloccato, quindi potrebbe servire un salvataggio precedente.
+
+</details>

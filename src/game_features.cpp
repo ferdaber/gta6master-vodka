@@ -71,6 +71,7 @@ constexpr std::uint64_t kGetEntityCoords = 0x6C660BB25792A0F9;
 constexpr std::uint64_t kSetEntityCoords = 0x53E25C7ADC65CCAE;
 constexpr std::uint64_t kSetEntityHeading = 0xBA3B9AE430D463F9;
 constexpr std::uint64_t kIsPedShooting = 0x32F80E5ECB9E97D7;
+constexpr std::uint64_t kIsPedReloading = 0x739BA6AEDB4EFF39;
 constexpr std::uint64_t kGetFinalRenderedCamCoord = 0x13D4BE90ACAD1FDA;
 constexpr std::uint64_t kStartExpensiveShapeTest = 0x5CE1AA79C886F927;
 constexpr std::uint64_t kGetShapeTestResult = 0xAEF704E212175383;
@@ -481,6 +482,14 @@ bool handlers_available(std::initializer_list<std::uint64_t> hashes) noexcept {
     return native_invoker::ready() && std::all_of(hashes.begin(), hashes.end(), [](auto hash) {
         return native_invoker::find_handler(hash) != nullptr;
     });
+}
+
+// Script thread. Refilling the magazine while the ped shoots or reloads restarts the reload: a pump
+// shotgun loads shell by shell, so holding the trigger with a 250 ms refill only ever reloaded.
+bool magazine_refill_safe(native_invoker::Ped ped) {
+    if (native_invoker::find_handler(kIsPedReloading) &&
+        native_invoker::invoke<bool>(kIsPedReloading, ped)) return false;
+    return !(native_invoker::find_handler(kIsPedShooting) && native_invoker::invoke<bool>(kIsPedShooting, ped));
 }
 
 std::uint64_t player_policy_hash(PlayerPolicy policy) noexcept {
@@ -1382,7 +1391,7 @@ void tick() {
         const auto now = GetTickCount64();
         if (!g_auto_refill_last_apply || now - g_auto_refill_last_apply >= 750) {
             const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
-            if (ped.IsValid() && native_invoker::invoke<bool>(kDoesEntityExist, ped))
+            if (ped.IsValid() && native_invoker::invoke<bool>(kDoesEntityExist, ped) && magazine_refill_safe(ped))
                 native_invoker::invoke<bool>(kRefillAmmoInCurrentPedWeapon, ped);
             g_auto_refill_last_apply = now;
         }
@@ -1391,9 +1400,11 @@ void tick() {
         const auto now = GetTickCount64();
         const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
         if (ped.IsValid() && native_invoker::invoke<bool>(kDoesEntityExist, ped)) {
-            // The held weapon's magazine and reserve, often enough that firing never runs dry.
+            // The held weapon's magazine, often enough that firing never runs dry. With the infinite clip
+            // flag on the magazine never empties, so it isn't refilled at all (see magazine_refill_safe).
             if (now - g_all_ammo_last_refill >= 250) {
-                native_invoker::invoke<bool>(kRefillAmmoInCurrentPedWeapon, ped);
+                if (!g_infinite_ammo_enabled.load(std::memory_order_acquire) && magazine_refill_safe(ped))
+                    native_invoker::invoke<bool>(kRefillAmmoInCurrentPedWeapon, ped);
                 g_all_ammo_last_refill = now;
             }
             // Every ammo type's reserve, so weapons not in hand are full when drawn.

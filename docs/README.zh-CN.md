@@ -5,6 +5,12 @@
 适用于 Windows x64 的 GTA VI 单机修改器，配合 [vodka](https://github.com/skuza-oss/vodka)（larp）和 [VIctory](https://github.com/Marvisak/VIctory) runner 使用，目标游戏版本为 Scarlett `1.0.2.1`。本项目 fork 自 [oakboat/gta6master](https://github.com/oakboat/gta6master)，并针对 vodka 做了适配。
 
 <p align="center">
+  <a href="https://www.buymeacoffee.com/dliedke" target="_blank" rel="noopener noreferrer"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="45"></a>
+</p>
+
+<p align="center">☕ 如果这个修改器让你的游戏更有趣，欢迎请我喝杯咖啡，这能让更新持续下去。非常感谢你的支持！❤️</p>
+
+<p align="center">
   <img src="images/menu-favorites.png" alt="收藏" width="49%">
   <img src="images/menu-vehicle.png" alt="载具" width="49%">
 </p>
@@ -48,7 +54,7 @@
 | 游戏内秘籍 | 游戏自带秘籍，可自由组合：免疫摔伤、燃烧弹药、爆炸霰弹枪、屏幕滤镜、现金、护甲、降落伞、时间与天气、秘籍载具 |
 | 传送 | 标点传送与自动传送、保存位置、坐标传送、撤销传送 |
 | 世界 | 时间和天气控制、游戏速度（0.1x-2x）、交通和行人密度、停电效果、周边区域操作 |
-| 进度 | 角色属性等级、犯罪档案、关系和现金 |
+| 进度 | 角色属性等级、犯罪档案与分数、伴侣关系（两者都可锁定）、现金和 BuckMe（银行）存款 |
 | 脚本 | 你自己的 Lua 页面和自动化脚本 |
 | 设置 | 语言、菜单快捷键和标点传送键、速度表悬浮窗与单位、日志 |
 
@@ -91,3 +97,36 @@ ctest --test-dir build -C Release --output-on-failure
 - **[oakboat/gta6master](https://github.com/oakboat/gta6master)**（oakboat 及贡献者）是原版修改器，这里几乎所有内容都来自该项目。请为原项目点星支持。
 - **[vodka](https://github.com/skuza-oss/vodka)** 和 **[VIctory](https://github.com/Marvisak/VIctory)** 是修改器配合使用的 runner。
 - **[Dear ImGui](https://github.com/ocornut/imgui)**、**[MinHook](https://github.com/TsudaKageyu/minhook)** 和 **[Lua](https://www.lua.org/)** 按各自许可证使用，许可证随发行 ZIP 一同提供。
+
+## 提示：圆满结局
+
+GTA VI 有一个圆满结局 **Two Years Later**（两年后），杰森和露西亚都活了下来，并和儿子在一起。下面有剧情结局的剧透。
+
+<details>
+<summary>如何达成 <b>Two Years Later</b> 结局</summary>
+
+**1. 最后一个任务之前**
+
+| 条件 | 要求 | 在修改器中 |
+| --- | --- | --- |
+| 伴侣关系 | 🔥 最高等级（4/4） | **进度** 标签页：把 **伴侣关系点数** 设为 100，点击 **设置**，然后打开 **锁定伴侣关系** |
+| 杰森的犯罪档案 | 职业 | **进度** 标签页，**杰森**：在 **杰森的档案** 中选择 **职业**，然后打开 **锁定杰森的档案** |
+| 露西亚的犯罪档案 | 职业 | **进度** 标签页，**露西亚**：在 **露西亚的档案** 中选择 **职业**，然后打开 **锁定露西亚的档案** |
+| BuckMe 家庭储蓄 | 2,000,000 美元 | **进度** 标签页，**资金与福利**：存入金额，然后在游戏中转入家庭储蓄 |
+
+钱必须存在家庭储蓄中，个人账户里的钱不算。
+
+**2. 最终任务中的选择**
+
+1. 射杀 Méndez，拒绝他的交易。
+2. 在桥上选择 **Swim for It**（游泳逃走）。
+3. 出现 **Exit**（下车）选项时，在时间结束前和露西亚一起下车。
+4. 杰森必须徒手下车，不能拿武器。
+
+**3. 圆满结局会发生什么？**
+
+杰森被捕，露西亚成功逃脱。两年后，她用这笔钱换回了杰森的自由，两人带着儿子一起离开。
+
+如果你已经通关，不一定要重新开始。片尾字幕之后，你仍然可以提升犯罪档案并攒钱。但伴侣关系等级会被固定，可能需要读取更早的存档。
+
+</details>

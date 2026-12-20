@@ -5,6 +5,12 @@
 Un trainer solo pour GTA VI sous Windows x64, qui fonctionne avec les runners [vodka](https://github.com/skuza-oss/vodka) (larp) et [VIctory](https://github.com/Marvisak/VIctory). Il cible le build Scarlett `1.0.2.1`. C’est un fork de [oakboat/gta6master](https://github.com/oakboat/gta6master), adapté à vodka.
 
 <p align="center">
+  <a href="https://www.buymeacoffee.com/dliedke" target="_blank" rel="noopener noreferrer"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="45"></a>
+</p>
+
+<p align="center">☕ Si le trainer a rendu votre partie plus amusante, offrez-moi un café. Ça aide à continuer les mises à jour. Merci beaucoup pour votre soutien ! ❤️</p>
+
+<p align="center">
   <img src="images/menu-favorites.png" alt="Favoris" width="49%">
   <img src="images/menu-vehicle.png" alt="Véhicule" width="49%">
 </p>
@@ -46,7 +52,7 @@ Injectez dans `vodka.exe`, pas dans `vodka-launcher.exe`. Tant que le menu est o
 | Cheats du jeu | Les cheats du jeu lui-même, combinables : pas de dégâts de chute, munitions incendiaires, fusil à pompe explosif, filtres d’écran, argent, armure, parachute, heure et météo, véhicules de cheat |
 | Téléportation | Téléportation au point de passage et automatique, lieux enregistrés, coordonnées, annulation de téléportation |
 | Monde | Heure et météo, vitesse du jeu (0.1x-2x), densité de la circulation et des piétons, panne de courant, actions sur la zone proche |
-| Progression | Rangs du personnage, profil criminel, relations et argent |
+| Progression | Rangs du personnage, profil criminel et score, relation (les deux peuvent être verrouillés), argent et dépôts bancaires BuckMe |
 | Scripts | Vos propres onglets et automatisations Lua |
 | Paramètres | Langue, touches du menu et touche du point de passage, compteur de vitesse en surimpression et unité, journal |
 
@@ -89,3 +95,36 @@ Les programmes sont générés dans `build\bin\Release`. GitHub Actions construi
 - **[oakboat/gta6master](https://github.com/oakboat/gta6master)** d’oakboat et ses contributeurs est le trainer d’origine. Presque tout ici vient de ce projet. Pensez à lui donner une étoile et à le soutenir.
 - **[vodka](https://github.com/skuza-oss/vodka)** et **[VIctory](https://github.com/Marvisak/VIctory)** sont les runners avec lesquels le trainer fonctionne.
 - **[Dear ImGui](https://github.com/ocornut/imgui)**, **[MinHook](https://github.com/TsudaKageyu/minhook)** et **[Lua](https://www.lua.org/)** sont utilisés sous leurs propres licences, incluses dans le ZIP de la release.
+
+## Astuce : la fin heureuse
+
+GTA VI a une fin heureuse, **Two Years Later** (Deux ans plus tard), où Jason et Lucia survivent et restent ensemble avec leur fils. Spoilers sur la fin de l’histoire ci-dessous.
+
+<details>
+<summary>Comment obtenir la fin <b>Two Years Later</b></summary>
+
+**1. Avant la dernière mission**
+
+| Condition | Requis | Dans le trainer |
+| --- | --- | --- |
+| Relation | 🔥 Niveau maximum (4/4) | Onglet **Progression** : réglez **Points de relation** sur 100, cliquez sur **Définir**, puis activez **Verrouiller la relation** |
+| Profil criminel de Jason | Professionnel | Onglet **Progression**, **Jason** : choisissez **Professionnel** dans **Profil de Jason**, puis activez **Verrouiller le profil de Jason** |
+| Profil criminel de Lucia | Professionnel | Onglet **Progression**, **Lucia** : choisissez **Professionnel** dans **Profil de Lucia**, puis activez **Verrouiller le profil de Lucia** |
+| Épargne familiale BuckMe | 2 000 000 $ | Onglet **Progression**, **Argent et avantages** : déposez l’argent, puis transférez-le vers l’épargne familiale dans le jeu |
+
+L’argent doit être sur l’épargne familiale. L’argent des comptes personnels ne compte pas.
+
+**2. Choix dans la mission finale**
+
+1. Tirez sur Méndez et refusez son marché.
+2. Sur le pont, choisissez **Swim for It** (Fuir à la nage).
+3. Quand **Exit** (Sortir) apparaît, sortez de la voiture avec Lucia avant la fin du temps.
+4. Jason doit sortir sans arme.
+
+**3. Que se passe-t-il dans la fin heureuse ?**
+
+Jason est arrêté et Lucia s’enfuit. Deux ans plus tard, elle utilise l’argent pour lui rendre sa liberté, et ils repartent ensemble avec leur fils.
+
+Si vous avez déjà terminé l’histoire, vous n’avez pas forcément besoin de recommencer. Après le générique, vous pouvez encore améliorer les profils criminels et mettre de l’argent de côté. Le niveau de relation reste toutefois figé, il faudra donc peut-être une sauvegarde plus ancienne.
+
+</details>
