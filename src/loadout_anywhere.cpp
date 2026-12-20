@@ -258,18 +258,32 @@ bool available() noexcept { return native_invoker::ready() && script_call::usabl
 
 bool enabled(Toggle toggle) noexcept { return of(toggle).enabled.load(std::memory_order_acquire); }
 
-bool set_enabled(Toggle toggle, bool value) noexcept {
-    if (value && !available()) return false;
-    auto& s = of(toggle);
+namespace {
+void store(Switch& s, bool value) noexcept {
     if (s.enabled.exchange(value, std::memory_order_acq_rel) != value)
         gta6master_log::write(std::string(s.label) + (value ? ": switch on requested." : ": switch off requested."));
+}
+
+Wanted wanted() noexcept { return {enabled(Toggle::Weapons), enabled(Toggle::Outfits)}; }
+bool wanted_ok() noexcept { return wanted() == consistent(wanted()); }
+}  // namespace
+
+bool set_enabled(Toggle toggle, bool value) noexcept {
+    if (value && !available()) return false;
+    const auto next = wanted_after(wanted(), toggle == Toggle::Outfits, value);
+    store(g_weapons, next.weapons);  // weapons first: outfits only counts once it is wanted
+    store(g_outfits, next.outfits);
     return true;
 }
 
 void tick() {
     if (g_stopping.load(std::memory_order_acquire)) return;
     const auto now = GetTickCount64();
-    for (auto* s : g_switches) tick_switch(*s, now);
+    for (auto* s : g_switches) {
+        tick_switch(*s, now);
+        // Weapons may have switched itself off (not available, code mismatch): outfits goes with it.
+        if (s == &g_weapons && !wanted_ok()) store(g_outfits, false);
+    }
 }
 
 void shutdown() noexcept {

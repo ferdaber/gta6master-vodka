@@ -600,8 +600,7 @@ static_assert(option_specs_ordered(), "option_specs must list every Option in en
 // To exempt another option, add it here.
 constexpr Option autostart_excluded_options[]{
     Option::GameSpeed,
-    Option::LoadoutAnywhere,  // code patches: only ever switched on by hand
-    Option::LoadoutOutfits,
+    Option::LoadoutOutfits,  // changes the loadout wheel's outfit list; only ever switched on by hand
 };
 
 constexpr bool autostart_allowed(Option option) {
@@ -609,7 +608,7 @@ constexpr bool autostart_allowed(Option option) {
         std::end(autostart_excluded_options);
 }
 static_assert(!autostart_allowed(Option::GameSpeed));
-static_assert(!autostart_allowed(Option::LoadoutAnywhere) && !autostart_allowed(Option::LoadoutOutfits));
+static_assert(!autostart_allowed(Option::LoadoutOutfits) && autostart_allowed(Option::LoadoutAnywhere));
 
 // The slot cheat an option stands for (None for every other option). Autostart turns on a slot-cheat
 // favorite only when no earlier favorite conflicts with it (builtin_cheats::autostart_slot_keep, which

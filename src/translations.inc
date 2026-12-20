@@ -941,7 +941,7 @@ MESSAGE(LoadoutOutfitsWaiting, "Change outfits anywhere: waiting for the story s
 MESSAGE(LoadoutOutfitsFailed, "Change outfits anywhere was not switched on: the game's code did not match (see the log).", "随处更换服装未开启：游戏代码不匹配（请查看日志）。")
 MESSAGE(PlayerLoadoutSection, "Loadout", "配装")
 MESSAGE(LoadoutAnywhereHelp, "Open the weapon wheel on foot and use L2/R2 on a slot to swap weapons, as in an owned vehicle.", "步行时打开武器轮盘，在槽位上使用 L2/R2 更换武器，就像在自己的载具中一样。")
-MESSAGE(LoadoutOutfitsHelp, "The loadout wheel also lists your outfits. On foot it needs Change loadout anywhere; it also works in an owned vehicle and at a weapon locker.", "配装轮盘也会列出你的服装。步行时需要开启“随处更换配装”；在自己的载具中和武器柜处也可使用。")
+MESSAGE(LoadoutOutfitsHelp, "The loadout wheel also lists your outfits. Switching this on also switches on Change loadout anywhere.", "配装轮盘也会列出你的服装。开启此项时也会同时开启“随处更换配装”。")
 MESSAGE(PlayerBankSection, "BuckMe (bank)", "BuckMe（银行）")
 MESSAGE(BankBalance, "BuckMe balance: %s", "BuckMe 余额：%s")
 MESSAGE(BankBalanceUnavailable, "BuckMe balance: n/a", "BuckMe 余额：不可用")
