@@ -194,6 +194,9 @@ if(BUILD_TESTING)
     add_executable(gta6master_saved_locations_test tests/saved_locations.cpp src/saved_locations.cpp)
     target_include_directories(gta6master_saved_locations_test PRIVATE src)
     add_test(NAME saved_locations_reorder COMMAND gta6master_saved_locations_test)
+    add_executable(gta6master_favorites_test tests/favorites.cpp)
+    target_include_directories(gta6master_favorites_test PRIVATE src)
+    add_test(NAME favorites_order_and_startup COMMAND gta6master_favorites_test)
     # Draws the real menu without the game (docs/ui-validation.md). preview.cpp includes app.cpp.
     if(MSVC)
     add_executable(gta6master_ui_preview tests/ui/preview.cpp tests/ui/search_hooks.cpp tests/ui/fake_runtime.cpp
