@@ -15,6 +15,7 @@
 #include "builtin_cheats.hpp"
 #include "ride_skip.hpp"
 #include "scooter_bros.hpp"
+#include "tool_unlocks.hpp"
 #include "loadout_anywhere_runtime.hpp"
 #include "group_members.hpp"
 #include "script_call.hpp"
@@ -1160,6 +1161,7 @@ void tick() {
     builtin_cheats::tick();
     ride_skip::tick();
     scooter_bros::tick();
+    tool_unlocks::tick();
     loadout_anywhere::tick();
     trainer_features::tick();
     tick_shooting_modifiers();
@@ -1593,6 +1595,7 @@ bool shutdown() {
         cheat_features::shutdown();
         ride_skip::shutdown();
         scooter_bros::shutdown();
+        tool_unlocks::shutdown();
         loadout_anywhere::shutdown();
         g_weapon_acquisition.reset();
         g_weapon_acquisition_pending.store(false, std::memory_order_release);

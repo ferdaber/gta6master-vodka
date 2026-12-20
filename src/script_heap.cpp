@@ -75,7 +75,7 @@ bool record_matches(std::uintptr_t record, const Type& type, ReadableRanges& ran
         ranges.read(program + kProgramHash, program_hash) && program_hash == type.program_hash;
 }
 
-bool scan_space(std::uintptr_t space_global, const Type& type, std::size_t& budget,
+bool scan_space(std::uintptr_t space_global, const Type& type, Accept accept, void* user, std::size_t& budget,
                 std::unordered_set<std::uintptr_t>& rejected, ReadableRanges& ranges, Found& out) {
     std::uintptr_t base{};
     if (!space_global || !game_memory::read(space_global, base) || base < 0x10000) return false;
@@ -126,7 +126,10 @@ bool scan_space(std::uintptr_t space_global, const Type& type, std::size_t& budg
                     out.record = record;
                     out.program = program;
                 }
-                out.object = start + offset + pos;
+                const std::uintptr_t candidate = start + offset + pos;
+                // The caller's test sees every object of the type in turn; a refusal moves on to the next.
+                if (accept && !accept(user, candidate)) continue;
+                out.object = candidate;
                 return true;
             }
         }
@@ -159,7 +162,7 @@ bool available() noexcept {
         g_young_space_global.load(std::memory_order_acquire) != 0;
 }
 
-bool find_first(const Type& type, Found& out) noexcept {
+bool find_matching(const Type& type, Accept accept, void* user, Found& out) noexcept {
     out = {};
     if (!available()) return false;
     try {
@@ -167,13 +170,18 @@ bool find_first(const Type& type, Found& out) noexcept {
         rejected.reserve(2048);
         ReadableRanges ranges;
         std::size_t budget = kScanBudget;
-        return scan_space(g_old_space_global.load(std::memory_order_acquire), type, budget, rejected, ranges, out) ||
-            scan_space(g_young_space_global.load(std::memory_order_acquire), type, budget, rejected, ranges, out);
+        const bool found =
+            scan_space(g_old_space_global.load(std::memory_order_acquire), type, accept, user, budget, rejected, ranges, out) ||
+            scan_space(g_young_space_global.load(std::memory_order_acquire), type, accept, user, budget, rejected, ranges, out);
+        if (!found) out = {};  // a scan that saw the type but no accepted object leaves no half answer
+        return found;
     } catch (...) {
         out = {};
         return false;
     }
 }
+
+bool find_first(const Type& type, Found& out) noexcept { return find_matching(type, nullptr, nullptr, out); }
 
 bool still_there(std::uintptr_t object, std::uintptr_t record) noexcept {
     std::uint64_t header{};

@@ -13,6 +13,7 @@
 #include "builtin_cheats.hpp"
 #include "ride_skip.hpp"
 #include "scooter_bros.hpp"
+#include "tool_unlocks.hpp"
 #include "loadout_anywhere_runtime.hpp"
 #include "cheat_features.hpp"
 #include "host_input.hpp"
@@ -1645,11 +1646,12 @@ private:
         }
     }
 
-    // Dimmed text inside a flow (a status next to the button it belongs to).
-    void flow_text(const char* text) {
+    // Text inside a flow (a status next to the button it belongs to), dimmed unless it needs attention.
+    void flow_text(const char* text, bool dim = true) {
         flow_place(ImGui::CalcTextSize(text).x);
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", text);
+        if (dim) ImGui::TextDisabled("%s", text);
+        else ImGui::TextUnformatted(text);
     }
 
     // Call right before a slider, combo or input whose value_button() is the short "Set". It makes room for
@@ -2934,6 +2936,40 @@ private:
         hint(text(Text::BankHelp));
     }
 
+    // Tools: the three one-time unlocks of the current character. Each row is a button, its hint and the
+    // game's answer, which the page asks for by drawing it (tool_unlocks::status).
+    void draw_progress_tools() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        section(text(Text::ToolsSection));
+        struct Row { tool_unlocks::Tool tool; Text label; Text hint; };
+        const Row rows[] = {
+            {tool_unlocks::Tool::SlimJim, Text::UnlockSlimJim, Text::UnlockSlimJimHint},
+            {tool_unlocks::Tool::KeyCloner, Text::UnlockKeyCloner, Text::UnlockKeyClonerHint},
+            {tool_unlocks::Tool::SnapGun, Text::UnlockSnapGun, Text::UnlockSnapGunHint},
+        };
+        float width = 0.0f;
+        for (const auto& row : rows) width = std::max(width, button_width(text(row.label)));
+        const bool idle = tool_unlocks::available() && !tool_unlocks::busy();
+        for (const auto& row : rows) {
+            const auto shown = tool_unlocks::status(row.tool);
+            flow_begin();
+            flow_place(width);
+            ImGui::BeginDisabled(!(idle && tool_unlocks::can_give(shown)));
+            const bool clicked = ImGui::Button(text(row.label), ImVec2(width, 0.0f));
+            ImGui::EndDisabled();
+            if (clicked) tool_unlocks::request_give(row.tool);
+            hint(text(row.hint));
+            switch (shown) {
+            case tool_unlocks::Display::Unavailable: flow_text(text(Text::ToolNotAvailable)); break;
+            case tool_unlocks::Display::NotOwned: flow_text(text(Text::ToolNotOwned)); break;
+            case tool_unlocks::Display::Owned: flow_text(text(Text::ToolOwned)); break;
+            case tool_unlocks::Display::Checking: flow_text(text(Text::ToolChecking)); break;
+            case tool_unlocks::Display::Added: flow_text(text(Text::ToolAdded)); break;
+            case tool_unlocks::Display::Failed: flow_text(text(Text::ToolAddFailed), false); break;
+            }
+        }
+    }
+
     void draw_progress_tab() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         help(text(Text::ProgressHelp));
@@ -2946,6 +2982,7 @@ private:
         draw_progress_fitness();
         draw_progress_relationship();
         draw_progress_cash();
+        draw_progress_tools();
     }
 
     // Vehicle browser: Favorites, Recent, All and the catalog's classes on the left, the matching

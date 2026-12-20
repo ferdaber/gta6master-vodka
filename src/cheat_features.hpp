@@ -23,6 +23,9 @@ inline constexpr std::uint32_t kT829Slot8InitOffset = 0x09B068u;
 
 inline constexpr std::uint32_t kStoryCompleteUnlockHash = 0xCA39875Fu;
 
+// IsUnlockFlagSet mask 2 is the "earned" bit (native 0x49FBF18A3B499F38 always passes 2).
+inline constexpr std::uint8_t kUnlockMaskEarned = 2;
+
 // Sorted 61-entry table of built-in cheat challenge unlock hashes from c3607fd5:f_043b04.
 inline constexpr std::uint32_t kCheatUnlockHashes[]{
     0x008ED056u, 0x04D370A8u, 0x0E0AC767u, 0x139E9B12u, 0x17F89863u, 0x19129EC4u,
@@ -37,6 +40,12 @@ inline constexpr std::uint32_t kCheatUnlockHashes[]{
     0xD6B40416u, 0xE117791Cu, 0xE13DE1D8u, 0xF0623E2Au, 0xF1BBDA66u, 0xF57F51BFu,
     0xFDE0F9EEu,
 };
+
+// A temporary per-hash override for one tool's give: only `forced` (when not 0), only the "earned"
+// question (mask 2). Independent of the toggles below.
+[[nodiscard]] constexpr bool should_force_unlock(std::uint32_t hash, std::uint32_t forced, std::uint8_t mask) noexcept {
+    return forced != 0 && hash == forced && mask == kUnlockMaskEarned;
+}
 
 [[nodiscard]] inline bool should_override_unlock(
     std::uint32_t hash, bool unlock_before_story, bool unlock_all) noexcept {
@@ -91,6 +100,22 @@ bool apply_hook_request() noexcept;
 bool disable_hook() noexcept;
 [[nodiscard]] bool idle() noexcept;
 bool remove_hook() noexcept;
+
+// True once the menu thread has installed the IsUnlockFlagSet hook (any thread).
+[[nodiscard]] bool unlock_hook_installed() noexcept;
+
+// Temporary override of IsUnlockFlagSet(mgr, hash, 2) for ONE hash (0 clears it). Any thread. Asks the
+// menu thread to install the hook when it is not installed yet. Used only while a tool is being given;
+// nothing is persisted. forced_unlock_hits counts the answers given.
+bool force_unlock(std::uint32_t hash) noexcept;
+[[nodiscard]] std::uint32_t forced_unlock_hits() noexcept;
+// Game script thread. Reads the unlock table (guarded copies, no lock): is `hash` registered?
+// `readable` is false when the table could not be read.
+struct UnlockEntry {
+    bool readable{};
+    bool registered{};
+};
+UnlockEntry read_unlock_entry(std::uint32_t hash) noexcept;
 
 [[nodiscard]] bool available() noexcept;
 [[nodiscard]] bool toggle_enabled(Toggle toggle) noexcept;
