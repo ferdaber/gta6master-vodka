@@ -985,4 +985,4 @@ TRANSLATION(DepositAllUnconfirmed, "De game heeft de storting niet bevestigd. Co
 TRANSLATION(SavingSection, "Opslaan")
 TRANSLATION(SaveDuringMissions, "Opslaan tijdens missies")
 TRANSLATION(SaveDuringMissionsHint, "Zet opslaan in het pauzemenu weer aan terwijl een missie of andere activiteit bezig is. Tijdens gevechten kun je nog steeds niet opslaan.")
-TRANSLATION(SaveDuringMissionsHelp, "Gebruik een nieuw opslagslot: een save die tijdens een missie is gemaakt, brengt je bij het laden misschien niet terug in die missie.")
+TRANSLATION(SaveDuringMissionsHelp, "Gebruik een nieuw opslagslot: als je een save laadt die tijdens een missie is gemaakt, ga je terug naar het moment vóór het begin van die missie.")

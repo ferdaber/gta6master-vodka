@@ -985,4 +985,4 @@ TRANSLATION(DepositAllUnconfirmed, "Le jeu n'a pas confirmé le dépôt. Vérifi
 TRANSLATION(SavingSection, "Sauvegarde")
 TRANSLATION(SaveDuringMissions, "Sauvegarder pendant les missions")
 TRANSLATION(SaveDuringMissionsHint, "Réactive la sauvegarde dans le menu pause pendant une mission ou une autre activité. Il reste impossible de sauvegarder en combat.")
-TRANSLATION(SaveDuringMissionsHelp, "Utilisez un nouvel emplacement : une sauvegarde faite pendant une mission peut ne pas vous ramener dans cette mission.")
+TRANSLATION(SaveDuringMissionsHelp, "Utilisez un nouvel emplacement : charger une sauvegarde faite pendant une mission vous ramène avant le début de cette mission.")

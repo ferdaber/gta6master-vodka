@@ -1035,4 +1035,4 @@ MESSAGE(DepositAllUnconfirmed, "The game did not confirm the deposit. Check your
 MESSAGE(SavingSection, "Saving", "存档")
 MESSAGE(SaveDuringMissions, "Save during missions", "任务中允许存档")
 MESSAGE(SaveDuringMissionsHint, "Turns Save Game in the Pause menu back on while a mission or other activity is running. You still can't save during combat.", "在任务或其他活动进行时，重新启用暂停菜单中的保存游戏。战斗中仍无法存档。")
-MESSAGE(SaveDuringMissionsHelp, "Use a new save slot: a save made during a mission may not load back into that mission.", "请使用新的存档位：任务中创建的存档可能无法载入回该任务。")
+MESSAGE(SaveDuringMissionsHelp, "Use a new save slot: loading a save made during a mission puts you back before that mission started.", "请使用新的存档位：载入任务中创建的存档会回到该任务开始之前。")

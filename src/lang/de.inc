@@ -987,4 +987,4 @@ TRANSLATION(DepositAllUnconfirmed, "Das Spiel hat die Einzahlung nicht bestätig
 TRANSLATION(SavingSection, "Speichern")
 TRANSLATION(SaveDuringMissions, "Während Missionen speichern")
 TRANSLATION(SaveDuringMissionsHint, "Schaltet das Speichern im Pausenmenü wieder frei, während eine Mission oder andere Aktivität läuft. Im Kampf kannst du weiterhin nicht speichern.")
-TRANSLATION(SaveDuringMissionsHelp, "Nutze einen neuen Speicherplatz: Ein Spielstand aus einer Mission führt beim Laden eventuell nicht in diese Mission zurück.")
+TRANSLATION(SaveDuringMissionsHelp, "Nutze einen neuen Speicherplatz: Ein Spielstand aus einer Mission bringt dich beim Laden an den Punkt vor Beginn dieser Mission zurück.")
