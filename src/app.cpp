@@ -3016,6 +3016,10 @@ private:
         if (value_button(text(Text::AddBank), bank_ready, false)) player_progress::add_bank(bank_amount_);
         if (value_button(text(Text::SetBank), bank_ready, false)) player_progress::set_bank(bank_amount_);
         hint(text(Text::BankHelp));
+        flow_begin();
+        if (flow_button(text(Text::DepositAllCash), player_progress::deposit_all_available() && !player_progress::cash_busy()))
+            player_progress::deposit_all_cash();
+        hint(text(Text::DepositAllHelp));
     }
 
     // Tools: the three one-time unlocks of the current character. Each row is a button, its hint and the
@@ -4189,6 +4193,19 @@ private:
         ImGui::EndTable();
     }
 
+    // The status message; the ones with amounts in them get the last deposit's.
+    std::string footer_status() const {
+        const Text key = game_features::status();
+        const char* message = i18n::utf8(language_, key);
+        if (key != Text::DepositAllDone && key != Text::DepositAllLimit) return message;
+        const auto last = player_progress::last_deposit_all();
+        char line[512];
+        if (key == Text::DepositAllDone) std::snprintf(line, sizeof(line), message, dollars(last.amount).c_str());
+        else std::snprintf(line, sizeof(line), message, dollars(last.amount).c_str(), dollars(last.limit).c_str(),
+            dollars(last.left).c_str());
+        return line;
+    }
+
     // Footer: the status message, and while the controller drives the menu, small dimmed button
     // hints on the right (Xbox and PlayStation names). The hints are painted, not laid out as
     // items, so the footer keeps its size and the D-pad never lands on them. They hide again on
@@ -4238,11 +4255,11 @@ private:
         const ImVec2 line = ImGui::GetCursorScreenPos();
         const float line_height = ImGui::GetTextLineHeight();
         if (hints.empty()) {
-            ImGui::TextWrapped("%s", text(game_features::status()));
+            ImGui::TextWrapped("%s", footer_status().c_str());
             return;
         }
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + available - hints_width - hint_gap);
-        ImGui::TextUnformatted(text(game_features::status()));
+        ImGui::TextUnformatted(footer_status().c_str());
         ImGui::PopTextWrapPos();
 
         ImGui::PushFont(nullptr, 13.0f);
@@ -4760,14 +4777,14 @@ private:
             ImGui::PopItemWidth();
             ImGui::EndChild();
         }
-        const auto status = text(game_features::status());
+        const auto status = footer_status();
         gap(ui_style::kSpaceS);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(style.WindowPadding.x, footer_padding_y));
         begin_child("MenuStatus", ImVec2(0.0f, footer_height), ImGuiChildFlags_Borders,
             ImGuiWindowFlags_NoScrollbar);
         draw_status_line();
         if (ImGui::GetCursorPosY() > footer_padding_y + ImGui::GetTextLineHeight() * 1.5f &&
-            ImGui::IsWindowHovered()) ImGui::SetTooltip("%s", status);
+            ImGui::IsWindowHovered()) ImGui::SetTooltip("%s", status.c_str());
         ImGui::EndChild();
         ImGui::PopStyleVar();
         ImGui::End();

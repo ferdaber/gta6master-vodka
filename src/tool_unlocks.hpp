@@ -1,9 +1,11 @@
 #pragma once
 
 #include "script_context.hpp"
+#include "script_heap.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 // Tool unlocks (Progress page, "Tools"): gives the player's character the slim jim, the key cloner or the
 // snap gun before the story hands them out, and shows which of them the character already has. Spec and
@@ -383,6 +385,20 @@ inline constexpr std::uint64_t kStatusWantedMs = 3000;
 // Menu thread: asks the game script thread to give the tool. False when it was not accepted (not available,
 // another give in progress).
 bool request_give(Tool tool);
+
+// The player's component of another type whose VM +0 is the entity object S, as the tools component's is
+// (cash_deposit's wallet). Found and proven the same way: the player's handle, then the entity registry.
+struct PlayerComponent {
+    script_heap::Found at;
+    std::uintptr_t entity{};
+    std::int32_t handle{};
+    std::uintptr_t context{};  // the main story context to call in
+};
+// Game script thread, outside the VM lock: allocates and scans the heap. `why` says what stopped it.
+[[nodiscard]] bool find_player_component(std::uint64_t type_hash, PlayerComponent& out, std::string& why);
+// For script_call's argument callback: null while the component is where it was found and still has the same
+// entity, else the reason to refuse (a literal). No allocation, no logging.
+[[nodiscard]] const char* component_refusal(const PlayerComponent& component) noexcept;
 
 // Game script thread only, from game_features::tick: the status check, a queued give and its polling.
 void tick() noexcept;

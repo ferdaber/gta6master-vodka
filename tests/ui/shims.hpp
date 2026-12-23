@@ -12,6 +12,7 @@
 #include "../../src/fitness_features.hpp"
 #include "../../src/game_features.hpp"
 #include "../../src/logger.hpp"
+#include "../../src/player_progress.hpp"
 #include "../../src/ride_skip.hpp"
 #include "../../src/scooter_bros.hpp"
 #include "../../src/tool_unlocks.hpp"
@@ -98,6 +99,11 @@ namespace shim_scooter_bros {
 using namespace ::scooter_bros;
 inline bool available() noexcept { return ui_preview::game_ready(); }
 } // namespace shim_scooter_bros
+
+namespace shim_player_progress {
+using namespace ::player_progress;
+inline bool deposit_all_available() noexcept { return ui_preview::game_ready(); }
+} // namespace shim_player_progress
 
 namespace shim_tool_unlocks {
 using namespace ::tool_unlocks;

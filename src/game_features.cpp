@@ -3868,5 +3868,9 @@ void report_status(Text value) {
     g_status.store(value, std::memory_order_release);
     gta6master_log::write(i18n::utf8(i18n::Language::English, value));
 }
+void report_status(Text value, const std::string& logged) {
+    g_status.store(value, std::memory_order_release);
+    gta6master_log::write(logged);
+}
 
 } // namespace game_features

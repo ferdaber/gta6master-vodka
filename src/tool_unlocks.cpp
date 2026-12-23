@@ -87,7 +87,7 @@ struct Scan {
     CandidateSet candidates;
 };
 
-// Called by the heap scan for every T8361 in turn (outside the VM lock). It never takes an object, so the
+// Called by the heap scan for every T8361 (or other component, see find_player_component) in turn (outside the VM lock). It never takes an object, so the
 // whole heap is seen; repeats and stale copies are de-duplicated by address.
 bool accept_component(void* user, std::uintptr_t object) noexcept {
     auto& scan = *static_cast<Scan*>(user);
@@ -234,13 +234,14 @@ struct Located {
 
 // Finds the player's candidate components and the registries' answers, and picks the target. Allocates
 // (heap scans) and makes the registry reads: never inside the VM lock. Logs nothing.
-Basis locate(std::uintptr_t context, const Player& player, Located& out) {
+Basis locate(std::uintptr_t context, const Player& player, Located& out,
+             std::uint64_t component_type = kComponentTypeHash) {
     out = {};
     out.handle = player.handle;
     Scan scan;
     scan.player = player.handle;
     script_heap::Found unused;
-    (void)script_heap::find_matching({kComponentTypeHash, kSharedProgramHash}, accept_component, &scan, unused);
+    (void)script_heap::find_matching({component_type, kSharedProgramHash}, accept_component, &scan, unused);
     out.candidates = scan.candidates;
 
     // The registries are only worth their calls when there is something to choose from.
@@ -572,6 +573,30 @@ void poll_status() {
 }
 
 }  // namespace
+
+bool find_player_component(std::uint64_t type_hash, PlayerComponent& out, std::string& why) {
+    out = {};
+    if (const char* reason = unavailable_reason()) { why = reason; return false; }
+    const auto context = main_context();
+    if (!context) { why = "no running script context that runs both c3607fd5 and 17ca1d94"; return false; }
+    const Player player = current_player();
+    if (player.state != PlayerState::Ok) { why = "the player's handle is not available"; return false; }
+    Located at;
+    if (!may_give(locate(context, player, at, type_hash)) || at.candidates.dropped != 0) {
+        why = "no registry-held component. " + detail(at);
+        return false;
+    }
+    out = {at.target, at.target_entity, at.handle, context};
+    return true;
+}
+
+const char* component_refusal(const PlayerComponent& component) noexcept {
+    if (!script_heap::still_there(component.at.object, component.at.record)) return "the component moved";
+    const auto now = inspect(game_memory::Reader{}, component.at.object);
+    if (now.verdict != Verdict::Accepted || now.handle != component.handle || now.entity != component.entity)
+        return "the component no longer has the same entity";
+    return nullptr;
+}
 
 Display status(Tool tool) noexcept {
     g_asked_ms.store(GetTickCount64(), std::memory_order_release);

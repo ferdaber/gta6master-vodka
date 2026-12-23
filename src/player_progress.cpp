@@ -1,9 +1,13 @@
 #include "player_progress.hpp"
+#include "cash_deposit.hpp"
 #include "fault_guard.hpp"
 #include "game_features.hpp"
 #include "native_invoker.hpp"
 #include "game_memory.hpp"
 #include "logger.hpp"
+#include "script_call.hpp"
+#include "script_heap.hpp"
+#include "tool_unlocks.hpp"
 #include <Windows.h>
 #include <algorithm>
 #include <array>
@@ -386,6 +390,136 @@ bool queue_bank(std::int64_t amount, bool absolute) {
     });
 }
 
+// ---- Deposit all cash ---------------------------------------------------------------------------------------------------
+// The ATM's own transfer (cash_deposit.hpp), called on the player's wallet component. Script thread only, but for
+// the atomics.
+std::atomic<bool> deposit_all_active{};
+std::atomic<std::int64_t> deposit_all_amount{}, deposit_all_limit{}, deposit_all_left{};
+struct DepositAllPending {
+    Ped ped{};
+    void* inventory{};
+    std::int64_t cash_before{}, bank_before{};
+    cash_deposit::Plan plan;
+    ULONGLONG submitted{};
+} deposit_all;
+
+void deposit_all_note(const std::string& line) { gta6master_log::write("Deposit all cash: " + line); }
+
+// One call of a shared script function that takes the wallet first, then `args`. The wallet is checked again
+// inside the lock, where the GC cannot move it.
+script_call::Result call_wallet(const tool_unlocks::PlayerComponent& wallet, std::uint32_t function,
+                                std::initializer_list<std::uint32_t> args, std::uint64_t& slot) {
+    slot = script_call::kNoResult;
+    auto fill = [&](script_call::CallSpec& spec) noexcept {
+        if (const char* refusal = tool_unlocks::component_refusal(wallet)) {
+            spec.refusal = refusal;
+            return false;
+        }
+        spec.code_offset = function;
+        spec.program = wallet.at.program;
+        spec.args[0] = wallet.at.object;
+        spec.argc = 1;
+        for (const auto value : args) spec.args[spec.argc++] = tool_unlocks::script_int(value);
+        spec.result_out = &slot;
+        spec.result_count = 1;
+        return true;
+    };
+    return script_call::invoke(wallet.context, "Deposit all cash", fill);
+}
+bool read_wallet(const tool_unlocks::PlayerComponent& wallet, std::uint32_t function,
+                 std::initializer_list<std::uint32_t> args, std::int64_t& amount) {
+    std::uint64_t slot{};
+    const auto result = call_wallet(wallet, function, args, slot);
+    if (cash_deposit::decode_amount(result == script_call::Result::Ok, slot, script_call::kNoResult, amount)) return true;
+    deposit_all_note(std::string("a balance could not be read: ") + script_call::describe(result));
+    return false;
+}
+// False when the transfer function cannot have run, so no money can have moved.
+bool may_have_run(script_call::Result result) noexcept {
+    using script_call::Result;
+    switch (result) {
+    case Result::Ok: case Result::CallFaulted: case Result::NotFinished: case Result::AfterFaulted:
+    case Result::ExitFaulted: case Result::SlotNotRestored: case Result::UnlockFaulted: case Result::RestoreFaulted:
+    case Result::CleanupNotVerified: return true;
+    default: return false;
+    }
+}
+Text start_deposit_all() {
+    using namespace cash_deposit;
+    if (cash_busy()) return Text::PlayerActionAlreadyQueued;
+    const auto ped = invoke<Ped>(get_player, 0);
+    auto* owner = inventory();
+    std::int64_t cash_before{}, bank_before{};
+    if (!ped.IsValid() || !owner || !cash_balance(owner, cash_before) || !read_bank_balance(bank_before))
+        return bank_faulted.load() ? Text::BankFaulted : Text::LocalPlayerNotReady;
+
+    tool_unlocks::PlayerComponent wallet;
+    std::string why;
+    if (!tool_unlocks::find_player_component(kWalletTypeHash, wallet, why)) {
+        deposit_all_note("the player's wallet was not found: " + why);
+        return Text::DepositAllFailed;
+    }
+    std::int64_t on_hand{}, checking{}, limit{};
+    if (!read_wallet(wallet, kCashFunction, {kCashItem}, on_hand) ||
+        !read_wallet(wallet, kCheckingFunction, {kCashItem}, checking) ||
+        !read_wallet(wallet, kLimitFunction, {kCheckingLocation, kCashItem}, limit)) return Text::DepositAllFailed;
+    const auto planned = plan(on_hand, checking, limit);
+    deposit_all_note("cash " + std::to_string(on_hand) + ", BuckMe " + std::to_string(checking) + ", limit " +
+        std::to_string(limit) + "; to deposit " + std::to_string(planned.amount));
+    if (on_hand != cash_before || checking != bank_before)
+        deposit_all_note("the game's other balance readers say cash " + std::to_string(cash_before) + ", BuckMe " +
+            std::to_string(bank_before));
+    switch (planned.step) {
+    case Step::Deposit: break;
+    case Step::NoCash: return Text::DepositAllNoCash;
+    case Step::Full: return Text::DepositAllFull;
+    case Step::NoAccount: return Text::DepositAllNoAccount;
+    case Step::Invalid: return Text::DepositAllFailed;
+    }
+
+    std::uint64_t slot{};
+    const auto result = call_wallet(wallet, kTransferFunction, {static_cast<std::uint32_t>(planned.amount),
+        kOnHandLocation, kCheckingLocation, kCashItem, kAtmReason, 0, 0, 3, 0}, slot);
+    deposit_all_note(std::string("transfer ") + script_call::describe(result));
+    if (!may_have_run(result)) return Text::DepositAllFailed;
+    deposit_all = {ped, owner, cash_before, bank_before, planned, GetTickCount64()};
+    deposit_all_active.store(true);
+    return Text::BankTransactionPending;
+}
+void finish_deposit_all(Text result, std::int64_t cash_now, std::int64_t bank_now) {
+    const auto& done = deposit_all;
+    deposit_all_amount.store(done.plan.amount);
+    deposit_all_limit.store(done.plan.limit);
+    deposit_all_left.store(done.plan.left);
+    const std::string line = std::string("Deposit all cash: ") +
+        (result == Text::DepositAllUnconfirmed ? "not confirmed" : "confirmed") + ", amount " +
+        std::to_string(done.plan.amount) + "; cash " + std::to_string(done.cash_before) + " -> " +
+        std::to_string(cash_now) + ", BuckMe " + std::to_string(done.bank_before) + " -> " + std::to_string(bank_now);
+    deposit_all = {};
+    deposit_all_active.store(false);
+    game_features::report_status(result, line);
+}
+void advance_deposit_all() {
+    using namespace cash_deposit;
+    std::int64_t cash_now{-1}, bank_now{-1};
+    // Another character carries other cash: nothing can be told from it any more.
+    if (!(invoke<Ped>(get_player, 0) == deposit_all.ped) || inventory() != deposit_all.inventory) {
+        finish_deposit_all(Text::DepositAllUnconfirmed, cash_now, bank_now);
+        return;
+    }
+    if (!cash_balance(deposit_all.inventory, cash_now)) cash_now = -1;
+    if (!read_bank_balance(bank_now)) bank_now = -1;
+    switch (confirm(deposit_all.cash_before, cash_now, deposit_all.bank_before, bank_now, deposit_all.plan.amount,
+        GetTickCount64() - deposit_all.submitted)) {
+    case Progress::Waiting: return;
+    case Progress::Done:
+        if (bank_now >= 0) bank_cached.store(bank_now);
+        finish_deposit_all(deposit_all.plan.left > 0 ? Text::DepositAllLimit : Text::DepositAllDone, cash_now, bank_now);
+        return;
+    case Progress::TimedOut: finish_deposit_all(Text::DepositAllUnconfirmed, cash_now, bank_now); return;
+    }
+}
+
 // Script thread from here to the end of the namespace.
 float read_score(int character) { return invoke<float>(score_get, characters[character]); }
 int read_condition(int character) { return invoke<int>(condition_get, characters[character]); }
@@ -589,12 +723,23 @@ bool add_cash(std::int64_t amount) {
         return Text::CashTransactionPending;
     });
 }
-bool cash_busy() noexcept { return cash_active.load() || bank_active.load(); }
+bool cash_busy() noexcept { return cash_active.load() || bank_active.load() || deposit_all_active.load(); }
 bool bank_available() noexcept { return !bank_faulted.load() && bank_code_matches(); }
 std::int64_t bank_balance() noexcept { return bank_available() ? bank_cached.load() : -1; }
 std::int64_t bank_limit() noexcept { return bank_cap; }
 bool add_bank(std::int64_t amount) { return queue_bank(amount, false); }
 bool set_bank(std::int64_t target) { return queue_bank(target, true); }
+bool deposit_all_available() noexcept {
+    return bank_available() && cash_transactions_available() && script_call::usable() && script_heap::available() &&
+        handlers({get_player, tool_unlocks::kEntityToHandleNative});
+}
+bool deposit_all_cash() {
+    if (!deposit_all_available() || cash_busy()) return false;
+    return game_features::queue_action(Text::ActionQueued, [] { return start_deposit_all(); });
+}
+DepositAll last_deposit_all() noexcept {
+    return {deposit_all_amount.load(), deposit_all_limit.load(), deposit_all_left.load()};
+}
 void tick() {
     const auto now = GetTickCount64();
     if (pending_relation >= 0 && now >= relation_due) {
@@ -651,6 +796,7 @@ void tick() {
             finish_bank(balance >= bank.requested ? Text::BankTransactionComplete : Text::BankTransactionPartial, balance);
         else if (now - bank.submitted > 10000) finish_bank(Text::BankTransactionUnconfirmed, balance);
     }
+    if (deposit_all_active.load()) advance_deposit_all();
     if (!cash_active.load()) return;
     if (!(invoke<Ped>(get_player, 0) == cash.ped) || inventory() != cash.inventory) {
         finish_cash(Text::CashTransactionInterrupted); return;
@@ -667,6 +813,7 @@ void shutdown() {
     relation_lock.store(false);
     for (auto& lock : profile_locks) lock.on.store(false);
     if (cash_active.load()) finish_cash(Text::CashTransactionInterrupted);
+    if (deposit_all_active.exchange(false)) deposit_all_note("unloaded before the game confirmed it");
     if (bank_active.exchange(false)) gta6master_log::write("BuckMe: unloaded before the deposit was confirmed");
 }
 } // namespace player_progress
