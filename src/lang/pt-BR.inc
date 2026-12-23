@@ -987,4 +987,4 @@ TRANSLATION(DepositAllUnconfirmed, "O jogo não confirmou o depósito. Confira s
 TRANSLATION(SavingSection, "Salvamento")
 TRANSLATION(SaveDuringMissions, "Salvar durante missões")
 TRANSLATION(SaveDuringMissionsHint, "Reativa o salvamento no menu de pausa durante uma missão ou outra atividade. Ainda não é possível salvar em combate.")
-TRANSLATION(SaveDuringMissionsHelp, "Use um novo espaço: um save feito durante uma missão pode não voltar para essa missão ao ser carregado.")
+TRANSLATION(SaveDuringMissionsHelp, "Use um novo espaço: carregar um save feito durante uma missão leva você de volta para antes do início dessa missão.")

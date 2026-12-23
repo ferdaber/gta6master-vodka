@@ -985,4 +985,4 @@ TRANSLATION(DepositAllUnconfirmed, "لم تؤكد اللعبة الإيداع. �
 TRANSLATION(SavingSection, "الحفظ")
 TRANSLATION(SaveDuringMissions, "الحفظ أثناء المهمات")
 TRANSLATION(SaveDuringMissionsHint, "يعيد تفعيل الحفظ في قائمة الإيقاف المؤقت أثناء مهمة أو نشاط آخر. يبقى الحفظ غير متاح أثناء القتال.")
-TRANSLATION(SaveDuringMissionsHelp, "استخدم خانة حفظ جديدة: قد لا يعيدك الحفظ الذي تم أثناء مهمة إلى تلك المهمة عند تحميله.")
+TRANSLATION(SaveDuringMissionsHelp, "استخدم خانة حفظ جديدة: تحميل حفظ تم أثناء مهمة يعيدك إلى ما قبل بدء تلك المهمة.")

@@ -985,4 +985,4 @@ TRANSLATION(DepositAllUnconfirmed, "El juego no confirmó el ingreso. Comprueba 
 TRANSLATION(SavingSection, "Guardado")
 TRANSLATION(SaveDuringMissions, "Guardar durante las misiones")
 TRANSLATION(SaveDuringMissionsHint, "Vuelve a activar el guardado en el menú de pausa mientras hay una misión u otra actividad en curso. En combate sigues sin poder guardar.")
-TRANSLATION(SaveDuringMissionsHelp, "Usa una ranura nueva: es posible que una partida guardada durante una misión no vuelva a esa misión al cargarla.")
+TRANSLATION(SaveDuringMissionsHelp, "Usa una ranura nueva: al cargar una partida guardada durante una misión, vuelves al punto anterior al inicio de esa misión.")

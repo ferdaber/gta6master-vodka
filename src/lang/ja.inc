@@ -985,4 +985,4 @@ TRANSLATION(DepositAllUnconfirmed, "ゲームが入金を確認しませんで�
 TRANSLATION(SavingSection, "セーブ")
 TRANSLATION(SaveDuringMissions, "ミッション中のセーブを許可")
 TRANSLATION(SaveDuringMissionsHint, "ミッションやその他のアクティビティの進行中でも、ポーズメニューからセーブできるようにします。戦闘中は引き続きセーブできません。")
-TRANSLATION(SaveDuringMissionsHelp, "新しいセーブスロットを使ってください。ミッション中のセーブは、ロードしてもそのミッションに戻れない場合があります。")
+TRANSLATION(SaveDuringMissionsHelp, "新しいセーブスロットを使ってください。ミッション中のセーブをロードすると、そのミッションの開始前に戻ります。")

@@ -985,4 +985,4 @@ TRANSLATION(DepositAllUnconfirmed, "Il gioco non ha confermato il deposito. Cont
 TRANSLATION(SavingSection, "Salvataggio")
 TRANSLATION(SaveDuringMissions, "Salva durante le missioni")
 TRANSLATION(SaveDuringMissionsHint, "Riattiva il salvataggio nel menu di pausa mentre è in corso una missione o un'altra attività. In combattimento non puoi comunque salvare.")
-TRANSLATION(SaveDuringMissionsHelp, "Usa un nuovo slot: un salvataggio fatto durante una missione potrebbe non riportarti in quella missione.")
+TRANSLATION(SaveDuringMissionsHelp, "Usa un nuovo slot: caricando un salvataggio fatto durante una missione torni a prima dell'inizio di quella missione.")
