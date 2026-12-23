@@ -27,6 +27,10 @@ Angles: in this build `GET_ENTITY_HEADING` (`0x91D0AAF83DCF226A`) and `GET_GAMEP
 
 Queueing returns `true, request_id` on success or `nil, error` on failure. After execution the callback receives `true, result`, `true` for a `void` return, or `false, error`. [Native call example](../examples/native_invoke.lua)
 
+**When a Native faults.** A Native given something it cannot use (a wrong signature, a stale or zero handle, or a call that only works from inside a game script) can fault inside the game, for example with an access violation. The trainer catches the fault and skips the call, so the game keeps running: the callback receives `false` and an error such as `Native 0x09692FFDAAB262AC faulted (0xC0000005); call skipped. ...`, and the trainer log gets one line with the same hash and exception code. Always check the callback's first value.
+
+Treat a fault as a bug in the script and fix the call; do not use it as a way to probe whether a Native works. The fault interrupts the Native halfway through, and whatever it had done up to that point is not undone. In particular, every Native runs while one of the game's locks is held, and a caught fault can leave a lock held; UI Natives, such as the blip ones, are a known case. The game can then freeze or misbehave later, until it is restarted. The catch covers hardware faults only (access violation, illegal instruction, division by zero); it cannot stop a Native from corrupting game state without faulting.
+
 ### Trainer options API
 
 `gta6master.trainer` switches the menu's built-in on/off options and runs its one-off actions (the buttons) by name. It works from tab callbacks, timers, and events.

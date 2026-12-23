@@ -73,6 +73,7 @@ $scripts = Join-Path $testData 'gta6master\scripts'
 New-Item -ItemType Directory -Path $scripts | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'memory.lua') -Destination $scripts
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'trainer.lua') -Destination $scripts
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'native_fault.lua') -Destination $scripts
 $env:LOCALAPPDATA = $testData
 $hostProcess = $null
 try {
@@ -95,6 +96,16 @@ try {
     Wait-Until {
         (Get-Content -LiteralPath $logFile -Raw).Contains('Trainer API smoke passed')
     } 'The Lua trainer option API did not pass in the test host.'
+    # A Native that faults in its handler: the host survives, the script's callback gets the error
+    # (checked by native_fault.lua) and the log names the Native and the exception code.
+    Wait-Until {
+        (Get-Content -LiteralPath $logFile -Raw).Contains('Native fault smoke passed')
+    } 'A faulting Native called from Lua did not reach the script as an error.'
+    if (-not (Get-Content -LiteralPath $logFile -Raw).Contains('Native 0x7E57000000000002 faulted (0xC0000005); call skipped.')) {
+        throw 'The faulting Native was not logged with its hash and exception code.'
+    }
+    $hostProcess.Refresh()
+    if ($hostProcess.HasExited) { throw 'The test host exited after the faulting Native.' }
 
     Toggle-TestMenu
     Wait-Until { [Gta6masterSmoke]::IsWindowVisible((Find-TestMenu)) } 'The menu did not open.'
