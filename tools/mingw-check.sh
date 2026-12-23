@@ -80,6 +80,8 @@ done
 log="$local_app_data/gta6master/logs/gta6master-$pid.log"
 expected=("Memory API smoke passed")
 [[ -f "$root/tests/trainer.lua" ]] && expected+=("Trainer API smoke passed")
+[[ -f "$root/tests/native_fault.lua" ]] && expected+=("Native fault smoke passed"
+    "Native 0x7E57000000000002 faulted (0xC0000005); call skipped.")
 for _ in $(seq 1 30); do
     done_count=0
     for line in "${expected[@]}"; do grep -qF "$line" "$log" 2>/dev/null && done_count=$((done_count + 1)); done

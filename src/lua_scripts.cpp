@@ -34,6 +34,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -104,6 +105,10 @@ struct NativeCompletion {
     NativeType result_type{NativeType::Void};
     std::array<std::byte, 32> result{};
     const char* error{};
+    // Set when the handler faulted: the hardware exception code and the Native it happened in.
+    // The callback then gets false and a message built from these (native_fault_message).
+    std::uint32_t fault_code{};
+    std::uint64_t fault_hash{};
 };
 
 enum class MemoryOperation {
@@ -705,6 +710,119 @@ int api_memory_write(lua_State* state) {
     return api_memory_transfer(state, MemoryOperation::Write);
 }
 
+#if defined(GTA6MASTER_TESTING)
+// Stand-ins for game Natives (tests/native_fault.lua). The test host has no game, so these two
+// hashes are answered here and run at once on the Lua thread instead of the game script thread;
+// everything from run_native_request on is the code a real call takes.
+constexpr std::uint64_t kTestNativeAdd = 0x7E57000000000001ull;
+constexpr std::uint64_t kTestNativeReadPointer = 0x7E57000000000002ull;
+
+// int32 (int32, int32): the sum. A call that returns normally.
+void test_native_add(native_invoker::CallContext* context) {
+    const auto* slots = context->argument_data();
+    const auto sum = static_cast<std::int32_t>(slots[0]) + static_cast<std::int32_t>(slots[1]);
+    std::memcpy(context->return_data(), &sum, sizeof(sum));
+}
+
+// int32 (pointer): reads through its argument, as a game Native reads the object it was given.
+// A null pointer faults inside the handler.
+void test_native_read_pointer(native_invoker::CallContext* context) {
+    const auto* address = reinterpret_cast<const volatile std::int32_t*>(context->argument_data()[0]);
+    const std::int32_t value = *address;
+    std::memcpy(context->return_data(), &value, sizeof(value));
+}
+
+native_invoker::Handler test_native_handler(std::uint64_t hash) noexcept {
+    if (hash == kTestNativeAdd) return &test_native_add;
+    if (hash == kTestNativeReadPointer) return &test_native_read_pointer;
+    return nullptr;
+}
+#endif
+
+// The game's handler for a Native, or null while the game is not ready or does not have it.
+native_invoker::Handler native_handler(std::uint64_t hash) noexcept {
+#if defined(GTA6MASTER_TESTING)
+    if (const auto handler = test_native_handler(hash)) return handler;
+#endif
+    return native_invoker::ready() ? native_invoker::find_handler(hash) : nullptr;
+}
+
+// Hands a Native call to the game script thread.
+bool queue_native_work(std::uint64_t hash, std::function<void()> work) {
+#if defined(GTA6MASTER_TESTING)
+    if (test_native_handler(hash)) {
+        work();
+        return true;
+    }
+#else
+    (void)hash;
+#endif
+    return native_invoker::queue(std::move(work));
+}
+
+// Runs one queued Native call and hands the outcome to the Lua scheduler. Game script thread.
+void run_native_request(native_invoker::Handler handler, const NativeSignature& signature,
+                        const std::vector<NativeArgument>& arguments, std::uint64_t script_id,
+                        std::uint64_t request_id) {
+    NativeCompletion completion;
+    completion.script_id = script_id;
+    completion.request_id = request_id;
+    completion.result_type = signature.result;
+    if (handler) {
+        native_invoker::CallContext context;
+        for (const auto& argument : arguments) {
+            std::visit([&](const auto& value) {
+                using Value = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<Value, std::string>) {
+                    context.push(reinterpret_cast<std::uintptr_t>(value.c_str()));
+                } else {
+                    context.push(value);
+                }
+            }, argument);
+        }
+        // Guarded like the trainer's own calls (native_invoker::invoke): a fault inside the game
+        // becomes a failed call. call_guarded writes the log line; the script is told in its
+        // callback, on the Lua thread, so no Lua error is raised from inside the guarded call.
+        if (!native_invoker::call_guarded(handler, &context, signature.hash)) {
+            const auto code = native_invoker::last_call_fault();
+            completion.fault_code = code ? code : 0xFFFFFFFFu;
+            completion.fault_hash = signature.hash;
+        } else switch (signature.result) {
+            case NativeType::Boolean: {
+                const auto result = context.result<bool>();
+                std::memcpy(completion.result.data(), &result, sizeof(result));
+                break;
+            }
+            case NativeType::Int8: { const auto r = context.result<std::int8_t>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
+            case NativeType::UInt8: { const auto r = context.result<std::uint8_t>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
+            case NativeType::Int16: { const auto r = context.result<std::int16_t>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
+            case NativeType::UInt16: { const auto r = context.result<std::uint16_t>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
+            case NativeType::Int32: { const auto r = context.result<std::int32_t>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
+            case NativeType::UInt32: { const auto r = context.result<std::uint32_t>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
+            case NativeType::Int64: { const auto r = context.result<std::int64_t>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
+            case NativeType::UInt64: { const auto r = context.result<std::uint64_t>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
+            case NativeType::Float: { const auto r = context.result<float>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
+            case NativeType::Double: { const auto r = context.result<double>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
+            case NativeType::Pointer: { const auto r = context.result<std::uintptr_t>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
+            case NativeType::Guid:
+            case NativeType::Ped: { const auto r = context.result<NativePed>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
+            case NativeType::Vector3: { const auto r = context.result<NativeVector3>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
+            case NativeType::String: { const auto r = context.result<std::uintptr_t>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
+            case NativeType::Void: break;
+        }
+    } else {
+        completion.error = "Native handler became unavailable before execution";
+    }
+    {
+        std::lock_guard lock(g_native_completion_mutex);
+        const auto index = (g_native_completion_head + g_native_completion_count) %
+            g_native_completions.size();
+        g_native_completions[index] = completion;
+        ++g_native_completion_count;
+    }
+    g_scheduler_wakeup.notify_one();
+}
+
 int api_native_invoke(lua_State* state) {
     constexpr int signature_index = 2;
     constexpr int values_index = 3;
@@ -774,7 +892,7 @@ int api_native_invoke(lua_State* state) {
             return api_error(state, error);
         }
     }
-    if (!native_invoker::ready() || !native_invoker::find_handler(hash)) {
+    if (!native_handler(hash)) {
         return api_error(state, "Native handler is unavailable for this game build");
     }
 
@@ -788,60 +906,9 @@ int api_native_invoke(lua_State* state) {
     script.native_requests.emplace(request_id, ScriptNativeRequest{callback_ref});
     g_outstanding_native_calls.fetch_add(1, std::memory_order_acq_rel);
 
-    if (!native_invoker::queue([signature = std::move(signature), arguments = std::move(arguments),
-                                script_id = script.id, request_id] {
-        NativeCompletion completion;
-        completion.script_id = script_id;
-        completion.request_id = request_id;
-        completion.result_type = signature.result;
-        const auto handler = native_invoker::ready() ? native_invoker::find_handler(signature.hash) : nullptr;
-        if (handler) {
-            native_invoker::CallContext context;
-            for (const auto& argument : arguments) {
-                std::visit([&](const auto& value) {
-                    using Value = std::decay_t<decltype(value)>;
-                    if constexpr (std::is_same_v<Value, std::string>) {
-                        context.push(reinterpret_cast<std::uintptr_t>(value.c_str()));
-                    } else {
-                        context.push(value);
-                    }
-                }, argument);
-            }
-            handler(&context);
-            switch (signature.result) {
-                case NativeType::Boolean: {
-                    const auto result = context.result<bool>();
-                    std::memcpy(completion.result.data(), &result, sizeof(result));
-                    break;
-                }
-                case NativeType::Int8: { const auto r = context.result<std::int8_t>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
-                case NativeType::UInt8: { const auto r = context.result<std::uint8_t>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
-                case NativeType::Int16: { const auto r = context.result<std::int16_t>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
-                case NativeType::UInt16: { const auto r = context.result<std::uint16_t>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
-                case NativeType::Int32: { const auto r = context.result<std::int32_t>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
-                case NativeType::UInt32: { const auto r = context.result<std::uint32_t>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
-                case NativeType::Int64: { const auto r = context.result<std::int64_t>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
-                case NativeType::UInt64: { const auto r = context.result<std::uint64_t>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
-                case NativeType::Float: { const auto r = context.result<float>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
-                case NativeType::Double: { const auto r = context.result<double>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
-                case NativeType::Pointer: { const auto r = context.result<std::uintptr_t>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
-                case NativeType::Guid:
-                case NativeType::Ped: { const auto r = context.result<NativePed>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
-                case NativeType::Vector3: { const auto r = context.result<NativeVector3>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
-                case NativeType::String: { const auto r = context.result<std::uintptr_t>(); std::memcpy(completion.result.data(), &r, sizeof(r)); break; }
-                case NativeType::Void: break;
-            }
-        } else {
-            completion.error = "Native handler became unavailable before execution";
-        }
-        {
-            std::lock_guard lock(g_native_completion_mutex);
-            const auto index = (g_native_completion_head + g_native_completion_count) %
-                g_native_completions.size();
-            g_native_completions[index] = completion;
-            ++g_native_completion_count;
-        }
-        g_scheduler_wakeup.notify_one();
+    if (!queue_native_work(hash, [signature = std::move(signature), arguments = std::move(arguments),
+                                  script_id = script.id, request_id] {
+        run_native_request(native_handler(signature.hash), signature, arguments, script_id, request_id);
     })) {
         script.native_requests.erase(request_id);
         luaL_unref(state, LUA_REGISTRYINDEX, callback_ref);
@@ -2062,13 +2129,29 @@ void push_typed_result(lua_State* state, NativeType type, const void* data) {
     }
 }
 
+// What a script's callback gets as its error when the Native faulted. The log has the same hash and
+// code from native_invoker::call_guarded. The second sentence is for the script's author: every
+// Native handler takes the engine's Native mutex and releases it only after its worker returns, so
+// a fault caught here can leave that (or a lock of the Native's own) held by the script thread.
+constexpr std::size_t kNativeFaultMessageSize = 192;
+void native_fault_message(char* out, std::size_t size, std::uint64_t hash, std::uint32_t code) {
+    std::snprintf(out, size,
+        "Native 0x%016llX faulted (0x%08lX); call skipped. Fix the script: a faulted Native can leave a game lock held.",
+        static_cast<unsigned long long>(hash), static_cast<unsigned long>(code));
+}
+
 int deliver_native_completion(lua_State* state) {
     const auto& completion = *static_cast<const NativeCompletion*>(lua_touserdata(state, 1));
     const auto callback_ref = lua_tointeger(state, 2);
     lua_rawgeti(state, LUA_REGISTRYINDEX, callback_ref);
-    lua_pushboolean(state, completion.error == nullptr);
+    lua_pushboolean(state, completion.error == nullptr && completion.fault_code == 0);
     int argument_count = 1;
-    if (completion.error) {
+    if (completion.fault_code) {
+        char message[kNativeFaultMessageSize];
+        native_fault_message(message, sizeof(message), completion.fault_hash, completion.fault_code);
+        lua_pushstring(state, message);
+        ++argument_count;
+    } else if (completion.error) {
         lua_pushstring(state, completion.error);
         ++argument_count;
     } else if (completion.result_type != NativeType::Void) {
