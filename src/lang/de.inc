@@ -970,3 +970,8 @@ TRANSLATION(PnsAlreadyUnlocked, "Bereits freigeschaltet. Nichts wurde geändert.
 TRANSLATION(PnsNotChanged, "Das Spiel hat die Pay 'n' Spray-Freischaltung nicht übernommen. Siehe Protokoll.")
 TRANSLATION(PnsRefused, "Pay 'n' Spray kann gerade nicht freigeschaltet werden. Siehe Protokoll.")
 TRANSLATION(PnsFaulted, "Der Freischaltcode des Spiels ist fehlgeschlagen. Pay 'n' Spray-Freischaltungen sind deaktiviert, bis der Trainer neu geladen wird.")
+TRANSLATION(FocusModifiers, "Fokus-Multiplikator###focus_modifiers")
+TRANSLATION(FocusDepletion, "Verbrauchsmultiplikator###focus_depletion")
+TRANSLATION(ApplyFocusDepletion, "Multiplikator anwenden###apply_focus")
+TRANSLATION(RestoreFocusDepletion, "Ursprünglichen Multiplikator wiederherstellen###restore_focus_modifier")
+TRANSLATION(FocusDepletionHelp, "Unter 1.00x sinkt der Fokus langsamer. Unbegrenzter Fokus hat Vorrang.")
