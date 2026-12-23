@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 #include <functional>
+#include <string>
 
 namespace game_features {
 
@@ -30,6 +31,8 @@ bool queue_action(i18n::Text queued_status, std::function<i18n::Text()> action);
 // True while queue_action would reject a new request (one player action runs at a time).
 [[nodiscard]] bool queue_busy() noexcept;
 void report_status(i18n::Text value);
+// For a message with values in it: `logged` goes to the log, as the message itself is only a format there.
+void report_status(i18n::Text value, const std::string& logged);
 void tick();
 bool shutdown();
 [[nodiscard]] bool vehicle_controls_available() noexcept;

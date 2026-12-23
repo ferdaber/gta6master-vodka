@@ -1655,6 +1655,7 @@ constexpr TrainerAction kTrainerActions[]{
     {"set_bank", "amount 1-999999999", [] { return PP::bank_available() && !PP::cash_busy(); },
         [](ActionArgs& a) { const auto amount = a.number("amount", 1, 999999999);
             return !a.failed() && PP::set_bank(static_cast<std::int64_t>(amount)); }},
+    SIMPLE("deposit_all_cash", [] { return PP::deposit_all_available() && !PP::cash_busy(); }, PP::deposit_all_cash()),
     {"set_attributes", "character (\"lucia\" or \"jason\"), four ranks 0-100", PP::attributes_available,
         [](ActionArgs& a) {
             const int character = character_argument(a);

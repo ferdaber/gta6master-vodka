@@ -43,6 +43,12 @@ std::int64_t bank_balance() noexcept;
 std::int64_t bank_limit() noexcept;
 bool add_bank(std::int64_t amount);
 bool set_bank(std::int64_t target); // Only raises the balance: the game takes money out only when it's spent.
+// Deposit all cash: what the ATM does with everything the current character carries, up to the account's limit
+// (cash_deposit.hpp). The numbers of the last deposit are for the DepositAllDone and DepositAllLimit messages.
+bool deposit_all_available() noexcept;
+bool deposit_all_cash();
+struct DepositAll { std::int64_t amount{}, limit{}, left{}; };
+DepositAll last_deposit_all() noexcept;
 void tick();
 void shutdown();
 }
