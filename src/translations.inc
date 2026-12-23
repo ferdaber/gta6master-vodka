@@ -1018,3 +1018,8 @@ MESSAGE(PnsAlreadyUnlocked, "Already unlocked. Nothing was changed.", "已经解
 MESSAGE(PnsNotChanged, "The game did not take the Pay 'n' Spray unlock. See the log.", "游戏未接受喷漆店解锁，请查看日志。")
 MESSAGE(PnsRefused, "Could not unlock Pay 'n' Spray now. See the log.", "目前无法解锁喷漆店，请查看日志。")
 MESSAGE(PnsFaulted, "The game's unlock code faulted. Pay 'n' Spray unlocks are off until the trainer is reloaded.", "游戏的解锁代码出错，喷漆店解锁已停用，直到重新加载修改器。")
+MESSAGE(FocusModifiers, "Focus multiplier###focus_modifiers", "专注倍率###focus_modifiers")
+MESSAGE(FocusDepletion, "Depletion multiplier###focus_depletion", "消耗倍率###focus_depletion")
+MESSAGE(ApplyFocusDepletion, "Apply multiplier###apply_focus", "应用倍率###apply_focus")
+MESSAGE(RestoreFocusDepletion, "Restore original multiplier###restore_focus_modifier", "恢复原倍率###restore_focus_modifier")
+MESSAGE(FocusDepletionHelp, "Below 1.00x, Focus drains more slowly. Unlimited focus overrides this.", "低于 1.00x 时专注值下降更慢。开启无限专注时以无限专注为准。")

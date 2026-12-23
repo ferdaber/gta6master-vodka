@@ -968,3 +968,8 @@ TRANSLATION(PnsAlreadyUnlocked, "مفتوح بالفعل. لم يتغير شيء
 TRANSLATION(PnsNotChanged, "لم تقبل اللعبة فتح Pay 'n' Spray. راجع السجل.")
 TRANSLATION(PnsRefused, "تعذّر فتح Pay 'n' Spray الآن. راجع السجل.")
 TRANSLATION(PnsFaulted, "حدث خطأ في كود الفتح في اللعبة. تم إيقاف فتح Pay 'n' Spray حتى إعادة تحميل المدرب.")
+TRANSLATION(FocusModifiers, "مضاعف التركيز###focus_modifiers")
+TRANSLATION(FocusDepletion, "مضاعف الاستنزاف###focus_depletion")
+TRANSLATION(ApplyFocusDepletion, "تطبيق المضاعف###apply_focus")
+TRANSLATION(RestoreFocusDepletion, "استعادة المضاعف الأصلي###restore_focus_modifier")
+TRANSLATION(FocusDepletionHelp, "عند قيمة أقل من 1.00x ينخفض التركيز ببطء أكبر. خيار التركيز غير المحدود يتجاوز هذا الإعداد.")

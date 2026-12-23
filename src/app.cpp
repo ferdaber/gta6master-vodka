@@ -2718,6 +2718,18 @@ private:
             game_features::reset_stamina_modifiers();
     }
 
+    void draw_player_focus() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        section(text(Text::FocusModifiers));
+        ImGui::SliderFloat(text(Text::FocusDepletion), &focus_depletion_, 0.0f, 5.0f, "%.2fx");
+        flow_begin();
+        if (flow_button(text(Text::ApplyFocusDepletion), game_features::focus_depletion_available()))
+            game_features::set_focus_depletion(focus_depletion_);
+        if (flow_button(text(Text::RestoreFocusDepletion), game_features::focus_depletion_available()))
+            game_features::reset_focus_depletion();
+        help(text(Text::FocusDepletionHelp));
+    }
+
     void draw_player_danger() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::PlayerDangerSection));
@@ -2741,6 +2753,7 @@ private:
         draw_player_people();
         draw_player_tuning();
         draw_player_stamina();
+        draw_player_focus();
         draw_player_danger();
     }
 
@@ -4844,6 +4857,7 @@ private:
     float traffic_density_{1.0f};
     float pedestrian_density_{1.0f};
     float stamina_depletion_{1.0f};
+    float focus_depletion_{1.0f};
     int progress_character_{};
     int attribute_ranks_[2][4]{{100, 100, 100, 100}, {100, 100, 100, 100}};
     int criminal_score_[2]{};

@@ -968,3 +968,8 @@ TRANSLATION(PnsAlreadyUnlocked, "すでにアンロック済みです。何も�
 TRANSLATION(PnsNotChanged, "ゲームが Pay 'n' Spray のアンロックを受け付けませんでした。ログを参照してください。")
 TRANSLATION(PnsRefused, "今は Pay 'n' Spray をアンロックできません。ログを参照してください。")
 TRANSLATION(PnsFaulted, "ゲームのアンロックコードでエラーが発生しました。トレーナーを再読み込みするまで Pay 'n' Spray のアンロックは無効です。")
+TRANSLATION(FocusModifiers, "集中力の倍率###focus_modifiers")
+TRANSLATION(FocusDepletion, "消費倍率###focus_depletion")
+TRANSLATION(ApplyFocusDepletion, "倍率を適用###apply_focus")
+TRANSLATION(RestoreFocusDepletion, "元の倍率に戻す###restore_focus_modifier")
+TRANSLATION(FocusDepletionHelp, "1.00x 未満では集中力の減りが遅くなります。集中力無制限が有効な場合はそちらが優先されます。")

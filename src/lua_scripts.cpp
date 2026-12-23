@@ -1568,6 +1568,10 @@ constexpr TrainerAction kTrainerActions[]{
         const auto depletion = a.real("depletion", 0, 5), recharge = a.real("recharge", 0, 5);
         return !a.failed() && GF::set_stamina_modifiers(depletion, recharge); }},
     SIMPLE("reset_stamina_modifiers", GF::stamina_modifiers_available, GF::reset_stamina_modifiers()),
+    {"set_focus_depletion", "depletion 0-5", GF::focus_depletion_available, [](ActionArgs& a) {
+        const auto depletion = a.real("depletion", 0, 5);
+        return !a.failed() && GF::set_focus_depletion(depletion); }},
+    SIMPLE("reset_focus_depletion", GF::focus_depletion_available, GF::reset_focus_depletion()),
 
     // Wanted level and progress
     SIMPLE("clear_wanted_level", GF::wanted_level_available, GF::clear_wanted_level()),

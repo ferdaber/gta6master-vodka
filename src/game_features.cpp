@@ -127,6 +127,10 @@ constexpr std::uint32_t kCheatAmmoTag = 0x4EB1D11A;
 // Unlimited Focus, as the game's built-in cheat does it (script c3607fd5, f_040f99): the Native
 // (ped, slot, bool) for slots 0 and 1. Not yet tried in the running game.
 constexpr std::uint64_t kSetFocusSlot = 0x4FA3C27CD75EC409;
+// Focus multipliers, slots 0 and 1: set (ped, slot, float[3]{charge, drain, capacity}), where a
+// negative value is left unchanged, and reset (ped, slot, index), where index 1 is the drain.
+constexpr std::uint64_t kSetFocusMultipliers = 0xF6D6BFE6D03EA251;
+constexpr std::uint64_t kResetFocusMultiplier = 0xFBAEC2554BC03245;
 constexpr std::uint64_t kMakePedDropWeapon = 0x1AFD2C98310B39A2;
 constexpr std::uint64_t kRemoveAllPedAmmo = 0x14344DEBE47C3F21;
 constexpr std::uint64_t kHidePedWeapons = 0x21C39C1303337791;
@@ -469,6 +473,15 @@ struct PlayerModifiers {
 
 PlayerModifiers g_modifiers;
 
+// Script thread only.
+struct FocusDepletion {
+    std::optional<float> multiplier;
+    native_invoker::Ped ped{};
+    ULONGLONG last_apply{};
+};
+
+FocusDepletion g_focus_depletion;
+
 struct WeaponAcquisition {
     native_invoker::Ped ped;
     std::uint32_t weapon;
@@ -798,6 +811,25 @@ void restore_player_modifiers() {
     }
     g_modifiers.original_depletion.reset();
     g_modifiers.original_recharge.reset();
+}
+
+void apply_focus_depletion(native_invoker::Ped ped) {
+    // The game reads a drain multiplier of 0 as normal drain, so send a tiny one instead.
+    float values[3]{-1.0f, (std::max)(*g_focus_depletion.multiplier, 0.001f), -1.0f};
+    for (const std::int32_t slot : {0, 1})
+        native_invoker::invoke<void>(kSetFocusMultipliers, ped, slot, &values[0]);
+    g_focus_depletion.ped = ped;
+    g_focus_depletion.last_apply = GetTickCount64();
+}
+
+void restore_focus_depletion() {
+    const auto ped = g_focus_depletion.ped;
+    if (ped.IsValid() && native_invoker::invoke<bool>(kDoesEntityExist, ped)) {
+        for (const std::int32_t slot : {0, 1})
+            native_invoker::invoke<void>(kResetFocusMultiplier, ped, slot, std::int32_t{1});
+    }
+    g_focus_depletion.ped = {};
+    g_focus_depletion.last_apply = 0;
 }
 
 void update_health(std::optional<PlayerHealth> health) {
@@ -1372,6 +1404,18 @@ void tick() {
             g_infinite_focus_last_apply = now;
         }
     }
+    if (!g_stopping && g_focus_depletion.multiplier) {
+        const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
+        if (!ped.IsValid() || !native_invoker::invoke<bool>(kDoesEntityExist, ped)) {
+            restore_focus_depletion();
+        } else if (!(ped == g_focus_depletion.ped)) {
+            restore_focus_depletion();
+            apply_focus_depletion(ped);
+        } else if (GetTickCount64() - g_focus_depletion.last_apply >= 750) {
+            // The game and its scripts reset the multiplier.
+            apply_focus_depletion(ped);
+        }
+    }
     if (!g_stopping && g_reference_infinite_ammo_enabled.load(std::memory_order_acquire)) {
         const auto current_ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
         const auto now = GetTickCount64();
@@ -1605,6 +1649,10 @@ bool shutdown() {
         g_weapon_collection_scan = {};
         g_weapon_collection_scan_pending.store(false, std::memory_order_release);
         restore_player_modifiers();
+        g_focus_depletion.multiplier.reset();
+        if (native_invoker::find_handler(kDoesEntityExist) &&
+            native_invoker::find_handler(kResetFocusMultiplier))
+            restore_focus_depletion();
         world_features::restore_temporary_settings();
         g_cleanup_complete.store(true, std::memory_order_release);
     })) return false;
@@ -1990,6 +2038,37 @@ bool reset_stamina_modifiers() {
         g_modifiers.depletion.reset();
         g_modifiers.recharge.reset();
         tick();
+        return Text::ModifiersRestored;
+    });
+}
+
+bool focus_depletion_available() noexcept {
+    return handlers_available({kGetPlayerPed, kDoesEntityExist, kSetFocusMultipliers, kResetFocusMultiplier});
+}
+
+bool set_focus_depletion(float multiplier) {
+    if (!focus_depletion_available() || !std::isfinite(multiplier) || multiplier < 0.0f ||
+        multiplier > 5.0f) return false;
+    return queue_action(Text::ActionQueued, [multiplier] {
+        const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
+        if (g_stopping || !ped.IsValid() || !native_invoker::invoke<bool>(kDoesEntityExist, ped))
+            return Text::LocalPlayerNotReady;
+        if (!(ped == g_focus_depletion.ped)) restore_focus_depletion();
+        g_focus_depletion.multiplier = multiplier;
+        apply_focus_depletion(ped);
+        char message[64]{};
+        sprintf_s(message, "Focus depletion multiplier set to %.2fx.", multiplier);
+        gta6master_log::write(message);
+        return Text::ModifiersApplied;
+    });
+}
+
+bool reset_focus_depletion() {
+    if (!focus_depletion_available()) return false;
+    return queue_action(Text::ActionQueued, [] {
+        g_focus_depletion.multiplier.reset();
+        restore_focus_depletion();
+        gta6master_log::write("Focus depletion multiplier restored.");
         return Text::ModifiersRestored;
     });
 }
