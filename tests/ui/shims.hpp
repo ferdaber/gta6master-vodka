@@ -14,6 +14,7 @@
 #include "../../src/logger.hpp"
 #include "../../src/player_progress.hpp"
 #include "../../src/ride_skip.hpp"
+#include "../../src/mission_save.hpp"
 #include "../../src/scooter_bros.hpp"
 #include "../../src/tool_unlocks.hpp"
 #include "../../src/pns_unlocks.hpp"
@@ -99,6 +100,11 @@ namespace shim_scooter_bros {
 using namespace ::scooter_bros;
 inline bool available() noexcept { return ui_preview::game_ready(); }
 } // namespace shim_scooter_bros
+
+namespace shim_mission_save {
+using namespace ::mission_save;
+inline bool available() noexcept { return ui_preview::game_ready(); }
+} // namespace shim_mission_save
 
 namespace shim_player_progress {
 using namespace ::player_progress;

@@ -1032,3 +1032,7 @@ MESSAGE(DepositAllNoCash, "You have no cash to deposit.", "没有可存入的现
 MESSAGE(DepositAllNoAccount, "The game reports no BuckMe account right now. Your cash was not touched.", "游戏目前没有可用的 BuckMe 账户，现金未变动。")
 MESSAGE(DepositAllFailed, "The deposit could not be made. Your cash was not touched.", "无法存款，现金未变动。")
 MESSAGE(DepositAllUnconfirmed, "The game did not confirm the deposit. Check your cash and BuckMe balance.", "游戏未确认这笔存款。请检查现金和 BuckMe 余额。")
+MESSAGE(SavingSection, "Saving", "存档")
+MESSAGE(SaveDuringMissions, "Save during missions", "任务中允许存档")
+MESSAGE(SaveDuringMissionsHint, "Turns Save Game in the Pause menu back on while a mission or other activity is running. You still can't save during combat.", "在任务或其他活动进行时，重新启用暂停菜单中的保存游戏。战斗中仍无法存档。")
+MESSAGE(SaveDuringMissionsHelp, "Use a new save slot: a save made during a mission may not load back into that mission.", "请使用新的存档位：任务中创建的存档可能无法载入回该任务。")

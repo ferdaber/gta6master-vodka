@@ -12,6 +12,7 @@
 #include "fitness_features.hpp"
 #include "builtin_cheats.hpp"
 #include "ride_skip.hpp"
+#include "mission_save.hpp"
 #include "scooter_bros.hpp"
 #include "tool_unlocks.hpp"
 #include "pns_unlocks.hpp"
@@ -354,6 +355,7 @@ enum class Option {
     CheatAttackForce, CheatVehicleForce, CheatExplodingBalls, CheatExplodingBottles, AutoSkipJourney, ScooterBrosCredits,
     LoadoutAnywhere, LoadoutOutfits,
     LockLuciaProfile, LockJasonProfile, LockRelationship,
+    SaveDuringMissions,
     Count
 };
 
@@ -580,6 +582,9 @@ constexpr OptionSpec option_specs[]{
         [] { return player_progress::relationship_available(); },
         [] { return player_progress::relationship_lock_enabled(); },
         [](bool value) { return player_progress::set_relationship_lock(value); }},
+    {Option::SaveDuringMissions, "save_during_missions", Text::SaveDuringMissions,
+        [] { return mission_save::available(); }, [] { return mission_save::enabled(); },
+        [](bool value) { return mission_save::set_enabled(value); }},
 };
 
 #undef TRAINER_TOGGLE
@@ -3022,6 +3027,16 @@ private:
         hint(text(Text::DepositAllHelp));
     }
 
+    // Saving: both switches that keep the game's own saving available. "Keep saving & progress with
+    // cheats" is the same option as on the In-Game Cheats page.
+    void draw_progress_saving() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        section(text(Text::SavingSection));
+        option_grid({cell(Option::SaveDuringMissions, Text::SaveDuringMissionsHint),
+            cell(Option::CheatsKeepSavingAndProgress)});
+        help(text(Text::SaveDuringMissionsHelp));
+    }
+
     // Tools: the three one-time unlocks of the current character. Each row is a button, its hint and the
     // game's answer, which the page asks for by drawing it (tool_unlocks::status).
     void draw_progress_tools() {
@@ -3102,6 +3117,7 @@ private:
         draw_progress_fitness();
         draw_progress_relationship();
         draw_progress_cash();
+        draw_progress_saving();
         draw_progress_tools();
         draw_progress_pns();
     }
@@ -3913,7 +3929,7 @@ private:
                                     : Text::CheatSlotHintOne));
     }
 
-    // The three button-combo options are drawn only here (they used to be on the Progress page too).
+    // The button-combo options. Keep saving is also in the Progress page's Saving section.
     void draw_cheats_combo() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::CheatSecCombo));

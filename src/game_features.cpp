@@ -13,6 +13,7 @@
 #include "fitness_features.hpp"
 #include "cheat_features.hpp"
 #include "builtin_cheats.hpp"
+#include "mission_save.hpp"
 #include "ride_skip.hpp"
 #include "scooter_bros.hpp"
 #include "tool_unlocks.hpp"
@@ -1194,6 +1195,7 @@ void tick() {
     builtin_cheats::tick();
     ride_skip::tick();
     scooter_bros::tick();
+    mission_save::tick();
     tool_unlocks::tick();
     pns_unlocks::tick();
     loadout_anywhere::tick();
@@ -1641,6 +1643,7 @@ bool shutdown() {
         cheat_features::shutdown();
         ride_skip::shutdown();
         scooter_bros::shutdown();
+        mission_save::shutdown();
         tool_unlocks::shutdown();
         pns_unlocks::shutdown();
         loadout_anywhere::shutdown();
