@@ -44,7 +44,7 @@ const char* protect_name(std::uint32_t protect) noexcept {
 CodeByteWrite write_code(std::uintptr_t address, const std::uint8_t* expected, const std::uint8_t* value,
                          std::size_t size) noexcept {
     CodeByteWrite w;
-    if (size == 0 || size > 8) {
+    if (size == 0 || size > kMaxCodeWrite) {
         w.failure = "bad size";
         return w;
     }
@@ -61,7 +61,7 @@ CodeByteWrite write_code(std::uintptr_t address, const std::uint8_t* expected, c
         w.failure = "the page is not committed, or its protection does not allow the write";
         return w;
     }
-    std::uint8_t current[8]{};
+    std::uint8_t current[kMaxCodeWrite]{};
     if (!game_memory::read(address, current, size) || std::memcmp(current, expected, size) != 0) {
         w.failure = "the bytes changed before the write";
         return w;

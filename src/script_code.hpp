@@ -40,10 +40,11 @@ struct ProtectDecision {
 
 [[nodiscard]] const char* protect_name(std::uint32_t protect) noexcept;
 
-// A write of loaded script code (1 to 8 bytes). The page protection of the first and the last byte
+// A write of loaded script code (1 to kMaxCodeWrite bytes). The page protection of the first and the last byte
 // is queried first: writable pages are written directly; read-only ones are made writable for the
 // write and their protection restored and checked right after; pages that differ, or anything
 // else, are refused. `expected` is read again just before the write.
+inline constexpr std::size_t kMaxCodeWrite = 96;
 struct CodeByteWrite {
     bool wrote{};
     std::uint32_t state{};
