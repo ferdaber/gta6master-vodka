@@ -302,17 +302,20 @@ int main() {
         CHECK(is(watch_search(w, 0, true, true), false, false, false));  // listed once
         // Every candidate blocked: the counter rises while the old search is still there.
         CHECK(is(watch_search(w, 1, true, true), true, false, false));
-        CHECK(is(watch_search(w, 1, true, false), false, true, false));
+        const auto next = watch_search(w, 1, true, false);
+        CHECK(is(next, false, true, false) && !next.repeated);
         // Nothing found: the task is replaced, or gone for a tick.
         CHECK(is(watch_search(w, 2, true, false), true, true, false));
         CHECK(is(watch_search(w, 3, false, false), true, false, false));
         CHECK(is(watch_search(w, 3, true, false), false, true, false));
         CHECK(is(watch_search(w, 3, true, true), false, false, true));
         // Rejected by the walking route: a new search with the same number.
-        CHECK(is(watch_search(w, 3, true, false), false, true, false));
+        const auto again = watch_search(w, 3, true, false);
+        CHECK(is(again, false, true, false) && again.repeated);
         // A new order resets the counter.
         CHECK(is(watch_search(w, 0, false, false), false, false, false));
-        CHECK(is(watch_search(w, 0, true, false), false, true, false));
+        const auto fresh = watch_search(w, 0, true, false);
+        CHECK(is(fresh, false, true, false) && !fresh.repeated);
         // Ranked and blocked between two looks: the list belongs to the attempt before.
         const auto e = watch_search(w, 1, true, true);
         CHECK(is(e, true, false, true) && e.ranked_attempt == 0);
@@ -323,7 +326,7 @@ int main() {
 
     // 14. Orders: one start and one end each, and the spot is still known after the service's reset.
     {
-        static_assert(kStoredSpot == 0xA8 && kStoredHeading == 0xF0 && kStoredType == 0xF4);
+        static_assert(kStoredSpot == 0xA8 && kStoredHeading == 0xF0 && kStoredType == 0xF4 && kDeliveredAt == 0xB8);
         OrderWatch w;
         Delivery idle;
         idle.stored_spot = {1.0f, 2.0f, 3.0f};
@@ -336,6 +339,7 @@ int main() {
         CHECK(e.started && !e.ended && w.stored_before == idle.stored_spot);
         busy.center = {10.0f, 20.0f, 3.0f};
         busy.flags |= kCourierFailedFlag;
+        busy.attempt = 2;
         e = watch_order(w, busy);
         CHECK(!e.started && !e.ended);
         // The reset clears spot, center and flags, and stores the spot.
@@ -343,17 +347,20 @@ int main() {
         after.stored_spot = {12.0f, 21.0f, 3.0f};
         after.stored_type = 0;
         after.stored_heading = 1.25f;
+        CHECK(!delivered(after));
+        after.delivered_at = {11.0f, 20.0f, 3.0f};
+        CHECK(delivered(after));
         e = watch_order(w, after);
         CHECK(!e.started && e.ended);
         const auto stored = stored_delivery(w, after);
         CHECK(loggable(stored) && stored.type == 0 && stored.spot == after.stored_spot && stored.heading == 1.25f &&
-              stored.center == busy.center && (stored.flags & kCourierFailedFlag) != 0);
+              stored.center == busy.center && stored.attempt == 2 && (stored.flags & kCourierFailedFlag) != 0);
         CHECK(new_spot(Delivery{}, stored) && !new_spot(stored, stored));
         e = watch_order(w, after);
         CHECK(!e.started && !e.ended);
         // No spot: the reset stores the cleared fields. A new order forgets the last one's flags.
         CHECK(watch_order(w, [] { Delivery d; d.flags = kOrderFlag; return d; }()).started);
-        CHECK(w.flags == kOrderFlag && w.center == (std::array<float, 3>{}));
+        CHECK(w.attempt == 0 && w.flags == kOrderFlag && w.center == (std::array<float, 3>{}));
         CHECK(watch_order(w, Delivery{}).ended && !loggable(stored_delivery(w, Delivery{})));
     }
 
@@ -373,6 +380,20 @@ int main() {
         CHECK(is(d, w, "the car's own position"));
         d.spot = w.stored_before;
         CHECK(is(d, w, "the car's stored spot"));
+        // The kept spot is blocked, and the game searches with the flag still set.
+        note_search(w, d, SearchEvents{});
+        CHECK(is(d, w, "the car's stored spot"));
+        SearchEvents search;
+        search.started = true;
+        note_search(w, d, search);
+        CHECK(is(d, w, "the search"));
+        // The next order starts clean, and a search before the flag does not count.
+        d.flags = kOrderFlag;
+        CHECK(watch_order(w, d).started);
+        note_search(w, d, search);
+        d.flags |= kNoSearchFlag;
+        d.spot = {1.0f, 2.0f, 3.0f};
+        CHECK(is(d, w, "the car's own position"));
     }
 
     std::puts("scooter_delivery: all checks passed");

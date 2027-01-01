@@ -269,6 +269,7 @@ bool read_service(std::uintptr_t service, Delivery& out, std::uint64_t& task) no
     take(kStoredSpot, out.stored_spot);
     take(kStoredHeading, out.stored_heading);
     take(kStoredType, out.stored_type);
+    take(kDeliveredAt, out.delivered_at);
     take(kAttempt, out.attempt);
     take(kSearchCenter, out.center);
     take(kSearchTask, task);
@@ -304,14 +305,16 @@ void log_search(const Delivery& d, std::uintptr_t task) {
     std::uint8_t ready = 0;
     if (task && !game_memory::read(task + kTaskReady, ready)) return;
     const auto events = watch_search(g_search, d.attempt, task != 0, ready != 0);
+    note_search(g_order, d, events);
     if (events.ranked) log_candidates(task, events.ranked_attempt);
-    char line[64];
+    char line[96];
     if (events.rejected) {
         std::snprintf(line, sizeof(line), "attempt %d rejected.", events.ranked_attempt);
         note(line);
     }
     if (events.started) {
-        std::snprintf(line, sizeof(line), "attempt %d: search started.", d.attempt);
+        std::snprintf(line, sizeof(line), "attempt %d: %s.", d.attempt,
+                      events.repeated ? "the chosen spot was rejected, searching again" : "search started");
         note(line);
     }
 }
@@ -347,7 +350,8 @@ void log_order_end(const Delivery& d) {
     const auto stored = stored_delivery(g_order, d);
     const bool has_spot = loggable(stored);
     if (has_spot && new_spot(g_last_delivery, stored)) note_spot(stored, " (read after the order ended)");
-    note("order ended" + std::string(has_spot ? "" : " without a spot") + ", flags " + hex(g_order.flags) +
+    note(std::string("order ended, ") + (delivered(d) ? "delivered" : "not delivered") +
+         (has_spot ? "" : ", without a spot") + ", flags " + hex(g_order.flags) +
          ((g_order.flags & kNoCourierFlag) != 0          ? " (no courier wanted)."
               : (g_order.flags & kCourierFailedFlag) != 0 ? " (the courier could not be set up)."
                                                           : "."));

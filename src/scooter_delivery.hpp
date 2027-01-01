@@ -245,6 +245,8 @@ inline constexpr std::uintptr_t kRequestFlags = 8 + 96;   // u32
 inline constexpr std::uintptr_t kSpot = 8 + 112;          // 3 floats
 inline constexpr std::uintptr_t kSpotType = 8 + 128;      // i32: -1 none
 inline constexpr std::uintptr_t kStoredSpot = 8 + 160;    // 3 floats: the previous order's spot
+// Written only by the reset: the player's position if the order was delivered, else zeros.
+inline constexpr std::uintptr_t kDeliveredAt = 8 + 176;   // 3 floats
 inline constexpr std::uintptr_t kHeading = 8 + 228;       // f32
 inline constexpr std::uintptr_t kStoredHeading = 8 + 232;  // f32
 inline constexpr std::uintptr_t kStoredType = 8 + 236;     // i32
@@ -266,6 +268,7 @@ struct Delivery {
     std::array<float, 3> stored_spot{};
     std::int32_t stored_type{-1};
     float stored_heading{};
+    std::array<float, 3> delivered_at{};
 };
 
 [[nodiscard]] constexpr const char* type_name(std::int32_t type) noexcept {
@@ -301,6 +304,8 @@ struct OrderWatch {
     std::uint32_t flags{};                // every flag seen during the order
     std::array<float, 3> center{};        // the last search center seen; all zeros: none
     std::array<float, 3> stored_before{};  // the stored spot when the order started
+    std::int32_t attempt{};
+    bool searched_after_keep{};  // a kept or preset spot was given up; its flag stays set
 };
 
 struct OrderEvents {
@@ -311,10 +316,14 @@ struct OrderEvents {
 [[nodiscard]] constexpr OrderEvents watch_order(OrderWatch& watch, const Delivery& d) noexcept {
     const bool active = (d.flags & kOrderFlag) != 0;
     const OrderEvents events{active && !watch.active, !active && watch.active};
-    if (events.started) watch = {true, 0, {}, d.stored_spot};
+    if (events.started) {
+        watch = {};
+        watch.stored_before = d.stored_spot;
+    }
     watch.active = active;
     if (active) {
         watch.flags |= d.flags;
+        watch.attempt = d.attempt;
         if (d.center != std::array<float, 3>{}) watch.center = d.center;
     }
     return events;
@@ -327,13 +336,19 @@ struct OrderEvents {
     out.type = d.stored_type;
     out.heading = d.stored_heading;
     out.center = watch.center;
+    out.attempt = watch.attempt;
     out.flags = watch.flags;
     return out;
 }
 
+// Whether the order that just ended was delivered.
+[[nodiscard]] constexpr bool delivered(const Delivery& d) noexcept {
+    return d.delivered_at != std::array<float, 3>{};
+}
+
 // Which path of the delivery script chose the spot (f_038d84, f_22c91d).
 [[nodiscard]] constexpr const char* chosen_by(const Delivery& d, const OrderWatch& watch) noexcept {
-    if ((d.flags & kNoSearchFlag) == 0) return "the search";
+    if ((d.flags & kNoSearchFlag) == 0 || watch.searched_after_keep) return "the search";
     if (d.type == 2 && d.heading == kPresetHeading) return "a preset place";
     if (d.spot == watch.stored_before) return "the car's stored spot";
     return "the car's own position";
@@ -418,11 +433,13 @@ struct SearchWatch {
     std::int32_t attempt{-1};  // -1: nothing seen yet
     bool searching{};
     bool listed{};
+    std::int32_t listed_attempt{-1};
 };
 
 struct SearchEvents {
     bool rejected{};  // the attempt before this one: nothing found, or every candidate blocked
     bool started{};
+    bool repeated{};  // started with the same attempt number: the chosen spot was rejected later
     bool ranked{};  // the candidates can be read now; true once per search
     std::int32_t ranked_attempt{};
 };
@@ -443,14 +460,20 @@ struct SearchEvents {
     }
     if (!ready) {
         events.started = !watch.searching;
+        events.repeated = events.started && watch.listed && watch.listed_attempt == attempt;
         watch.searching = true;
         watch.listed = false;
     } else {
         events.ranked = !watch.listed;
+        if (events.ranked) watch.listed_attempt = events.ranked_attempt;
         watch.searching = false;
         watch.listed = true;
     }
     return events;
+}
+
+constexpr void note_search(OrderWatch& watch, const Delivery& d, const SearchEvents& events) noexcept {
+    if ((events.started || events.ranked) && (d.flags & kNoSearchFlag) != 0) watch.searched_after_keep = true;
 }
 
 [[nodiscard]] bool available() noexcept;
