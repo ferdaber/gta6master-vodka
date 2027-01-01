@@ -118,7 +118,7 @@ int main() {
             return run_writes(plan, want, [&](std::size_t i, bool patched) {
                 calls[n++] = {i, patched};
                 return i != fails || patched != want;
-            });
+            }, [] { return false; });
         };
         std::array<Call, 4> calls{};
         std::size_t n = 0;
@@ -135,6 +135,16 @@ int main() {
         const auto off = plan_round(patched_look(), false, true);
         out = run(off, false, 0, calls, n);
         CHECK(out.failed && n == 2 && calls[1].site == 1 && !calls[1].patched && !out.rolled_back[0]);
+        // A page protection left unrestored by the first write stops the rest, the rollback included.
+        for (const bool want : {true, false}) {
+            const auto plan = want ? on : off;
+            n = 0;
+            out = run_writes(plan, want, [&](std::size_t i, bool patched) {
+                calls[n++] = {i, patched};
+                return true;
+            }, [&] { return n > 0; });
+            CHECK(out.failed && n == 1 && !out.rolled_back[0]);
+        }
         // A refused plan writes nothing.
         out = run(plan_round(original_look(), true, false), true, kSiteCount, calls, n);
         CHECK(!out.failed && n == 0);
@@ -143,14 +153,16 @@ int main() {
     // 9. Off: what is left to clean up in the program we patched.
     {
         const Tracked tracked{kProgram, kCode};
-        CHECK(cleanup_step(Tracked{}, patched_look()) == Cleanup::Done);
-        CHECK(cleanup_step(tracked, patched_look()) == Cleanup::Write);
-        CHECK(cleanup_step(tracked, original_look()) == Cleanup::Done);
+        CHECK(cleanup_step(Tracked{}, patched_look(), true) == Cleanup::Done);
+        CHECK(cleanup_step(tracked, patched_look(), true) == Cleanup::Write);
+        CHECK(cleanup_step(tracked, original_look(), true) == Cleanup::Done);
         auto mixed = original_look(); set_site(mixed, 1, true);
-        CHECK(cleanup_step(tracked, mixed) == Cleanup::Write);
+        CHECK(cleanup_step(tracked, mixed, true) == Cleanup::Write);
         auto foreign = patched_look(); foreign.windows[0][0] ^= 1;
-        CHECK(cleanup_step(tracked, foreign) == Cleanup::Wait);
-        CHECK(cleanup_step(tracked, Look{}) == Cleanup::Wait);
+        CHECK(cleanup_step(tracked, foreign, true) == Cleanup::Wait);
+        // Unreadable: worth waiting for only while the story still runs that program.
+        CHECK(cleanup_step(tracked, Look{}, true) == Cleanup::Wait);
+        CHECK(cleanup_step(tracked, Look{}, false) == Cleanup::Done);
     }
 
     // 10. Program changed: the old patch is gone with it, and the new code needs patching.
@@ -159,10 +171,10 @@ int main() {
         auto moved = original_look(); moved.code_base = kCode + 0x1000;
         CHECK(!same_code(tracked, kProgram, moved) && !same_code(tracked, kProgram + 8, original_look()));
         CHECK(same_code(tracked, kProgram, patched_look()));
-        CHECK(cleanup_step(tracked, moved) == Cleanup::Done);
+        CHECK(cleanup_step(tracked, moved, true) == Cleanup::Done);
         CHECK(plan_round(moved, true, true).writes());
         auto other = original_look(); other.program_hash = 0x12345678u; other.windows_read = false;
-        CHECK(cleanup_step(tracked, other) == Cleanup::Done);
+        CHECK(cleanup_step(tracked, other, true) == Cleanup::Done);
     }
 
     // 11. The delivery log: one line per new spot, only for values that make sense.

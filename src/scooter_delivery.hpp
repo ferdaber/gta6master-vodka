@@ -167,15 +167,16 @@ struct WriteOutcome {
 
 // Runs a plan's writes with `write(site, patched) -> bool`. Patching is all or nothing: after a
 // failed write the ones already done are put back. Restoring carries on, to undo as much as it can.
-template <typename Write>
-constexpr WriteOutcome run_writes(const Plan& plan, bool want_patched, Write&& write) noexcept {
+// Once `halted()` is true (a page protection was not restored) nothing more is written.
+template <typename Write, typename Halted>
+constexpr WriteOutcome run_writes(const Plan& plan, bool want_patched, Write&& write, Halted&& halted) noexcept {
     WriteOutcome out;
     for (std::size_t i = 0; i < kSiteCount; ++i) {
-        if (!plan.write[i] || write(i, want_patched)) continue;
+        if (!plan.write[i] || (!halted() && write(i, want_patched))) continue;
         out.failed = true;
         if (!want_patched) continue;
         for (std::size_t j = 0; j < i; ++j)
-            if (plan.write[j]) out.rolled_back[j] = write(j, false);
+            if (plan.write[j] && !halted()) out.rolled_back[j] = write(j, false);
         break;
     }
     return out;
@@ -197,10 +198,10 @@ enum class Cleanup : std::uint8_t {
     Wait,   // cannot be decided or written now: try again later
 };
 
-// `look` is of tracked.program.
-[[nodiscard]] constexpr Cleanup cleanup_step(const Tracked& tracked, const Look& look) noexcept {
+// `look` is of tracked.program; `running` is whether the story context still runs that program.
+[[nodiscard]] constexpr Cleanup cleanup_step(const Tracked& tracked, const Look& look, bool running) noexcept {
     if (!tracked.program) return Cleanup::Done;
-    if (!look.header_read) return Cleanup::Wait;
+    if (!look.header_read) return running ? Cleanup::Wait : Cleanup::Done;
     if (look.program_hash != kProgramHash || look.code_base != tracked.code_base) return Cleanup::Done;
     const auto p = plan_round(look, false, true);
     if (p.refusal != Refusal::None) return Cleanup::Wait;

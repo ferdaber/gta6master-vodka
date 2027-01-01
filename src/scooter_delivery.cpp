@@ -7,6 +7,7 @@
 #include "script_call.hpp"
 #include "script_context.hpp"
 #include "script_heap.hpp"
+#include "script_statics.hpp"
 
 #include <Windows.h>
 
@@ -29,8 +30,8 @@ std::atomic<bool> g_stopping{};
 std::atomic<bool> g_rescan{};  // set by set_enabled(true) on the menu thread; tick() clears the backoff
 
 // Game-script-thread-only state. The service address is only a hint (the GC may move it). A save
-// load restarts the story scripts while the old service can linger on the heap, so the hint is also
-// dropped when the story context changes.
+// load restarts the story scripts while the old service can linger on the heap, so only a service
+// of the program the story context runs counts, and the hint is dropped when either changes.
 script_heap::Found g_service;
 std::uint32_t g_context_id{};
 ULONGLONG g_last_context_check{};
@@ -102,7 +103,7 @@ script_call::Result run_round(Round& r) noexcept {
             w = script_code::write_code(r.before.code_base + site.patch_offset, from.data(), to.data(), site.patch_size);
             if (w.changed && !w.restored) r.protection_ok = false;
             return w.wrote;
-        });
+        }, [&r]() noexcept { return !r.protection_ok; });
         r.after = read_look(r.program);
         return true;
     };
@@ -183,10 +184,19 @@ bool write_round(std::uintptr_t program, bool want_patched, ULONGLONG now) {
     return done;
 }
 
+// The delivery program the story context runs or imports (program 0: none). Only the program is
+// used, so a statics size that locate() cannot work out does not matter.
+script_statics::Location running_program() noexcept {
+    const auto selection = native_invoker::find_script_context_for_programs({kMainProgramHash, kProgramHash});
+    if (!selection.context) return {};
+    return script_statics::locate(game_memory::Reader{}, selection.context, kProgramHash);
+}
+
 // Off: puts the original bytes back into the tracked program, from its cached address alone.
 void restore(ULONGLONG now) {
     const auto look = read_look(g_tracked.program);
-    switch (cleanup_step(g_tracked, look)) {
+    const bool running = look.header_read || running_program().program == g_tracked.program;
+    switch (cleanup_step(g_tracked, look, running)) {
     case Cleanup::Done:
         note(look.program_hash == kProgramHash && look.code_base == g_tracked.code_base
                  ? "restored: both sites hold the original bytes."
@@ -209,8 +219,8 @@ void restore(ULONGLONG now) {
 bool context_changed(ULONGLONG now) {
     if (now - g_last_context_check < kContextCheckMs) return false;
     g_last_context_check = now;
-    const auto selection = native_invoker::find_script_context_for_programs({kMainProgramHash, kProgramHash});
-    return !selection.context || selection.id != g_context_id;
+    const auto running = running_program();
+    return running.program != g_service.program || running.context_id != g_context_id;
 }
 
 // The live delivery service, whose type record names the loaded program. Allocates (heap scan):
@@ -220,17 +230,15 @@ bool locate(ULONGLONG now) {
         g_service = {};
     if (g_service.object) return true;
     if (!scan_backoff::due(g_scan, now)) return false;
-    // A dead service of a finished story can still be on the heap: without its context there is no
-    // point in scanning, and the miss backs off.
-    const auto selection = native_invoker::find_script_context_for_programs({kMainProgramHash, kProgramHash});
+    const auto running = running_program();
     script_heap::Found found;
-    if (!selection.context || !script_heap::find_first({kServiceTypeHash, kProgramHash}, found)) {
+    if (!running.program || !script_heap::find_first({kServiceTypeHash, kProgramHash, running.program}, found)) {
         scan_backoff::missed(g_scan, now);
         return false;
     }
     scan_backoff::reset(g_scan);
     g_service = found;
-    g_context_id = selection.id;
+    g_context_id = running.context_id;
     g_last_context_check = now;
     g_last_delivery = {};
     note("service found at " + hex(found.object) + ", program " + hex(found.program) + ".");
