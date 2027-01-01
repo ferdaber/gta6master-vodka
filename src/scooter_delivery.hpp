@@ -2,6 +2,7 @@
 
 #include "scooter_bros.hpp"
 #include "script_code.hpp"
+#include "script_heap.hpp"
 
 #include <array>
 #include <cfloat>
@@ -11,10 +12,12 @@
 // Better Scooter Bros delivery, off by default. A Scooter Bros delivery puts the car on the best
 // spot around the player; while the switch is on:
 //   1. a spot in view of the camera is accepted instead of rejected;
-//   2. roadside spots score like parking bays and car generators (weight 1.0 instead of 0.8), so the
-//      nearer one wins.
-// Driving lanes stay the game's last resort. Both are patches of the delivery script's bytecode in
-// memory; nothing goes into the save.
+//   2. roadside spots (weight 0.8 in the game) and, on the first search, driving lanes (0.1) score
+//      like parking bays and car generators (1.0), so the nearest one usually wins. Wider searches
+//      keep the game's lane weights;
+//   3. a clear lane spot is used like any other, instead of being swapped for a clear spot of another
+//      type. The game itself moves a lane spot to the side of the road.
+// All are patches of the delivery script's bytecode in memory; nothing goes into the save.
 //
 // Background: re-kit/reports/scooter-bros-dropoff-placement.md. The script is
 // d2601e252151e04b_0e8e47d1; its program is found through the live delivery service 0e8e47d1:T885,
@@ -26,7 +29,7 @@ using scooter_bros::kProgramHash;
 using scooter_bros::kServiceTypeHash;
 
 inline constexpr std::uint32_t kCodeSize = 0x0044C5CFu;  // 0e8e47d1 in build 1.0.2.1
-inline constexpr std::size_t kSiteCount = 2;
+inline constexpr std::size_t kSiteCount = 5;
 inline constexpr std::size_t kMaxWindow = 40;
 inline constexpr std::size_t kMaxPatch = 4;
 
@@ -58,6 +61,29 @@ inline constexpr std::array<Site, kSiteCount> kSites{{
       0x32, 0xDB, 0xB9, 0x3E, 0x39, 0x8D, 0xE6, 0x7A, 0x08, 0x38, 0xC1, 0xE5, 0xF1, 0xB0, 0x17, 0xAA, 0x5E, 0x7B},
      {0xB9, 0x3E, 0x39},
      {0x69, 0x19, 0xAA}},
+    // f_037ade, attempt 0: the operand of the push.i32 that sets the lane weight, 0.1f -> 1.0f.
+    {"lane weight", 0x37D7Cu, 40, 0x37D8Bu, 4,
+     {0xB7, 0x8C, 0xF6, 0xC2, 0x85, 0x94, 0x47, 0xF6, 0x67, 0x67, 0xD9, 0xB7, 0x8C, 0xF6, 0xC2, 0x64, 0xE8, 0xDB,
+      0xA7, 0x67, 0x67, 0x51, 0xB7, 0x8C, 0x1A, 0x90, 0xED, 0x5E, 0x65, 0x2C, 0x95, 0xE5, 0x94, 0xA7, 0xB6, 0xB7,
+      0x8C, 0xF6, 0xC2, 0x85},
+     {0x64, 0xE8, 0xDB, 0xA7},
+     {0x85, 0x94, 0x27, 0x6D}},
+    // f_22ca00: a clear lane winner is swapped when count > 1 (count, 1, ble to the end of the
+    // selection); with bge every non-empty list takes that branch, so the winner stays.
+    {"lane swap", 0x22CE75u, 40, 0x22CE86u, 2,
+     {0x7A, 0x08, 0x38, 0xC1, 0xD5, 0x5E, 0xC6, 0x06, 0x45, 0x68, 0x40, 0xE0, 0x2D, 0x23, 0xB3, 0x1A, 0x90, 0x83,
+      0xA9, 0xED, 0x5E, 0xA7, 0xB6, 0x1A, 0x90, 0x7B, 0xE1, 0x39, 0x2C, 0x95, 0x1C, 0x5E, 0xA7, 0xB6, 0x7A, 0x08,
+      0x38, 0xC1, 0xD5, 0x5E},
+     {0x83, 0xA9},
+     {0xA7, 0x76}},
+    // f_22ca00: after a blocked winner, a clear lane candidate no longer continues the search for
+    // another type (brfalse to the next candidate) but ends it, like every other type.
+    {"blocked-winner fallback", 0x22CC88u, 40, 0x22CC9Eu, 4,
+     {0x7A, 0x08, 0xDC, 0x32, 0xAD, 0x11, 0x2C, 0x05, 0x7A, 0x08, 0xB1, 0xB3, 0x85, 0xD6, 0x58, 0x99, 0xC1, 0x89,
+      0x82, 0x05, 0xE3, 0x21, 0x7A, 0xF1, 0xA7, 0xB6, 0x2C, 0x95, 0xD9, 0x00, 0xA7, 0xB6, 0xC4, 0x54, 0x4F, 0xCA,
+      0xD3, 0xCE, 0xDB, 0x94},
+     {0x7A, 0xF1, 0xA7, 0xB6},
+     {0x3F, 0x00, 0xA7, 0xB6}},
 }};
 
 [[nodiscard]] constexpr std::size_t patch_index(const Site& site) noexcept {
@@ -93,7 +119,7 @@ enum class SiteState : std::uint8_t {
     return original ? SiteState::Original : patched ? SiteState::Patched : SiteState::Foreign;
 }
 
-// One guarded read of a program and both windows.
+// One guarded read of a program and all windows.
 struct Look {
     bool header_read{};  // hash, code base and size
     std::uint32_t program_hash{};
@@ -126,12 +152,16 @@ enum class Refusal : std::uint8_t {
 
 struct Plan {
     Refusal refusal{Refusal::None};
-    std::array<SiteState, kSiteCount> sites{SiteState::Foreign, SiteState::Foreign};
+    std::array<SiteState, kSiteCount> sites{};  // only meaningful when the windows were read
     std::array<bool, kSiteCount> write{};  // all false on a refusal
-    [[nodiscard]] constexpr bool writes() const noexcept { return write[0] || write[1]; }
+    [[nodiscard]] constexpr bool writes() const noexcept {
+        for (const bool w : write)
+            if (w) return true;
+        return false;
+    }
 };
 
-// What one locked round has to write so that both sites end up patched, or both original. Anything
+// What one locked round has to write so that all sites end up patched, or all original. Anything
 // that does not look exactly like this program refuses the whole round.
 [[nodiscard]] constexpr Plan plan_round(const Look& look, bool want_patched, bool writes_allowed) noexcept {
     Plan p;
@@ -154,7 +184,7 @@ struct Plan {
     return p;
 }
 
-// True when a read-back shows both sites in the wanted state.
+// True when a read-back shows all sites in the wanted state.
 [[nodiscard]] constexpr bool confirmed(const Look& look, bool want_patched) noexcept {
     const auto p = plan_round(look, want_patched, true);
     return p.refusal == Refusal::None && !p.writes();
@@ -193,7 +223,7 @@ struct Tracked {
 }
 
 enum class Cleanup : std::uint8_t {
-    Done,   // nothing of ours is left: both sites are original, or the patched program is gone
+    Done,   // nothing of ours is left: all sites are original, or the patched program is gone
     Write,  // restore in a locked round
     Wait,   // cannot be decided or written now: try again later
 };
@@ -214,10 +244,17 @@ enum class Cleanup : std::uint8_t {
 inline constexpr std::uintptr_t kRequestFlags = 8 + 96;   // u32
 inline constexpr std::uintptr_t kSpot = 8 + 112;          // 3 floats
 inline constexpr std::uintptr_t kSpotType = 8 + 128;      // i32: -1 none
+inline constexpr std::uintptr_t kStoredSpot = 8 + 160;    // 3 floats: the previous order's spot
 inline constexpr std::uintptr_t kHeading = 8 + 228;       // f32
+inline constexpr std::uintptr_t kStoredHeading = 8 + 232;  // f32
+inline constexpr std::uintptr_t kStoredType = 8 + 236;     // i32
 inline constexpr std::uintptr_t kAttempt = 8 + 240;       // i32
 inline constexpr std::uintptr_t kSearchCenter = 8 + 304;  // 3 floats
-inline constexpr std::uint32_t kKeptSpotFlag = 1u << 14;  // spot kept or preset: no search ran
+inline constexpr std::uint32_t kOrderFlag = 1u << 1;            // an order is being handled
+inline constexpr std::uint32_t kNoCourierFlag = 1u << 8;        // the order runs without a courier
+inline constexpr std::uint32_t kNoSearchFlag = 1u << 14;        // spot kept or preset
+inline constexpr std::uint32_t kCourierFailedFlag = 1u << 17;   // no courier could be set up at the car
+inline constexpr float kPresetHeading = 2.35f;
 
 struct Delivery {
     std::array<float, 3> spot{};
@@ -226,6 +263,9 @@ struct Delivery {
     float heading{};
     std::int32_t attempt{};
     std::uint32_t flags{};
+    std::array<float, 3> stored_spot{};
+    std::int32_t stored_type{-1};
+    float stored_heading{};
 };
 
 [[nodiscard]] constexpr const char* type_name(std::int32_t type) noexcept {
@@ -251,6 +291,166 @@ struct Delivery {
 // The search center alone does not count: the next order writes it before it has a spot.
 [[nodiscard]] constexpr bool new_spot(const Delivery& last, const Delivery& now) noexcept {
     return now.type != last.type || now.spot != last.spot;
+}
+
+// One order, from the tick the service takes it until it resets itself. The courier's hand-over keeps
+// the spot for seconds; without a courier it is gone a few ticks after it was chosen. The reset first
+// copies spot, heading and type to the stored fields, so a spot no tick saw can still be read there.
+struct OrderWatch {
+    bool active{};
+    std::uint32_t flags{};                // every flag seen during the order
+    std::array<float, 3> center{};        // the last search center seen; all zeros: none
+    std::array<float, 3> stored_before{};  // the stored spot when the order started
+};
+
+struct OrderEvents {
+    bool started{};
+    bool ended{};
+};
+
+[[nodiscard]] constexpr OrderEvents watch_order(OrderWatch& watch, const Delivery& d) noexcept {
+    const bool active = (d.flags & kOrderFlag) != 0;
+    const OrderEvents events{active && !watch.active, !active && watch.active};
+    if (events.started) watch = {true, 0, {}, d.stored_spot};
+    watch.active = active;
+    if (active) {
+        watch.flags |= d.flags;
+        if (d.center != std::array<float, 3>{}) watch.center = d.center;
+    }
+    return events;
+}
+
+// The ended order's spot, from the stored fields.
+[[nodiscard]] constexpr Delivery stored_delivery(const OrderWatch& watch, const Delivery& d) noexcept {
+    Delivery out = d;
+    out.spot = d.stored_spot;
+    out.type = d.stored_type;
+    out.heading = d.stored_heading;
+    out.center = watch.center;
+    out.flags = watch.flags;
+    return out;
+}
+
+// Which path of the delivery script chose the spot (f_038d84, f_22c91d).
+[[nodiscard]] constexpr const char* chosen_by(const Delivery& d, const OrderWatch& watch) noexcept {
+    if ((d.flags & kNoSearchFlag) == 0) return "the search";
+    if (d.type == 2 && d.heading == kPresetHeading) return "a preset place";
+    if (d.spot == watch.stored_before) return "the car's stored spot";
+    return "the car's own position";
+}
+
+// The search task, 08d17348:T7070: set when a search starts, and ready once its candidates are ranked.
+// A search that finds nothing is dropped in the same script update, so its list is never seen.
+inline constexpr std::uint64_t kSearchTypeHash = 0x3E239EDB08017C2Full;
+inline constexpr std::uintptr_t kSearchTask = 8 + 528;  // service: reference
+inline constexpr std::uintptr_t kTaskCenter = 8 + 16;   // 3 floats
+inline constexpr std::uintptr_t kTaskRanked = 8 + 120;  // reference to the list, best first
+inline constexpr std::uintptr_t kTaskReady = 8 + 212;   // u8
+// The list class: array reference and count.
+inline constexpr std::uintptr_t kListArray = 8 + 0;
+inline constexpr std::uintptr_t kListCount = 8 + 8;  // i32
+// A script array, as the VM's ldelem.blk reads it.
+inline constexpr std::uintptr_t kArrayLength = 0x08;       // i32
+inline constexpr std::uintptr_t kArrayElementSize = 0x10;  // i32
+inline constexpr std::uintptr_t kArrayData = 0x28;
+
+inline constexpr std::int32_t kMaxRanked = 40;  // the game cuts the list to 10, or to 40 in one mode
+inline constexpr std::size_t kMaxLogged = 10;
+
+struct Candidate {
+    std::array<float, 3> position{};
+    std::uint32_t unused0{};
+    float heading{};
+    std::array<std::uint32_t, 3> unused1{};
+    float score{};
+    std::int32_t type{-1};
+    std::array<std::uint32_t, 2> unused2{};
+};
+static_assert(sizeof(Candidate) == 48 && offsetof(Candidate, heading) == 16 && offsetof(Candidate, score) == 32 &&
+              offsetof(Candidate, type) == 36);
+
+struct Ranking {
+    std::array<float, 3> center{};
+    std::int32_t count{};  // all ranked candidates; only the first kMaxLogged are read
+    std::array<Candidate, kMaxLogged> best{};
+    [[nodiscard]] constexpr std::size_t shown() const noexcept {
+        return static_cast<std::size_t>(count) < kMaxLogged ? static_cast<std::size_t>(count) : kMaxLogged;
+    }
+};
+
+[[nodiscard]] constexpr bool sensible(const Candidate& c) noexcept {
+    return c.type >= 0 && c.type <= 3 && finite(c.score) && finite(c.position[0]) && finite(c.position[1]) &&
+        finite(c.position[2]);
+}
+
+// Reads the ranked list of a ready search task with `read(address, dst, size) -> bool`. Returns null, or
+// why the list is not usable.
+template <typename Read>
+const char* read_ranking(Read&& read, std::uintptr_t task, Ranking& out) noexcept {
+    std::uint64_t header = 0, type_hash = 0, list = 0, array = 0;
+    if (!read(task, &header, sizeof(header)) ||
+        !read((header & script_heap::kHeaderMask) + script_heap::kTypeRecordHash, &type_hash, sizeof(type_hash)))
+        return "the search task could not be read";
+    if (type_hash != kSearchTypeHash) return "the search task has another type";
+    if (!read(task + kTaskCenter, out.center.data(), sizeof(out.center)) ||
+        !read(task + kTaskRanked, &list, sizeof(list)) || !read(list + kListArray, &array, sizeof(array)) ||
+        !read(list + kListCount, &out.count, sizeof(out.count)))
+        return "the list could not be read";
+    for (const float value : out.center)
+        if (!finite(value)) return "the search center is not a position";
+    if (out.count < 0 || out.count > kMaxRanked) return "the count is out of range";
+    if (out.count == 0) return nullptr;
+    std::int32_t length = 0, element_size = 0;
+    if (!read(array + kArrayLength, &length, sizeof(length)) ||
+        !read(array + kArrayElementSize, &element_size, sizeof(element_size)))
+        return "the array could not be read";
+    if (length < out.count || element_size != static_cast<std::int32_t>(sizeof(Candidate)))
+        return "the array does not hold candidates";
+    if (!read(array + kArrayData, out.best.data(), out.shown() * sizeof(Candidate)))
+        return "the candidates could not be read";
+    for (std::size_t i = 0; i < out.shown(); ++i)
+        if (!sensible(out.best[i])) return "a candidate has impossible values";
+    return nullptr;
+}
+
+// Follows the searches from one look per tick.
+struct SearchWatch {
+    std::int32_t attempt{-1};  // -1: nothing seen yet
+    bool searching{};
+    bool listed{};
+};
+
+struct SearchEvents {
+    bool rejected{};  // the attempt before this one: nothing found, or every candidate blocked
+    bool started{};
+    bool ranked{};  // the candidates can be read now; true once per search
+    std::int32_t ranked_attempt{};
+};
+
+// `task` is whether the service holds a search task. A spot rejected later, by the walking route, starts
+// a new search with the same attempt number.
+[[nodiscard]] constexpr SearchEvents watch_search(SearchWatch& watch, std::int32_t attempt, bool task,
+                                                  bool ready) noexcept {
+    SearchEvents events;
+    events.rejected = watch.attempt >= 0 && attempt > watch.attempt;
+    // The counter rises while the service still holds the rejected search.
+    events.ranked_attempt = events.rejected ? watch.attempt : attempt;
+    if (attempt != watch.attempt) watch.searching = false;
+    watch.attempt = attempt;
+    if (!task) {
+        watch.searching = watch.listed = false;
+        return events;
+    }
+    if (!ready) {
+        events.started = !watch.searching;
+        watch.searching = true;
+        watch.listed = false;
+    } else {
+        events.ranked = !watch.listed;
+        watch.searching = false;
+        watch.listed = true;
+    }
+    return events;
 }
 
 [[nodiscard]] bool available() noexcept;

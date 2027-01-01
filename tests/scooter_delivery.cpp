@@ -1,7 +1,10 @@
 #include "scooter_delivery.hpp"
 
 #include <cstdio>
+#include <cstring>
 #include <limits>
+#include <utility>
+#include <vector>
 
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #expr); return 1; } } while (false)
 
@@ -29,10 +32,56 @@ void set_site(Look& look, std::size_t i, bool patched) {
 
 Look patched_look() {
     auto look = original_look();
-    set_site(look, 0, true);
-    set_site(look, 1, true);
+    for (std::size_t i = 0; i < kSiteCount; ++i) set_site(look, i, true);
     return look;
 }
+
+bool writes_all(const Plan& plan) {
+    for (const bool w : plan.write)
+        if (!w) return false;
+    return plan.refusal == Refusal::None;
+}
+
+// A ready search task, its list and its array, each in its own piece of fake memory.
+struct FakeTask {
+    static constexpr std::uintptr_t kTask = 0x10000000, kRecord = 0x11000000, kList = 0x12000000, kArray = 0x13000000;
+    std::vector<std::uint8_t> task = std::vector<std::uint8_t>(232), record = std::vector<std::uint8_t>(0x20),
+        list = std::vector<std::uint8_t>(0x20), array;
+
+    FakeTask(std::int32_t count, std::int32_t capacity) : array(kArrayData + 48 * static_cast<std::size_t>(capacity)) {
+        put(task, 0, std::uint64_t{0x5A00000000000000ull | kRecord});  // GC flags in the high byte
+        put(record, 0x10, kSearchTypeHash);
+        put(task, 24, 100.0f); put(task, 28, 200.0f); put(task, 32, 3.0f);
+        put(task, 128, std::uint64_t{kList});
+        put(list, 8, std::uint64_t{kArray});
+        put(list, 16, count);
+        put(array, 8, capacity);
+        put(array, 16, std::int32_t{48});
+        for (std::int32_t i = 0; i < capacity; ++i) {
+            const auto at = 0x28 + 48 * static_cast<std::size_t>(i);
+            put(array, at, 110.0f + i); put(array, at + 4, 200.0f); put(array, at + 8, 4.0f);
+            put(array, at + 16, 1.5f);
+            put(array, at + 32, 0.9f - 0.01f * i);
+            put(array, at + 36, i % 4);
+        }
+    }
+    template <typename T>
+    static void put(std::vector<std::uint8_t>& to, std::size_t at, T value) { std::memcpy(to.data() + at, &value, sizeof(value)); }
+
+    bool read(std::uintptr_t address, void* out, std::size_t size) const {
+        const std::pair<std::uintptr_t, const std::vector<std::uint8_t>*> blocks[] = {
+            {kTask, &task}, {kRecord, &record}, {kList, &list}, {kArray, &array}};
+        for (const auto& [base, bytes] : blocks)
+            if (address >= base && address - base <= bytes->size() && size <= bytes->size() - (address - base)) {
+                std::memcpy(out, bytes->data() + (address - base), size);
+                return true;
+            }
+        return false;
+    }
+    const char* ranking(Ranking& out) const {
+        return read_ranking([this](std::uintptr_t a, void* o, std::size_t n) { return read(a, o, n); }, kTask, out);
+    }
+};
 
 bool refuses(const Look& look, Refusal refusal) {
     for (const bool want : {false, true}) {
@@ -48,14 +97,17 @@ int main() {
     // 1. Offsets and patches (VM field +N is at object + 8 + N).
     static_assert(kRequestFlags == 0x68 && kSpot == 0x78 && kSpotType == 0x88 && kHeading == 0xEC && kAttempt == 0xF8 &&
                   kSearchCenter == 0x138);
-    static_assert(patch_index(kSites[0]) == 17 && patch_index(kSites[1]) == 20);
-    static_assert(classify_site(kSites[0], kSites[0].window) == SiteState::Original);
+    static_assert(patch_index(kSites[0]) == 17 && patch_index(kSites[1]) == 20 && patch_index(kSites[2]) == 15 &&
+                  patch_index(kSites[3]) == 17 && patch_index(kSites[4]) == 22);
+    for (const auto& site : kSites) CHECK(classify_site(site, site.window) == SiteState::Original);
+    // Script operands are encoded by position: both weights become the same 1.0f.
+    CHECK(kSites[0].patched == kSites[2].patched);
 
-    // 2. All original: switching on writes both, switching off writes nothing.
+    // 2. All original: switching on writes all, switching off writes nothing.
     {
         const auto look = original_look();
         const auto on = plan_round(look, true, true);
-        CHECK(on.refusal == Refusal::None && on.write[0] && on.write[1]);
+        CHECK(writes_all(on));
         CHECK(!plan_round(look, false, true).writes() && confirmed(look, false) && !confirmed(look, true));
     }
 
@@ -63,18 +115,18 @@ int main() {
     {
         const auto look = patched_look();
         const auto off = plan_round(look, false, true);
-        CHECK(off.refusal == Refusal::None && off.write[0] && off.write[1]);
+        CHECK(writes_all(off));
         CHECK(!plan_round(look, true, true).writes() && confirmed(look, true) && !confirmed(look, false));
     }
 
-    // 4. Mixed: only the site that is not in the wanted state is written.
+    // 4. Mixed: only the sites that are not in the wanted state are written.
     for (std::size_t done = 0; done < kSiteCount; ++done) {
         auto look = original_look();
         set_site(look, done, true);
         const auto on = plan_round(look, true, true);
-        CHECK(on.refusal == Refusal::None && !on.write[done] && on.write[1 - done]);
         const auto off = plan_round(look, false, true);
-        CHECK(off.refusal == Refusal::None && off.write[done] && !off.write[1 - done]);
+        CHECK(on.refusal == Refusal::None && off.refusal == Refusal::None);
+        for (std::size_t i = 0; i < kSiteCount; ++i) CHECK(on.write[i] == (i != done) && off.write[i] == (i == done));
     }
 
     // 5. Any foreign byte, in the patch or around it, refuses the whole round.
@@ -113,28 +165,33 @@ int main() {
     // 8. Writes and rollback.
     {
         struct Call { std::size_t site; bool patched; };
-        const auto run = [](const Plan& plan, bool want, std::size_t fails, std::array<Call, 4>& calls, std::size_t& n) {
+        const auto run = [](const Plan& plan, bool want, std::size_t fails, std::array<Call, 2 * kSiteCount>& calls, std::size_t& n) {
             n = 0;
             return run_writes(plan, want, [&](std::size_t i, bool patched) {
                 calls[n++] = {i, patched};
                 return i != fails || patched != want;
             }, [] { return false; });
         };
-        std::array<Call, 4> calls{};
+        std::array<Call, 2 * kSiteCount> calls{};
         std::size_t n = 0;
         const auto on = plan_round(original_look(), true, true);
         auto out = run(on, true, kSiteCount, calls, n);
-        CHECK(!out.failed && n == 2 && calls[0].patched && calls[1].patched);
-        // The second write fails: the first is put back.
-        out = run(on, true, 1, calls, n);
-        CHECK(out.failed && out.rolled_back[0] && n == 3 && calls[2].site == 0 && !calls[2].patched);
+        CHECK(!out.failed && n == kSiteCount);
+        for (std::size_t i = 0; i < n; ++i) CHECK(calls[i].site == i && calls[i].patched);
+        // A later write fails: the ones before it are put back, the ones after it never written.
+        for (std::size_t fails = 1; fails < kSiteCount; ++fails) {
+            out = run(on, true, fails, calls, n);
+            CHECK(out.failed && n == 2 * fails + 1);
+            for (std::size_t i = 0; i < kSiteCount; ++i) CHECK(out.rolled_back[i] == (i < fails));
+            for (std::size_t i = 0; i < fails; ++i) CHECK(calls[fails + 1 + i].site == i && !calls[fails + 1 + i].patched);
+        }
         // The first write fails: nothing else is touched.
         out = run(on, true, 0, calls, n);
         CHECK(out.failed && !out.rolled_back[0] && !out.rolled_back[1] && n == 1);
-        // A restore that fails once still restores the other site.
+        // A restore that fails once still restores the other sites.
         const auto off = plan_round(patched_look(), false, true);
         out = run(off, false, 0, calls, n);
-        CHECK(out.failed && n == 2 && calls[1].site == 1 && !calls[1].patched && !out.rolled_back[0]);
+        CHECK(out.failed && n == kSiteCount && calls[n - 1].site == n - 1 && !calls[n - 1].patched && !out.rolled_back[0]);
         // A page protection left unrestored by the first write stops the rest, the rollback included.
         for (const bool want : {true, false}) {
             const auto plan = want ? on : off;
@@ -200,6 +257,122 @@ int main() {
         CHECK(new_spot(d, next));
         next = d; next.type = 1;
         CHECK(new_spot(d, next));
+    }
+
+    // 12. The ranked candidates of a ready search.
+    {
+        static_assert(kSearchTask == 0x218 && kTaskCenter == 24 && kTaskRanked == 128 && kTaskReady == 220);
+        Ranking r;
+        CHECK(FakeTask(3, 4).ranking(r) == nullptr);
+        CHECK(r.count == 3 && r.shown() == 3 && r.center[0] == 100.0f && r.center[2] == 3.0f);
+        CHECK(r.best[1].position[0] == 111.0f && r.best[1].heading == 1.5f && r.best[1].score == 0.9f - 0.01f &&
+              r.best[1].type == 1);
+        // More than the log shows, and none.
+        CHECK(FakeTask(40, 64).ranking(r) == nullptr && r.count == 40 && r.shown() == kMaxLogged);
+        CHECK(FakeTask(0, 0).ranking(r) == nullptr && r.count == 0 && r.shown() == 0);
+        // Counts and arrays that cannot be right.
+        CHECK(FakeTask(-1, 4).ranking(r) != nullptr && FakeTask(41, 64).ranking(r) != nullptr);
+        CHECK(FakeTask(5, 4).ranking(r) != nullptr);
+        const auto broken = [&r](auto&& change) { FakeTask f(3, 4); change(f); return f.ranking(r) != nullptr; };
+        CHECK(broken([](FakeTask& f) { FakeTask::put(f.array, 16, std::int32_t{32}); }));
+        CHECK(broken([](FakeTask& f) { FakeTask::put(f.record, 16, kSearchTypeHash ^ 1); }));
+        CHECK(broken([](FakeTask& f) { FakeTask::put(f.task, 128, std::uint64_t{0}); }));
+        CHECK(broken([](FakeTask& f) { FakeTask::put(f.list, 8, std::uint64_t{0}); }));
+        CHECK(broken([](FakeTask& f) { FakeTask::put(f.task, 24, std::numeric_limits<float>::infinity()); }));
+        for (const std::int32_t type : {-1, 4})
+            CHECK(broken([type](FakeTask& f) { FakeTask::put(f.array, 0x28 + 48 + 36, type); }));
+        for (const std::size_t field : {0, 4, 8, 32})
+            CHECK(broken([field](FakeTask& f) {
+                FakeTask::put(f.array, 0x28 + 48 + field, std::numeric_limits<float>::quiet_NaN());
+            }));
+        // A bad value past the count does not matter.
+        CHECK(!broken([](FakeTask& f) { FakeTask::put(f.array, 0x28 + 3 * 48 + 36, std::int32_t{99}); }));
+    }
+
+    // 13. Following the searches, one look per tick.
+    {
+        const auto is = [](const SearchEvents& e, bool rejected, bool started, bool ranked) {
+            return e.rejected == rejected && e.started == started && e.ranked == ranked;
+        };
+        SearchWatch w;
+        CHECK(is(watch_search(w, 0, false, false), false, false, false));
+        CHECK(is(watch_search(w, 0, true, false), false, true, false));
+        CHECK(is(watch_search(w, 0, true, false), false, false, false));
+        CHECK(is(watch_search(w, 0, true, true), false, false, true));
+        CHECK(is(watch_search(w, 0, true, true), false, false, false));  // listed once
+        // Every candidate blocked: the counter rises while the old search is still there.
+        CHECK(is(watch_search(w, 1, true, true), true, false, false));
+        CHECK(is(watch_search(w, 1, true, false), false, true, false));
+        // Nothing found: the task is replaced, or gone for a tick.
+        CHECK(is(watch_search(w, 2, true, false), true, true, false));
+        CHECK(is(watch_search(w, 3, false, false), true, false, false));
+        CHECK(is(watch_search(w, 3, true, false), false, true, false));
+        CHECK(is(watch_search(w, 3, true, true), false, false, true));
+        // Rejected by the walking route: a new search with the same number.
+        CHECK(is(watch_search(w, 3, true, false), false, true, false));
+        // A new order resets the counter.
+        CHECK(is(watch_search(w, 0, false, false), false, false, false));
+        CHECK(is(watch_search(w, 0, true, false), false, true, false));
+        // Ranked and blocked between two looks: the list belongs to the attempt before.
+        const auto e = watch_search(w, 1, true, true);
+        CHECK(is(e, true, false, true) && e.ranked_attempt == 0);
+        // Switched on in the middle of a delivery: nothing was rejected.
+        SearchWatch late;
+        CHECK(is(watch_search(late, 4, true, true), false, false, true));
+    }
+
+    // 14. Orders: one start and one end each, and the spot is still known after the service's reset.
+    {
+        static_assert(kStoredSpot == 0xA8 && kStoredHeading == 0xF0 && kStoredType == 0xF4);
+        OrderWatch w;
+        Delivery idle;
+        idle.stored_spot = {1.0f, 2.0f, 3.0f};
+        idle.stored_type = 1;
+        auto e = watch_order(w, idle);
+        CHECK(!e.started && !e.ended);
+        auto busy = idle;
+        busy.flags = kOrderFlag;
+        e = watch_order(w, busy);
+        CHECK(e.started && !e.ended && w.stored_before == idle.stored_spot);
+        busy.center = {10.0f, 20.0f, 3.0f};
+        busy.flags |= kCourierFailedFlag;
+        e = watch_order(w, busy);
+        CHECK(!e.started && !e.ended);
+        // The reset clears spot, center and flags, and stores the spot.
+        Delivery after;
+        after.stored_spot = {12.0f, 21.0f, 3.0f};
+        after.stored_type = 0;
+        after.stored_heading = 1.25f;
+        e = watch_order(w, after);
+        CHECK(!e.started && e.ended);
+        const auto stored = stored_delivery(w, after);
+        CHECK(loggable(stored) && stored.type == 0 && stored.spot == after.stored_spot && stored.heading == 1.25f &&
+              stored.center == busy.center && (stored.flags & kCourierFailedFlag) != 0);
+        CHECK(new_spot(Delivery{}, stored) && !new_spot(stored, stored));
+        e = watch_order(w, after);
+        CHECK(!e.started && !e.ended);
+        // No spot: the reset stores the cleared fields. A new order forgets the last one's flags.
+        CHECK(watch_order(w, [] { Delivery d; d.flags = kOrderFlag; return d; }()).started);
+        CHECK(w.flags == kOrderFlag && w.center == (std::array<float, 3>{}));
+        CHECK(watch_order(w, Delivery{}).ended && !loggable(stored_delivery(w, Delivery{})));
+    }
+
+    // 15. Which path chose the spot.
+    {
+        const auto is = [](const Delivery& d, const OrderWatch& w, const char* text) {
+            return std::strcmp(chosen_by(d, w), text) == 0;
+        };
+        OrderWatch w;
+        w.stored_before = {5.0f, 6.0f, 7.0f};
+        Delivery d;
+        d.type = 2; d.heading = kPresetHeading; d.spot = {1.0f, 2.0f, 3.0f};
+        CHECK(is(d, w, "the search"));
+        d.flags = kNoSearchFlag;
+        CHECK(is(d, w, "a preset place"));
+        d.type = 1; d.heading = 0.5f;
+        CHECK(is(d, w, "the car's own position"));
+        d.spot = w.stored_before;
+        CHECK(is(d, w, "the car's stored spot"));
     }
 
     std::puts("scooter_delivery: all checks passed");

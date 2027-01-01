@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 namespace scooter_delivery {
@@ -42,6 +43,8 @@ Tracked g_tracked;
 bool g_code_writes_allowed = true;  // false for the session after a failed protection restore
 std::string g_last_problem;         // to log each change once
 Delivery g_last_delivery;
+SearchWatch g_search;
+OrderWatch g_order;
 
 void note(const std::string& line) { gta6master_log::write("Scooter delivery: " + line); }
 
@@ -85,6 +88,11 @@ struct Round {
     WriteOutcome outcome{};
     std::array<CodeByteWrite, kSiteCount> code{}, rollback{};
     std::array<bool, kSiteCount> attempted{};
+    [[nodiscard]] bool wrote() const noexcept {
+        for (const bool a : attempted)
+            if (a) return true;
+        return false;
+    }
     bool protection_ok{true};
 };
 
@@ -170,7 +178,7 @@ bool write_round(std::uintptr_t program, bool want_patched, ULONGLONG now) {
     const auto result = run_round(r);
     if (!r.protection_ok) g_code_writes_allowed = false;
     // Whatever was written may still be there, also after a failure: remember where.
-    if (r.attempted[0] || r.attempted[1]) g_tracked = {r.program, r.before.code_base};
+    if (r.wrote()) g_tracked = {r.program, r.before.code_base};
     const bool done = result == script_call::Result::Ok && r.ran && !r.outcome.failed && r.protection_ok &&
         confirmed(r.after, want_patched);
     if (done) {
@@ -199,7 +207,7 @@ void restore(ULONGLONG now) {
     switch (cleanup_step(g_tracked, look, running)) {
     case Cleanup::Done:
         note(look.program_hash == kProgramHash && look.code_base == g_tracked.code_base
-                 ? "restored: both sites hold the original bytes."
+                 ? "restored: all sites hold the original bytes."
                  : "the patched program is gone (scripts reloaded); nothing to restore.");
         break;
     case Cleanup::Write:
@@ -241,19 +249,89 @@ bool locate(ULONGLONG now) {
     g_context_id = running.context_id;
     g_last_context_check = now;
     g_last_delivery = {};
+    g_search = {};
+    g_order = {};
     note("service found at " + hex(found.object) + ", program " + hex(found.program) + ".");
     return true;
 }
 
-bool read_delivery(std::uintptr_t service, Delivery& out) noexcept {
-    return game_memory::read(service + kSpot, out.spot) && game_memory::read(service + kSearchCenter, out.center) &&
-        game_memory::read(service + kSpotType, out.type) && game_memory::read(service + kHeading, out.heading) &&
-        game_memory::read(service + kAttempt, out.attempt) && game_memory::read(service + kRequestFlags, out.flags);
+// The delivery fields and the search task in one guarded copy, because this runs every tick.
+bool read_service(std::uintptr_t service, Delivery& out, std::uint64_t& task) noexcept {
+    std::array<std::uint8_t, kSearchTask + sizeof(task) - kRequestFlags> raw;
+    if (!game_memory::read(service + kRequestFlags, raw.data(), raw.size())) return false;
+    const auto take = [&raw](std::uintptr_t offset, auto& value) noexcept {
+        std::memcpy(&value, raw.data() + (offset - kRequestFlags), sizeof(value));
+    };
+    take(kRequestFlags, out.flags);
+    take(kSpot, out.spot);
+    take(kSpotType, out.type);
+    take(kHeading, out.heading);
+    take(kStoredSpot, out.stored_spot);
+    take(kStoredHeading, out.stored_heading);
+    take(kStoredType, out.stored_type);
+    take(kAttempt, out.attempt);
+    take(kSearchCenter, out.center);
+    take(kSearchTask, task);
+    return true;
 }
 
-void log_delivery() {
-    Delivery d;
-    if (!read_delivery(g_service.object, d)) return;
+void log_candidates(std::uintptr_t task, std::int32_t attempt) {
+    Ranking ranking;
+    const auto* failure = read_ranking([](std::uintptr_t address, void* out, std::size_t size) noexcept {
+        return game_memory::read(address, out, size);
+    }, task, ranking);
+    char text[96];
+    std::snprintf(text, sizeof(text), "attempt %d: ", attempt);
+    std::string line = text;
+    if (failure) {
+        note(line + "candidates not logged: " + failure + ".");
+        return;
+    }
+    std::snprintf(text, sizeof(text), "%d ranked", ranking.count);
+    line += text;
+    for (std::size_t i = 0; i < ranking.shown(); ++i) {
+        const auto& c = ranking.best[i];
+        const float dx = c.position[0] - ranking.center[0], dy = c.position[1] - ranking.center[1],
+                    dz = c.position[2] - ranking.center[2];
+        std::snprintf(text, sizeof(text), "%s %s %.1f m, height %+.1f, score %.3f", i ? ";" : ":", type_name(c.type),
+                      std::sqrt(dx * dx + dy * dy + dz * dz), dz, c.score);
+        line += text;
+    }
+    note(line + ".");
+}
+
+void log_search(const Delivery& d, std::uintptr_t task) {
+    std::uint8_t ready = 0;
+    if (task && !game_memory::read(task + kTaskReady, ready)) return;
+    const auto events = watch_search(g_search, d.attempt, task != 0, ready != 0);
+    if (events.ranked) log_candidates(task, events.ranked_attempt);
+    char line[64];
+    if (events.rejected) {
+        std::snprintf(line, sizeof(line), "attempt %d rejected.", events.ranked_attempt);
+        note(line);
+    }
+    if (events.started) {
+        std::snprintf(line, sizeof(line), "attempt %d: search started.", d.attempt);
+        note(line);
+    }
+}
+
+void note_spot(const Delivery& d, const char* when) {
+    char text[200];
+    std::snprintf(text, sizeof(text), "%s spot (%.1f, %.1f, %.1f) chosen by %s%s, attempt %d, heading %.2f",
+                  type_name(d.type), d.spot[0], d.spot[1], d.spot[2], chosen_by(d, g_order), when, d.attempt, d.heading);
+    std::string line = text;
+    if (d.center != std::array<float, 3>{}) {
+        const float dx = d.spot[0] - d.center[0], dy = d.spot[1] - d.center[1], dz = d.spot[2] - d.center[2];
+        std::snprintf(text, sizeof(text), ", center (%.1f, %.1f, %.1f), distance %.1f m (%.1f m horizontal), height %+.1f m",
+                      d.center[0], d.center[1], d.center[2], std::sqrt(dx * dx + dy * dy + dz * dz),
+                      std::sqrt(dx * dx + dy * dy), dz);
+        line += text;
+    }
+    note(line + ".");
+}
+
+void log_spot(const Delivery& d) {
     if (!loggable(d)) {
         // A cleared spot: the same place chosen again is a new line.
         if (d.type < 0) g_last_delivery = {};
@@ -261,15 +339,31 @@ void log_delivery() {
     }
     if (!new_spot(g_last_delivery, d)) return;
     g_last_delivery = d;
-    const float dx = d.spot[0] - d.center[0], dy = d.spot[1] - d.center[1], dz = d.spot[2] - d.center[2];
-    char line[320];
-    std::snprintf(line, sizeof(line),
-                  "%s spot (%.1f, %.1f, %.1f), search center (%.1f, %.1f, %.1f), distance %.1f m (%.1f m horizontal), "
-                  "height %+.1f m, attempt %d, heading %.2f%s.",
-                  type_name(d.type), d.spot[0], d.spot[1], d.spot[2], d.center[0], d.center[1], d.center[2],
-                  std::sqrt(dx * dx + dy * dy + dz * dz), std::sqrt(dx * dx + dy * dy), dz, d.attempt, d.heading,
-                  (d.flags & kKeptSpotFlag) != 0 ? " (kept or preset spot, no search: the center may be old)" : "");
-    note(line);
+    note_spot(d, "");
+}
+
+// Every order ends with a line, and with its spot if no tick saw that.
+void log_order_end(const Delivery& d) {
+    const auto stored = stored_delivery(g_order, d);
+    const bool has_spot = loggable(stored);
+    if (has_spot && new_spot(g_last_delivery, stored)) note_spot(stored, " (read after the order ended)");
+    note("order ended" + std::string(has_spot ? "" : " without a spot") + ", flags " + hex(g_order.flags) +
+         ((g_order.flags & kNoCourierFlag) != 0          ? " (no courier wanted)."
+              : (g_order.flags & kCourierFailedFlag) != 0 ? " (the courier could not be set up)."
+                                                          : "."));
+}
+
+// Every tick: a search and its spot can come and go between two polls.
+void watch_service() {
+    if (!g_service.object || !script_heap::still_there(g_service.object, g_service.record)) return;
+    Delivery d;
+    std::uint64_t task = 0;
+    if (!read_service(g_service.object, d, task)) return;
+    const auto order = watch_order(g_order, d);
+    if (order.started) note("order received, flags " + hex(d.flags) + ".");
+    if (order.ended) log_order_end(d);
+    log_search(d, static_cast<std::uintptr_t>(task));
+    log_spot(d);
 }
 
 void poll(ULONGLONG now) {
@@ -292,17 +386,18 @@ void poll(ULONGLONG now) {
         if (!same_code(g_tracked, g_service.program, look)) {
             // Left by an earlier session of the trainer: ours to restore on off.
             g_tracked = {g_service.program, look.code_base};
-            note("patched: both sites already held the patched bytes.");
+            note("patched: all sites already held the patched bytes.");
         }
         g_last_problem.clear();
     }
-    log_delivery();
 }
 
 void forget_service() noexcept {
     g_service = {};
     scan_backoff::reset(g_scan);
     g_last_delivery = {};
+    g_search = {};
+    g_order = {};
 }
 
 }  // namespace
@@ -336,10 +431,12 @@ void tick() {
         forget_service();
         g_next_write = 0;
     }
-    if (g_last_poll && now - g_last_poll < kPollMs) return;
-    g_last_poll = now;
-    if (on) poll(now);
-    else restore(now);
+    if (!g_last_poll || now - g_last_poll >= kPollMs) {
+        g_last_poll = now;
+        if (on) poll(now);
+        else restore(now);
+    }
+    if (on) watch_service();
 }
 
 void shutdown() noexcept {
