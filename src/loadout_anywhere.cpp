@@ -5,6 +5,7 @@
 #include "game_memory.hpp"
 #include "logger.hpp"
 #include "native_invoker.hpp"
+#include "scooter_boats.hpp"
 #include "script_call.hpp"
 
 #include <Windows.h>
@@ -41,9 +42,17 @@ Switch g_weapons{"Loadout anywhere", &kWeaponSet, Text::LoadoutAnywhereOn, Text:
     Text::LoadoutAnywhereWaiting, Text::LoadoutAnywhereFailed};
 Switch g_outfits{"Loadout outfits", &kOutfitSet, Text::LoadoutOutfitsOn, Text::LoadoutOutfitsOff,
     Text::LoadoutOutfitsWaiting, Text::LoadoutOutfitsFailed};
-Switch* const g_switches[]{&g_weapons, &g_outfits};
+Switch g_scooter_boats{"Scooter Bros boats", &kScooterBoatSet, Text::ScooterBoatsOn, Text::ScooterBoatsOff,
+    Text::ScooterBoatsWaiting, Text::ScooterBoatsFailed};
+Switch* const g_switches[]{&g_weapons, &g_outfits, &g_scooter_boats};
 
-Switch& of(Toggle toggle) noexcept { return toggle == Toggle::Outfits ? g_outfits : g_weapons; }
+Switch& of(Toggle toggle) noexcept {
+    switch (toggle) {
+    case Toggle::Outfits: return g_outfits;
+    case Toggle::ScooterBoats: return g_scooter_boats;
+    default: return g_weapons;
+    }
+}
 
 class GameMemory final : public MemoryAccess {
 public:
@@ -65,13 +74,15 @@ std::string hex(std::uintptr_t value) {
     return text;
 }
 
-std::string bytes(const std::uint8_t (&value)[kSiteBytes], std::uint32_t length) {
+std::string bytes(const std::uint8_t (&value)[kMaxSiteBytes], std::uint32_t length) {
+    constexpr std::uint32_t kShown = 8;
     std::string out;
-    for (std::uint32_t i = 0; i < length && i < kSiteBytes; ++i) {
+    for (std::uint32_t i = 0; i < length && i < kShown; ++i) {
         char text[4];
         std::snprintf(text, sizeof(text), i ? " %02X" : "%02X", value[i]);
         out += text;
     }
+    if (length > kShown) out += " ... (" + std::to_string(length) + " bytes)";
     return out;
 }
 
@@ -247,6 +258,7 @@ void tick_switch(Switch& s, ULONGLONG now) {
         s.enabled.store(false, std::memory_order_release);
         s.last_desired = false;
         note(s, "switched off: script_call is not usable.");
+        game_features::report_status(s.failed);
         return;
     }
     apply(s);
@@ -270,6 +282,10 @@ bool wanted_ok() noexcept { return wanted() == consistent(wanted()); }
 
 bool set_enabled(Toggle toggle, bool value) noexcept {
     if (value && !available()) return false;
+    if (toggle == Toggle::ScooterBoats) {
+        store(of(toggle), value);
+        return true;
+    }
     const auto next = wanted_after(wanted(), toggle == Toggle::Outfits, value);
     store(g_weapons, next.weapons);  // weapons first: outfits only counts once it is wanted
     store(g_outfits, next.outfits);

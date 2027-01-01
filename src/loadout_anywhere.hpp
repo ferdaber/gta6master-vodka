@@ -45,7 +45,7 @@
 // Confirmed in the game for the weapons set on 2026-12-18 (bytes matched, writes stuck, reloads).
 //
 // Safety: nothing is written unless the program hash, the code size and two signature windows
-// around each site (taken from the cached script file) match, and each site (1 or 2 bytes) holds
+// around each site (taken from the cached script file) match, and each site holds
 // exactly its original or its patched bytes. Within a set all sites change or none: a failed write reverts
 // the ones before it. A set never reads or writes another set's sites.
 //
@@ -58,7 +58,8 @@ inline constexpr std::uintptr_t kProgramCodeOffset = 0xE8;           // u64: cod
 inline constexpr std::uintptr_t kProgramCodeSizeOffset = 0xF8;       // u32
 inline constexpr std::uint32_t kCodeSize = 0x002EDE2Du;              // gamemodes in build 1.0.2.1
 
-inline constexpr std::size_t kSiteBytes = 2;  // the most bytes a site may have; each site has its own length
+inline constexpr std::size_t kSiteBytes = 2;       // the sites in this file
+inline constexpr std::size_t kMaxSiteBytes = 192;  // any site; each has its own length
 
 // Raw bytes of the cached script file (re-kit/cache/story000_scripts/947d998bd81f7ac1_17ca1d94.bin,
 // file offset = 0x180 + code offset). Windows contain no callnative, call or type-token operand, in
@@ -108,7 +109,7 @@ struct Window {
 struct Site {
     const char* name;
     std::uint32_t code_offset;
-    std::uint32_t length;          // 1 or 2 bytes
+    std::uint32_t length;
     const std::uint8_t* original;  // `length` bytes
     const std::uint8_t* patched;   // `length` bytes
     Window prologue;
@@ -121,7 +122,7 @@ struct PatchSet {
     std::size_t count;
 };
 
-inline constexpr std::size_t kMaxSites = 4;
+inline constexpr std::size_t kMaxSites = 13;
 
 inline constexpr Site kWeaponSites[]{
     {"f_00819c+0x0081FD", 0x0081FDu, 2, kPushZero, kPushOne, {0x00819Cu, kWheelPrologue, sizeof(kWheelPrologue)},
@@ -146,7 +147,7 @@ constexpr bool set_consistent(const PatchSet& set) noexcept {
     if (set.count == 0 || set.count > kMaxSites) return false;
     for (std::size_t i = 0; i < set.count; ++i) {
         const auto& site = set.sites[i];
-        if (site.length == 0 || site.length > kSiteBytes) return false;
+        if (site.length == 0 || site.length > kMaxSiteBytes) return false;
         if (site.code_offset < site.context.start || site.code_offset + site.length > site.context.start + site.context.size)
             return false;
         const auto index = site.code_offset - site.context.start;
@@ -223,8 +224,8 @@ struct SiteReport {
     std::uintptr_t address{};       // runtime address of the site bytes
     std::uint32_t length{};         // number of site bytes (before/after hold that many)
     SiteState state{};
-    std::uint8_t before[kSiteBytes]{};
-    std::uint8_t after[kSiteBytes]{};
+    std::uint8_t before[kMaxSiteBytes]{};
+    std::uint8_t after[kMaxSiteBytes]{};
     bool wrote{};                    // this call changed the site (and did not undo it)
     // For Mismatch: code offset of the first differing byte, what was expected and what was found.
     std::uint32_t mismatch_offset{};
@@ -236,7 +237,7 @@ namespace detail {
 
 inline bool check_window(const script_context::MemoryReader& reader, std::uintptr_t base, const Window& window,
                          std::uint32_t skip_offset, std::uint32_t skip_length, SiteReport& report) noexcept {
-    std::uint8_t buffer[64]{};
+    std::uint8_t buffer[kMaxSiteBytes]{};
     if (window.size > sizeof(buffer) || !reader.read(base + window.start, buffer, window.size)) {
         report.state = SiteState::Unreadable;
         return false;
@@ -257,13 +258,13 @@ inline bool check_window(const script_context::MemoryReader& reader, std::uintpt
 
 }  // namespace detail
 
-// Checks both windows of a site and classifies its 2 bytes. No writes.
+// Checks both windows of a site and classifies its bytes. No writes.
 [[nodiscard]] inline SiteState inspect(const script_context::MemoryReader& reader, std::uintptr_t base,
                                        const Site& site, SiteReport& report) noexcept {
     report = {};
     report.address = base + site.code_offset;
     report.length = site.length;
-    if (site.length == 0 || site.length > kSiteBytes) return report.state = SiteState::Mismatch;
+    if (site.length == 0 || site.length > kMaxSiteBytes) return report.state = SiteState::Mismatch;
     if (!detail::check_window(reader, base, site.prologue, site.code_offset, site.length, report) ||
         !detail::check_window(reader, base, site.context, site.code_offset, site.length, report))
         return report.state;
@@ -311,8 +312,8 @@ enum class WriteResult : std::uint8_t { Ok, NotAttempted, Failed };
 inline WriteResult write_site(const MemoryAccess& memory, SiteReport& report, const std::uint8_t* from,
                               const std::uint8_t* to) noexcept {
     const std::size_t n = report.length;
-    std::uint8_t now[kSiteBytes]{};
-    const bool readable = n && n <= kSiteBytes && memory.read(report.address, now, n);
+    std::uint8_t now[kMaxSiteBytes]{};
+    const bool readable = n && n <= kMaxSiteBytes && memory.read(report.address, now, n);
     if (!readable || std::memcmp(now, from, n) != 0) {
         if (readable) {
             std::memcpy(report.after, now, n);
@@ -333,8 +334,8 @@ inline WriteResult write_site(const MemoryAccess& memory, SiteReport& report, co
 inline bool undo_site(const MemoryAccess& memory, SiteReport& report, const std::uint8_t* from,
                       const std::uint8_t* to) noexcept {
     const std::size_t n = report.length;
-    std::uint8_t now[kSiteBytes]{};
-    if (!n || n > kSiteBytes || !memory.read(report.address, now, n)) return false;
+    std::uint8_t now[kMaxSiteBytes]{};
+    if (!n || n > kMaxSiteBytes || !memory.read(report.address, now, n)) return false;
     if (std::memcmp(now, from, n) == 0) {
         std::memcpy(report.after, now, n);
         return true;

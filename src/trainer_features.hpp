@@ -47,8 +47,9 @@ bool teleport_undo_available() noexcept;
 bool undo_teleport(native_invoker::Ped ped, native_invoker::Entity entity);
 // approach > 0 lands that many metres short of the position, on the side the player comes from,
 // facing it. Used for map activities, which the game cancels when the player appears on them.
+// keep_undo leaves the position that "undo teleport" goes back to as it is.
 i18n::Text begin_teleport(native_invoker::Ped ped, native_invoker::Entity entity,
-    Vector3 position, float heading, bool ground, float approach = 0.0f);
+    Vector3 position, float heading, bool ground, float approach = 0.0f, bool keep_undo = false);
 bool cancel_teleport();
 // Waypoint landing checks. Both are on by default; the menu thread sets them from its preferences
 // and the next ground teleport reads them on the game script thread.

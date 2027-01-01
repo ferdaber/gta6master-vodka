@@ -374,6 +374,7 @@ bool ensure_manager_located(bool force_scan) {
 
     if (g_manager_obj && validate_manager_obj(g_manager_obj)) return true;
     g_manager_obj = 0;
+    g_cached_type_record = 0;  // loading a save loads the program again, with a new type record
 
     const ULONGLONG now = GetTickCount64();
     if (!force_scan && !scan_backoff::due(g_scan, now)) return false;

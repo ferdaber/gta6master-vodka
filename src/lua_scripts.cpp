@@ -7,6 +7,7 @@
 #include "native_invoker.hpp"
 #include "player_progress.hpp"
 #include "process_memory.hpp"
+#include "loadout_anywhere_runtime.hpp"
 #include "mission_save.hpp"
 #include "ride_skip.hpp"
 #include "scooter_bros.hpp"
@@ -17,6 +18,7 @@
 #include "trainer_features.hpp"
 #include "ui_style.hpp"
 #include "vehicle_spawn.hpp"
+#include "watercraft.hpp"
 #include "world_features.hpp"
 
 #include <Windows.h>
@@ -1221,6 +1223,9 @@ constexpr TrainerOption kTrainerOptions[]{
     {"scooter_bros_credits", scooter_bros::available, scooter_bros::enabled, scooter_bros::set_enabled},
     {"better_scooter_delivery", scooter_delivery::available, scooter_delivery::enabled,
         scooter_delivery::set_enabled},
+    {"scooter_bros_boats", [] { return watercraft::available() && loadout_anywhere::available(); },
+        [] { return loadout_anywhere::enabled(loadout_anywhere::Toggle::ScooterBoats); },
+        [](bool value) { return loadout_anywhere::set_enabled(loadout_anywhere::Toggle::ScooterBoats, value); }},
     {"no_bret_pickup_cooldown", bret_pickup::available, bret_pickup::enabled, bret_pickup::set_enabled},
     {"bret_pickups_as_lucia", bret_lucia::available, bret_lucia::enabled, bret_lucia::set_enabled},
     {"save_during_missions", mission_save::available, mission_save::enabled, mission_save::set_enabled},

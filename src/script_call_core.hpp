@@ -75,7 +75,7 @@ struct CallSpec {
     std::uint32_t code_offset{};
     std::uint64_t program{};
     std::uint32_t argc{};
-    std::uint64_t args[12]{};
+    std::uint64_t args[14]{};
     // Optional return slots. When result_out is set and result_count is 1 to 4, the engine is asked for
     // that many return slots and they are copied to result_out (a caller-owned buffer that outlives the
     // call) right after the call. Slots the function did not return hold kNoResult, so "returned

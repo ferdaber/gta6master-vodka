@@ -1488,7 +1488,12 @@ int main() {
     CHECK(unstick_spawn_state(6, 29999) == 0 && unstick_spawn_state(6, 30000) == 9);
     CHECK(unstick_spawn_state(7, 9999) == 0 && unstick_spawn_state(7, 10000) == 8);
     CHECK(unstick_spawn_state(8, 14999) == 0 && unstick_spawn_state(8, 15000) == 9);
-    for (std::int32_t state : {-1, 0, 1, 2, 3, 4, 5, 9, 10}) CHECK(unstick_spawn_state(state, 600000) == 0);
+    for (std::int32_t state : {-1, 0, 1, 2, 3, 4, 5, 9, 11}) CHECK(unstick_spawn_state(state, 600000) == 0);
+    // A held spawn: it ends by itself, and a vehicle that was put in never goes through state 8.
+    CHECK(unstick_spawn_state(kSpawnHeldState, 14999) == 0 && unstick_spawn_state(kSpawnHeldState, 15000) == 9);
+    CHECK(unstick_spawn_state(7, 9999, true) == 0 && unstick_spawn_state(7, 10000, true) == 9);
+    CHECK(unstick_spawn_state(8, 0, true) == 9);
+    CHECK(spawn_can_hold(6, 0) && !spawn_can_hold(6, 1) && !spawn_can_hold(5, 0) && !spawn_can_hold(7, 0));
 
     // Handler offsets from the spec.
     CHECK(kCheatsProgramHash == 0xC3607FD5u);

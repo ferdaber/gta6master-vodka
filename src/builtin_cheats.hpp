@@ -137,6 +137,8 @@ inline constexpr std::size_t kSpawnRequestStateOffset = 8 + 104;      // int32 s
 inline constexpr std::size_t kSpawnRequestModelOffset = 8 + 16;       // u64 model key
 inline constexpr std::size_t kSpawnRequestVariantOffset = 8 + 24;     // u32 variant key; 0 = the plain model
 inline constexpr std::size_t kSpawnRequestVehicleOffset = 8 + 28;     // Entity (16 bytes): the created vehicle
+inline constexpr std::size_t kSpawnRequestPositionOffset = 8 + 80;    // 3 floats: the place it found
+inline constexpr std::size_t kSpawnRequestHeadingOffset = 8 + 96;     // float
 inline constexpr std::size_t kSpawnRequestEnteredOffset = 8 + 108;    // u8: the state's first pass has run
 
 [[nodiscard]] constexpr bool cheat_system_active(std::uint32_t flags) noexcept {
@@ -202,7 +204,17 @@ struct SpawnRequestView {
 // vehicles always reach but another model may not (loading, the player being seated, the vehicle
 // being ready). Returns the state to move a stuck spawn to, or 0 to leave it alone. Seating goes
 // on to 8, which hands the vehicle back to the game; the others go to 9, which fades back in.
-[[nodiscard]] constexpr std::int32_t unstick_spawn_state(std::int32_t state, std::uint64_t ms_in_state) noexcept {
+// A held spawn (kSpawnHeldState) puts in a vehicle that is not the cheat's to hand back, so it
+// skips 8.
+inline constexpr std::int32_t kSpawnHeldState = 10;  // not a state of the game's: its tick does nothing
+inline constexpr std::uint64_t kSpawnHeldLimitMs = 15000;
+[[nodiscard]] constexpr bool spawn_can_hold(std::int32_t state, std::uint8_t entered) noexcept {
+    return state == 6 && entered == 0;  // the place is known and nothing has been created
+}
+[[nodiscard]] constexpr std::int32_t unstick_spawn_state(std::int32_t state, std::uint64_t ms_in_state,
+                                                         bool own_vehicle = false) noexcept {
+    if (state == kSpawnHeldState && ms_in_state >= kSpawnHeldLimitMs) return 9;
+    if (own_vehicle && (state == 8 || (state == 7 && ms_in_state >= 10000))) return 9;
     if (state == 6 && ms_in_state >= 30000) return 9;
     if (state == 7 && ms_in_state >= 10000) return 8;
     if (state == 8 && ms_in_state >= 15000) return 9;
@@ -1336,9 +1348,18 @@ bool set_slot_cheat(SlotCheat cheat, bool value);
 // Any model through the cheats' spawn placement. Script thread only, one at a time. start returns
 // false with the reason in `status`. poll reports Finished or Lost once, then None; the vehicle is
 // invalid when the game ended the spawn without creating one (it found no place).
-enum class PlacedSpawn { None, Running, Finished, Lost };
-bool start_placed_spawn(std::uint64_t model, i18n::Text& status);
-PlacedSpawn poll_placed_spawn(native_invoker::scrGuid& vehicle);
+//
+// With `hold` the game only finds the place: poll then reports Held with the spot, the screen black,
+// until resume puts `vehicle` in the spawn's place (the game seats the player in it) or cancel ends
+// it. A spawn held for 15 s is cancelled.
+enum class PlacedSpawn { None, Running, Held, Finished, Lost };
+struct SpawnSpot {
+    float x{}, y{}, z{}, heading{};
+};
+bool start_placed_spawn(std::uint64_t model, i18n::Text& status, bool hold = false);
+PlacedSpawn poll_placed_spawn(native_invoker::scrGuid& vehicle, SpawnSpot* spot = nullptr);
+bool resume_held_spawn(const native_invoker::scrGuid& vehicle);
+void cancel_held_spawn();
 
 void tick();      // Game script thread only.
 void shutdown();  // Game script thread only: undoes every effect.

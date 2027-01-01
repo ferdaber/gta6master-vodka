@@ -16,6 +16,7 @@
 #include "ride_skip.hpp"
 #include "mission_save.hpp"
 #include "scooter_bros.hpp"
+#include "watercraft.hpp"
 #include "scooter_delivery.hpp"
 #include "bret_pickup.hpp"
 #include "bret_lucia.hpp"
@@ -405,7 +406,7 @@ enum class Option {
     CheatFilter07, CheatFilter08, CheatFilter09, CheatFilter10, CheatFilter11, CheatFilter12, CheatFilter13,
     CheatFilter14, CheatFilter15,
     CheatAttackForce, CheatVehicleForce, CheatExplodingBalls, CheatExplodingBottles, AutoSkipJourney, ScooterBrosCredits,
-    BetterScooterDelivery,
+    BetterScooterDelivery, ScooterBoats,
     BretPickupCooldown,
     BretPickupLucia,
     LoadoutAnywhere, LoadoutOutfits,
@@ -619,6 +620,10 @@ constexpr OptionSpec option_specs[]{
     {Option::BetterScooterDelivery, "better_scooter_delivery", Text::BetterScooterDelivery,
         [] { return scooter_delivery::available(); }, [] { return scooter_delivery::enabled(); },
         [](bool value) { return scooter_delivery::set_enabled(value); }},
+    {Option::ScooterBoats, "scooter_bros_boats", Text::ScooterBoats,
+        [] { return watercraft::available() && loadout_anywhere::available(); },
+        [] { return loadout_anywhere::enabled(loadout_anywhere::Toggle::ScooterBoats); },
+        [](bool value) { return loadout_anywhere::set_enabled(loadout_anywhere::Toggle::ScooterBoats, value); }},
     {Option::BretPickupCooldown, "no_bret_pickup_cooldown", Text::BretPickupCooldown,
         [] { return bret_pickup::available(); }, [] { return bret_pickup::enabled(); },
         [](bool value) { return bret_pickup::set_enabled(value); }},
@@ -3090,7 +3095,8 @@ private:
     void draw_progress_cash() {
         section(text(Text::PlayerEconomySection));
         option_grid({cell(Option::ScooterBrosCredits),
-            cell(Option::BetterScooterDelivery, Text::BetterScooterDeliveryHint)});
+            cell(Option::BetterScooterDelivery, Text::BetterScooterDeliveryHint),
+            cell(Option::ScooterBoats, Text::ScooterBoatsHint)});
         help(text(Text::ScooterBrosCreditsHelp));
         group_gap();
         option_grid({cell(Option::BretPickupCooldown, Text::BretPickupCooldownHint),

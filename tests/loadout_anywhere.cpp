@@ -1,4 +1,5 @@
 #include "loadout_anywhere.hpp"
+#include "scooter_boats.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -76,7 +77,7 @@ FakeMemory make_game() {
         m.data[(kCode - kBase) + i] = 0xDD;
         if (i + 1 < kCodeSize) m.data[(kCode - kBase) + i + 1] = 0x0B;
     }
-    for (const auto* set : {&kWeaponSet, &kOutfitSet})
+    for (const auto* set : {&kWeaponSet, &kOutfitSet, &kScooterBoatSet})
         for (std::size_t i = 0; i < set->count; ++i) {
             const auto& site = set->sites[i];
             m.put_bytes(kCode + site.prologue.start, site.prologue.bytes, site.prologue.size);
@@ -510,6 +511,39 @@ int main() {
                 CHECK(!(site.context.start <= 0x26DE73 && 0x26DE72 < site.context.start + site.context.size));
                 CHECK(!(site.prologue.start <= 0x26DE73 && 0x26DE72 < site.prologue.start + site.prologue.size));
             }
+    }
+
+    // 19b. Scooter Bros boats: the two list branches go to the next instruction.
+    {
+        // Operand byte i decodes as ((raw ^ key[i]) * 0x6D) & 0xFF, key 85 94; the branch is relative to
+        // the operand, so 4 is the instruction after the 6-byte branch.
+        constexpr auto target = [](const std::uint8_t (&raw)[kSiteBytes]) {
+            return (((raw[0] ^ 0x85u) * 0x6Du) & 0xFFu) | ((((raw[1] ^ 0x94u) * 0x6Du) & 0xFFu) << 8);
+        };
+        static_assert(target(kBranchToNext) == 4);
+        static_assert(0x28A6D7u + target(kSkipFirstBoatTest) == 0x28A96Cu);
+        static_assert(0x28A6F7u + target(kSkipSecondBoatTest) == 0x28A96Cu);
+    }
+
+    // 19c. Scooter Bros boats: every site changes and comes back, one wrong byte stops all of them.
+    {
+        auto m = make_game();
+        CHECK(set_patch_in_context(m, kContext, kScooterBoatSet, true).outcome == Outcome::Changed);
+        auto expected = make_game();
+        for (std::size_t i = 0; i < kScooterBoatSet.count; ++i) {
+            const auto& site = kScooterBoatSet.sites[i];
+            expected.put_bytes(kCode + site.code_offset, site.patched, site.length);
+        }
+        CHECK(m.data == expected.data);
+        CHECK(set_patch_in_context(m, kContext, kScooterBoatSet, true).outcome == Outcome::AlreadyInState);
+        CHECK(set_patch_in_context(m, kContext, kScooterBoatSet, false).outcome == Outcome::Changed);
+        CHECK(m.data == make_game().data);
+
+        const auto& last = kScooterBoatSet.sites[kScooterBoatSet.count - 1];
+        m.data[(kCode - kBase) + last.code_offset + last.length - 1] ^= 0x01;
+        const auto before = m.data;
+        CHECK(set_patch_in_context(m, kContext, kScooterBoatSet, true).outcome == Outcome::Mismatch);
+        CHECK(m.data == before);
     }
 
     // 20. The link between the toggles: outfits on brings weapons on, weapons off takes outfits off,

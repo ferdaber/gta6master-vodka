@@ -10,6 +10,7 @@
 #include "trainer_features.hpp"
 #include "player_progress.hpp"
 #include "vehicle_spawn.hpp"
+#include "watercraft.hpp"
 #include "vehicle_paint.hpp"
 #include "fitness_features.hpp"
 #include "cheat_features.hpp"
@@ -1201,6 +1202,7 @@ void tick() {
     builtin_cheats::tick();
     ride_skip::tick();
     scooter_bros::tick();
+    watercraft::tick();
     scooter_delivery::tick();
     bret_pickup::tick();
     bret_lucia::tick();
@@ -1652,6 +1654,7 @@ bool shutdown(unsigned long time_limit_ms) {
         cheat_features::shutdown();
         ride_skip::shutdown();
         scooter_bros::shutdown();
+        watercraft::shutdown();
         scooter_delivery::shutdown();
         bret_pickup::shutdown();
         bret_lucia::shutdown();

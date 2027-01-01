@@ -456,11 +456,11 @@ void test_sequence() {
     o = run_fake();
     CHECK(o.result == Result::ArgsFaulted && o.stage == Stage::Args && !o.latch && o.cleanup_verified && o.fault_code != 0);
     CHECK(order() == "DLFUR" && tls_is(4));
-    // Too many arguments (the limit is 12: f_79dee8 takes ten).
+    // Too many arguments (the limit is 14: the garage manager's register call).
     reset();
     {
         Request many;
-        many.fill = [](void*, CallSpec& spec) noexcept { spec.argc = 13; return true; };
+        many.fill = [](void*, CallSpec& spec) noexcept { spec.argc = 15; return true; };
         o = core::run(make_engine(), 0x1234500, many);
         CHECK(o.result == Result::Refused && !o.latch && order() == "DLUR" && tls_is(4));
     }

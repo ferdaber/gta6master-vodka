@@ -137,6 +137,7 @@ struct Teleport {
     bool moved{};
     bool origin_valid{};
     bool undo{};
+    bool keep_undo{};
     ULONGLONG started{}, placed{}, focused{};
     unsigned ready_samples{};
     bool ground_found{};
@@ -489,7 +490,7 @@ bool capture(Toggle feature, Entity entity, Applied& state) {
     return true;
 }
 void finish_teleport(Text result) {
-    if (result == Text::TeleportVerified) {
+    if (result == Text::TeleportVerified && !teleport.keep_undo) {
         if (teleport.undo) {
             last_teleport = {};
             has_teleport_undo.store(false, std::memory_order_release);
@@ -1206,7 +1207,8 @@ bool undo_teleport(Ped ped, Entity entity) {
     game_features::report_status(Text::TeleportLoading);
     return true;
 }
-Text begin_teleport(Ped ped, Entity entity, Vector3 position, float heading, bool ground, float approach) {
+Text begin_teleport(Ped ped, Entity entity, Vector3 position, float heading, bool ground, float approach,
+                    bool keep_undo) {
     if (teleport_active.load()) return Text::TeleportBusy;
     if (!teleport_available() || !ped.IsValid() || !entity.IsValid() || !finite(position) || !std::isfinite(heading))
         return Text::ActionFailed;
@@ -1216,6 +1218,7 @@ Text begin_teleport(Ped ped, Entity entity, Vector3 position, float heading, boo
     teleport.target = position;
     teleport.heading = heading;
     teleport.ground = ground;
+    teleport.keep_undo = keep_undo;
     teleport.approach = ground && std::isfinite(approach) ? std::max(approach, 0.0f) : 0.0f;
     teleport.started = GetTickCount64();
     teleport.focused = teleport.started;
