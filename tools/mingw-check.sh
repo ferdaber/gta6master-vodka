@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Cross-compile gta6master with MinGW-w64 on Linux and optionally run the Lua smoke tests
-# under Wine.
+# Cross-compile gta6master with MinGW-w64 on Linux and optionally run the unit tests under
+# Wine.
 #
 #   tools/mingw-check.sh            configure and build into build-mingw/
-#   tools/mingw-check.sh --smoke    also run unit tests and the test-host Lua smoke under Wine
+#   tools/mingw-check.sh --smoke    also run the unit tests under Wine
 #
 # GCC has no __try/__except. src/fault_guard.cpp gives MinGW builds the same SEH fault handling
 # as MSVC builds (an assembly trampoline handled by __C_specific_handler), and
 # gta6master_fault_guard_test checks it. Wine is not Windows: confirm on Windows before play.
 #
-# Needs: cmake, x86_64-w64-mingw32-gcc/g++, and for --smoke: wine and a display.
+# Needs: cmake, x86_64-w64-mingw32-gcc/g++, and for --smoke: wine.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -29,7 +29,7 @@ cmake -S "$root" -B "$build" \
 cmake --build "$build" -j "$(nproc)"
 # The MinGW runtime is linked statically (tools/mingw/fixups.cmake). The injected DLL cannot
 # rely on runtime DLLs beside it, so fail if any binary still imports one. Remove copies left
-# by older builds so the Wine smoke run cannot pick them up.
+# by older builds so the Wine test run cannot pick them up.
 rm -f "$build"/bin/libwinpthread-1.dll "$build"/bin/libgcc_s_*.dll "$build"/bin/libstdc++-6.dll
 for binary in "$build"/bin/*.exe "$build"/bin/*.dll; do
     # Capture first: grep -q closing the pipe early would trip pipefail via SIGPIPE.
@@ -60,50 +60,8 @@ for test in gta6master_native_context_test gta6master_game_speed_hook_test gta6m
     else fail "$test (exit $?)"; fi
 done
 
-# Wine sets its own LOCALAPPDATA and ignores the Linux environment variable.
-local_app_data="$(winepath -u "$(wine cmd /c 'echo %LOCALAPPDATA%' 2>/dev/null | tr -d '\r')")"
-scripts="$local_app_data/gta6master/scripts"
-mkdir -p "$scripts"
-cp "$root"/tests/*.lua "$root"/examples/*.lua "$scripts/"
-
-(cd "$bin" && exec wine victory-gta6master-test-host.exe >/dev/null 2>&1) &
-pid=""
-for _ in $(seq 1 30); do
-    pid="$(cd "$bin" && wine gta6master-cli.exe list 2>/dev/null |
-        awk '/victory-gta6master-test-host\.exe/ { print $1; exit }')" || true
-    [[ -n "$pid" ]] && break
-    sleep 1
-done
-[[ -n "$pid" ]] || { fail "the test host window did not appear"; exit 1; }
-
-(cd "$bin" && wine gta6master-cli.exe attach "$pid")
-log="$local_app_data/gta6master/logs/gta6master-$pid.log"
-expected=("Memory API smoke passed")
-[[ -f "$root/tests/trainer.lua" ]] && expected+=("Trainer API smoke passed")
-[[ -f "$root/tests/native_fault.lua" ]] && expected+=("Native fault smoke passed"
-    "Native 0x7E57000000000002 faulted (0xC0000005); call skipped.")
-for _ in $(seq 1 30); do
-    done_count=0
-    for line in "${expected[@]}"; do grep -qF "$line" "$log" 2>/dev/null && done_count=$((done_count + 1)); done
-    [[ $done_count -eq ${#expected[@]} ]] && break
-    sleep 1
-done
-for line in "${expected[@]}"; do
-    if grep -qF "$line" "$log" 2>/dev/null; then echo "PASS: $line"; else fail "$line"; fi
-done
-for script in "$root"/tests/*.lua "$root"/examples/*.lua; do
-    name="$(basename "$script")"
-    if grep -qF "Loaded Lua script $name " "$log" 2>/dev/null; then echo "PASS: $name loads"
-    else fail "$name did not load"; fi
-done
-
-(cd "$bin" && wine gta6master-cli.exe detach "$pid")
-for _ in $(seq 1 10); do grep -qF "Native runtime stopped." "$log" && break; sleep 1; done
-grep -qF "Native runtime stopped." "$log" || fail "the DLL did not shut down after detach"
-
 if [[ $failures -gt 0 ]]; then
-    echo "--- $log"; cat "$log" 2>/dev/null || true
-    echo "$failures check(s) failed." >&2
+    echo "$failures unit test(s) failed." >&2
     exit 1
 fi
-echo "All smoke checks passed."
+echo "All unit tests passed."

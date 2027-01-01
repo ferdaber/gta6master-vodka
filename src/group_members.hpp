@@ -67,7 +67,7 @@ public:
             std::int32_t count = 0;
             Entity fresh[N]{};
             const Fetch r = fetch(fresh, count);
-            if (r == Fetch::Faulted) { dead_ = true; valid_ = false; count_ = 0; event = Event::BecameDead; return 0; }
+            if (r == Fetch::Faulted) { kill(); event = Event::BecameDead; return 0; }
             key_ = key; valid_ = true;
             failed_ = r != Fetch::Ok;
             if (r == Fetch::Ok) {
@@ -89,6 +89,8 @@ public:
         std::copy(members_, members_ + count_, out);
         return count_;
     }
+    // The Native is not called again.
+    void kill() noexcept { dead_ = true; valid_ = false; count_ = 0; }
     bool dead() const noexcept { return dead_; }
     // True when the last refresh failed (the list is empty because it is unavailable, not because
     // there are no companions).

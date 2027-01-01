@@ -6,23 +6,23 @@ if(NOT PROJECT_NAME STREQUAL "gta6master" OR NOT PROJECT_IS_TOP_LEVEL)
     return()
 endif()
 function(gta6master_mingw_fixups)
-    # wWinMain/wmain entry points need -municode; the unit tests use a plain main().
-    foreach(target gta6master_app gta6master_cli victory-gta6master-test-host)
+    # The wWinMain entry point needs -municode; the unit tests use a plain main().
+    foreach(target victory-gta6master-test-host)
         if(TARGET ${target})
             target_link_options(${target} PRIVATE -municode)
         endif()
     endforeach()
     # MSVC links these through #pragma comment(lib), which GCC ignores.
     target_link_libraries(gta6master_module PRIVATE d3dcompiler)
-    # The loader expects gta6master.dll, not libgta6master.dll.
-    set_target_properties(gta6master_module PROPERTIES PREFIX "")
+    # The names the loader and vodka expect, without the "lib" prefix.
+    set_target_properties(gta6master_module gta6master_loader PROPERTIES PREFIX "")
     # Link the MinGW runtime statically. A fully -static link fails on mingw-w64 v14
     # (snprintf -> __ms_vsnprintf), so link libgcc/libstdc++ statically and pull in all of
     # winpthread (std::thread needs it). A libwinpthread-1.dll beside gta6master.dll does not
-    # help: Windows looks for the injected DLL's dependencies in the game's folder, the system
+    # help: Windows looks for a loaded DLL's dependencies in the game's folder, the system
     # folders and PATH, so LoadLibraryW fails. --exclude-libs keeps winpthread's symbols out of
     # the DLL's auto-exports.
-    foreach(target gta6master_module gta6master_app gta6master_cli victory-gta6master-test-host
+    foreach(target gta6master_module gta6master_loader victory-gta6master-test-host
             gta6master_native_context_test gta6master_fault_guard_test)
         if(TARGET ${target})
             target_link_options(${target} PRIVATE -static-libgcc -static-libstdc++

@@ -1,5 +1,6 @@
 #include "pns_unlocks.hpp"
 
+#include "carried.hpp"
 #include "cheat_features.hpp"
 #include "fault_guard.hpp"
 #include "game_features.hpp"
@@ -32,8 +33,6 @@ std::atomic<int> g_job[kGroupCount]{{static_cast<int>(Job::Idle)}, {static_cast<
 std::atomic<int> g_request{-1};               // the group the menu asked for, or -1
 std::atomic<std::uint64_t> g_asked_ms{};      // when the page last read a status
 std::atomic<bool> g_stopping{};
-// Set when a body faulted: no further Earn call this session.
-std::atomic<bool> g_faulted{};
 
 // Script thread only.
 std::uint64_t g_last_poll_ms{};
@@ -177,7 +176,7 @@ Step job_unlock(std::uint32_t hash) {
     g_reason.clear();
     const std::size_t index = hash_index(hash);
     if (index >= kHashCount) return refuse(hash, "not one of the four Pay 'n' Spray hashes");
-    if (g_faulted.load(std::memory_order_acquire))
+    if (carried::get(Carried::PaySprayUnlockFaulted))
         return refuse(hash, "an earlier Earn call faulted; unlocks are off for this session");
     if (g_stopping.load(std::memory_order_acquire)) return refuse(hash, "the trainer is shutting down");
 
@@ -253,7 +252,7 @@ Step job_unlock(std::uint32_t hash) {
     const auto result = script_call::invoke_scope(context, "PNS", body);
 
     if (result == script_call::Result::BodyFaulted) {
-        g_faulted.store(true, std::memory_order_release);
+        carried::set(Carried::PaySprayUnlockFaulted);
         const auto after = cheat_features::read_unlock_entry(hash);
         set_hash(index, to_status(view_of(after)));
         const std::string line = std::string("the scope body faulted") +
@@ -345,7 +344,7 @@ bool busy() noexcept {
 }
 
 bool available() noexcept {
-    return native_invoker::ready() && !g_faulted.load(std::memory_order_acquire) &&
+    return native_invoker::ready() && !carried::get(Carried::PaySprayUnlockFaulted) &&
            !g_stopping.load(std::memory_order_acquire) && script_call::usable() &&
            cheat_features::image_base() != 0 && cheat_features::unlock_manager_global() != 0;
 }

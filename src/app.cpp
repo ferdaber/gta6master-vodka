@@ -11,6 +11,8 @@
 #include "vehicle_paint.hpp"
 #include "fitness_features.hpp"
 #include "builtin_cheats.hpp"
+#include "carried.hpp"
+#include "build_list.hpp"
 #include "ride_skip.hpp"
 #include "mission_save.hpp"
 #include "scooter_bros.hpp"
@@ -19,13 +21,13 @@
 #include "pns_unlocks.hpp"
 #include "loadout_anywhere_runtime.hpp"
 #include "cheat_features.hpp"
+#include "script_call.hpp"
 #include "host_input.hpp"
 #include "key_state.hpp"
 #include "pad_filter.hpp"
 #include "menu_search.hpp"
 #include "hotkeys.hpp"
 #include "ui_style.hpp"
-#include "process_windows.hpp"
 #include "favorites.hpp"
 
 #include <d3d11.h>
@@ -41,6 +43,8 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cwchar>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <initializer_list>
 #include <iterator>
@@ -304,7 +308,7 @@ using hotkeys::HotkeyAction;
 // Settings tab labels, indexed by HotkeyAction. Action hotkeys are named "<option name> key".
 constexpr Text hotkey_labels[]{Text::MenuHotkeyPrimary, Text::MenuHotkeySecondary, Text::WaypointHotkey,
     Text::GameSpeedHotkey, Text::ClearWantedHotkey, Text::BringSecondCharacterHotkey,
-    Text::CopyCoordinatesHotkey, Text::GoToCoordinatesHotkey};
+    Text::CopyCoordinatesHotkey, Text::GoToCoordinatesHotkey, Text::ReloadTrainerHotkey};
 static_assert(std::size(hotkey_labels) == hotkeys::kActionCount);
 // Issue #9: noclip lives in the Kerosene mod; the Player tab links to it.
 constexpr const char* kKeroseneUrl = "https://github.com/ACDevkit/Kerosene";
@@ -333,6 +337,52 @@ std::wstring wide_text(std::string_view text) {
     std::wstring result(static_cast<std::size_t>(size), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), result.data(), size);
     return result;
+}
+
+// A REG_SZ value of HKCU\Software\gta6master; empty when it is missing.
+std::wstring text_setting(const wchar_t* name) {
+    wchar_t value[1024]{};
+    DWORD size = sizeof(value);
+    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", name, RRF_RT_REG_SZ, nullptr, value,
+        &size) == ERROR_SUCCESS ? value : L"";
+}
+
+// A file's last-write time as a FILETIME count; 0 when there is no file.
+std::uint64_t file_time(const std::wstring& path) {
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data)) return 0;
+    return static_cast<std::uint64_t>(data.ftLastWriteTime.dwHighDateTime) << 32 | data.ftLastWriteTime.dwLowDateTime;
+}
+
+// "YYYY-MM-DD HH:MM[:SS]" in local time; empty for a time of 0.
+std::string local_time_text(std::uint64_t time, bool seconds) {
+    const FILETIME file{static_cast<DWORD>(time), static_cast<DWORD>(time >> 32)};
+    SYSTEMTIME utc{}, local{};
+    if (!time || !FileTimeToSystemTime(&file, &utc) || !SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local))
+        return {};
+    char text[32]{};
+    const int length = std::snprintf(text, sizeof(text), "%04u-%02u-%02u %02u:%02u", local.wYear, local.wMonth,
+        local.wDay, local.wHour, local.wMinute);
+    if (seconds) std::snprintf(text + length, sizeof(text) - length, ":%02u", local.wSecond);
+    return text;
+}
+
+// The worktrees of the main checkout `root`.
+std::vector<std::wstring> worktree_folders(const std::wstring& root) {
+    namespace fs = std::filesystem;
+    std::vector<std::wstring> folders;
+    if (root.empty()) return folders;
+    std::error_code error;
+    for (fs::directory_iterator entry(fs::path(root) / L".git" / L"worktrees", error), end; !error && entry != end;
+         entry.increment(error)) {
+        std::ifstream file(entry->path() / L"gitdir", std::ios::binary);
+        std::string line;
+        if (!std::getline(file, line)) continue;
+        const auto folder = wide_text(build_list::worktree_of(line));
+        // A relative path starts at the folder that holds the gitdir file.
+        if (!folder.empty()) folders.push_back((entry->path() / folder).lexically_normal().wstring());
+    }
+    return folders;
 }
 
 // On/off options that can be starred as favorites and switched on at startup.
@@ -851,7 +901,12 @@ LRESULT CALLBACK menu_proc(HWND window, UINT message, WPARAM wparam, LPARAM lpar
 
 class Menu {
 public:
-    explicit Menu(HINSTANCE instance) : instance_(instance) {}
+    // `session` is null when no loader started the trainer (the UI preview).
+    explicit Menu(HINSTANCE instance, const Session* session = nullptr)
+        : instance_(instance), session_(session),
+          reload_event_(session ? OpenEventW(EVENT_MODIFY_STATE, FALSE,
+              ipc_name(GetCurrentProcessId(), reload_suffix).c_str()) : nullptr),
+          can_reload_(static_cast<bool>(reload_event_)) {}
     ~Menu() {
         trainer_features::set_menu_window(nullptr);
         if (dx11_ready_) ImGui_ImplDX11_Shutdown();
@@ -916,42 +971,7 @@ public:
         io.IniFilename = nullptr;
         io.LogFilename = nullptr;
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-        std::wstring windows_directory(MAX_PATH, L'\0');
-        const UINT windows_directory_length = GetWindowsDirectoryW(
-            windows_directory.data(), static_cast<UINT>(windows_directory.size()));
-        if (windows_directory_length > 0 && windows_directory_length < windows_directory.size()) {
-            windows_directory.resize(windows_directory_length);
-            // ImGui 1.92 looks glyphs up in each merged source in order, so the first font sets the
-            // look and later ones only fill in missing scripts. Japanese prefers a Japanese font
-            // first, because Chinese fonts draw shared kanji with Chinese glyph shapes.
-            // The Chinese and Japanese fonts draw the apostrophe U+2019 as wide as a kanji, which tears
-            // French and Italian words apart. Leave it to Segoe UI, merged last, when that is there.
-            static constexpr ImWchar wide_apostrophe[]{0x2019, 0x2019, 0};
-            const bool segoe = GetFileAttributesW((windows_directory + L"\\Fonts\\segoeui.ttf").c_str()) !=
-                INVALID_FILE_ATTRIBUTES;
-            const auto load_first = [&](std::initializer_list<const wchar_t*> files, bool cjk = true) {
-                for (const auto* file : files) {
-                    ImFontConfig font_config{};
-                    font_config.Flags |= ImFontFlags_NoLoadError;
-                    font_config.MergeMode = !io.Fonts->Sources.empty();
-                    if (cjk && segoe) font_config.GlyphExcludeRanges = wide_apostrophe;
-                    const auto font_path = utf8(windows_directory + L"\\Fonts\\" + file);
-                    if (io.Fonts->AddFontFromFileTTF(font_path.c_str(), 16.0f, &font_config)) {
-                        gta6master_log::write("Loaded menu font: " + utf8(file));
-                        return true;
-                    }
-                }
-                return false;
-            };
-            const bool japanese_first = i18n::resolve(i18n::load_preference()) == i18n::Language::Japanese;
-            if (japanese_first) japanese_font_available_ = load_first({L"YuGothM.ttc", L"meiryo.ttc", L"msgothic.ttc"});
-            chinese_font_available_ = load_first({L"msyh.ttc", L"simsun.ttc"});
-            if (!japanese_first) japanese_font_available_ = load_first({L"YuGothM.ttc", L"meiryo.ttc", L"msgothic.ttc"});
-            arabic_font_available_ = load_first({L"segoeui.ttf", L"tahoma.ttf", L"arial.ttf"}, false);
-        }
-        if (io.Fonts->Sources.empty()) {
-            gta6master_log::write("No system menu font was found. ImGui will use its default font and English labels.");
-        }
+        load_fonts();
         refresh_language();
         ImGui::StyleColorsDark();
         auto& style = ImGui::GetStyle();
@@ -1018,11 +1038,62 @@ public:
         return dx11_ready_;
     }
 
-    void run(HWND game, HANDLE stop) {
+    // Call outside a frame.
+    void load_fonts() {
+        auto& io = ImGui::GetIO();
+        io.Fonts->Clear();
+        fonts_dirty_ = false;
+        std::wstring windows_directory(MAX_PATH, L'\0');
+        const UINT windows_directory_length = GetWindowsDirectoryW(
+            windows_directory.data(), static_cast<UINT>(windows_directory.size()));
+        if (windows_directory_length > 0 && windows_directory_length < windows_directory.size()) {
+            windows_directory.resize(windows_directory_length);
+            // ImGui 1.92 looks glyphs up in each merged source in order, so the first font sets the
+            // look and later ones only fill in missing scripts. Japanese prefers a Japanese font
+            // first, because Chinese fonts draw shared kanji with Chinese glyph shapes.
+            // The Chinese and Japanese fonts draw the apostrophe U+2019 as wide as a kanji, which tears
+            // French and Italian words apart. Leave it to Segoe UI, merged last, when that is there.
+            static constexpr ImWchar wide_apostrophe[]{0x2019, 0x2019, 0};
+            const bool segoe = GetFileAttributesW((windows_directory + L"\\Fonts\\segoeui.ttf").c_str()) !=
+                INVALID_FILE_ATTRIBUTES;
+            const auto load_first = [&](std::initializer_list<const wchar_t*> files, bool cjk = true) {
+                for (const auto* file : files) {
+                    ImFontConfig font_config{};
+                    font_config.Flags |= ImFontFlags_NoLoadError;
+                    font_config.MergeMode = !io.Fonts->Sources.empty();
+                    if (cjk && segoe) font_config.GlyphExcludeRanges = wide_apostrophe;
+                    const auto font_path = utf8(windows_directory + L"\\Fonts\\" + file);
+                    if (io.Fonts->AddFontFromFileTTF(font_path.c_str(), 16.0f, &font_config)) {
+                        gta6master_log::write("Loaded menu font: " + utf8(file));
+                        return true;
+                    }
+                }
+                return false;
+            };
+            japanese_first_ = i18n::resolve(i18n::load_preference()) == i18n::Language::Japanese;
+            if (japanese_first_) japanese_font_available_ = load_first({L"YuGothM.ttc", L"meiryo.ttc", L"msgothic.ttc"});
+            chinese_font_available_ = load_first({L"msyh.ttc", L"simsun.ttc"});
+            if (!japanese_first_) japanese_font_available_ = load_first({L"YuGothM.ttc", L"meiryo.ttc", L"msgothic.ttc"});
+            arabic_font_available_ = load_first({L"segoeui.ttf", L"tahoma.ttf", L"arial.ttf"}, false);
+        }
+        if (io.Fonts->Sources.empty()) {
+            gta6master_log::write("No system menu font was found. ImGui will use its default font and English labels.");
+        }
+    }
+
+    void run(HWND game, HANDLE stop, volatile LONG& menu_open) {
         // Held state of each hotkey on the previous pass, so a press fires once.
         std::array<bool, hotkeys::kActionCount> previous_down{};
         for (std::size_t i = 0; i < hotkeys::kActionCount; ++i) previous_down[i] = key_down(hotkeys_[i]);
         bool previous_escape = false;
+        // The previous build's menu was open, so this one opens at once.
+        if (InterlockedExchange(&menu_open, 0) == 1) {
+            if (pause_game_before_menu(game)) previous_escape = true;
+            open(game);
+#if defined(GTA6MASTER_TESTING)
+            test_visibility_override.store(true); // The test host is often not in front.
+#endif
+        }
         while (true) {
             const bool visible = IsWindowVisible(window_) != FALSE;
             const auto timeout = visible ? 12u : 30u;
@@ -1041,6 +1112,7 @@ public:
             // Built-in Cheats unlock hook also belongs to this thread.
             cheat_features::apply_hook_request();
             apply_autostart();
+            poll_loader_message();
             poll_coordinate_copy();
             // Probes every 2 s until the game has a gamepad reading to hook.
             if (native_invoker::ready()) pad_filter::install(native_invoker::game_image_base());
@@ -1114,6 +1186,7 @@ public:
             pad_filter::set_blocked(IsWindowVisible(window_) && !overlay_active_ &&
                 GetForegroundWindow() == window_);
         }
+        InterlockedExchange(&menu_open, IsWindowVisible(window_) && !overlay_active_);
         close(game, false);
         pad_filter::set_blocked(false);
     }
@@ -1180,7 +1253,60 @@ private:
             gta6master_log::write("Go to coordinates hotkey pressed.");
             game_features::teleport_current_target(coordinate_x_, coordinate_y_, coordinate_z_);
             break;
+        case HotkeyAction::ReloadTrainer:
+            request_reload();
+            break;
         }
+    }
+
+    // The loader stops this build and starts the chosen one, which opens its menu again.
+    void request_reload() {
+        if (!can_reload_) return;
+        loader_message_.clear();
+        gta6master_log::write("Reload requested from the menu.");
+        if (!SetEvent(reload_event_.value)) gta6master_log::write("Could not signal the loader to reload.");
+    }
+
+    // The loader says why a reload left this build running.
+    void poll_loader_message() {
+        if (!session_ || session_->message_serial == message_serial_) return;
+        message_serial_ = session_->message_serial;
+        loader_message_ = utf8(std::wstring(session_->message, wcsnlen(session_->message, std::size(session_->message))));
+        gta6master_log::write("Loader: " + loader_message_);
+    }
+
+    // What Settings > Build shows, read at most once a second unless `now` asks for it.
+    void refresh_build_info(bool now = false) {
+        if (!session_ || (!now && GetTickCount64() < next_build_refresh_)) return;
+        next_build_refresh_ = GetTickCount64() + 1000;
+        const auto root = text_setting(L"BuildRoot");
+        const auto chosen = text_setting(L"Build");
+        const std::wstring loaded(session_->build_path, wcsnlen(session_->build_path, std::size(session_->build_path)));
+        std::wstring module(1024, L'\0');
+        module.resize(GetModuleFileNameW(instance_, module.data(), static_cast<DWORD>(module.size())));
+        const auto loaded_time = file_time(module);
+        build_loaded_ = utf8(build_list::name_of(loaded, root));
+        build_built_ = local_time_text(loaded_time, true);
+        build_newer_ = build_list::is_newer(file_time(loaded), loaded_time);
+        build_rows_ = build_list::rows(root, worktree_folders(root), chosen);
+        for (auto& row : build_rows_) row.built = local_time_text(file_time(row.file), false);
+        build_chosen_ = build_list::chosen_row(build_rows_, chosen);
+    }
+
+    // Saves the Build setting the way tools/loader.ps1 use does, then reloads.
+    void choose_build(const build_list::Row& row) {
+        constexpr const wchar_t* key = L"Software\\gta6master";
+        auto result = row.main ? RegDeleteKeyValueW(HKEY_CURRENT_USER, key, L"Build")
+            : RegSetKeyValueW(HKEY_CURRENT_USER, key, L"Build", REG_SZ, row.file.c_str(),
+                  static_cast<DWORD>((row.file.size() + 1) * sizeof(wchar_t)));
+        if (row.main && result == ERROR_FILE_NOT_FOUND) result = ERROR_SUCCESS;
+        if (result != ERROR_SUCCESS) {
+            gta6master_log::write("Could not save the Build setting.");
+            return;
+        }
+        gta6master_log::write("Build to load: " + utf8(row.file));
+        next_build_refresh_ = 0;
+        request_reload();
     }
 
     void request_copy_coordinates() {
@@ -1207,8 +1333,8 @@ private:
         }
     }
 
-    // "Pause the game before showing the trainer" is set in the loader's Options menu
-    // (HKCU\Software\gta6master\AutoPauseGame). Read on every open so it applies at once.
+    // HKCU\Software\gta6master\AutoPauseGame, read on every open so that a change applies at once,
+    // also one made in the registry.
     static bool auto_pause_enabled() {
         DWORD value{};
         DWORD size = sizeof(value);
@@ -1283,11 +1409,29 @@ private:
     // need a system font: the ImGui default font lacks some accented letters (ő, ş and so on).
     void refresh_language() {
         const auto wanted = i18n::resolve(i18n::load_preference());
-        bool drawable = !ImGui::GetIO().Fonts->Sources.empty();
-        if (wanted == i18n::Language::SimplifiedChinese) drawable = chinese_font_available_;
-        else if (wanted == i18n::Language::Japanese) drawable = japanese_font_available_ || chinese_font_available_;
-        else if (wanted == i18n::Language::Arabic) drawable = arabic_font_available_;
-        language_ = drawable ? wanted : i18n::Language::English;
+        language_ = can_draw(wanted) ? wanted : i18n::Language::English;
+    }
+
+    // Whether a loaded font has the language's script.
+    bool can_draw(i18n::Language language) const {
+        if (language == i18n::Language::SimplifiedChinese) return chinese_font_available_;
+        if (language == i18n::Language::Japanese) return japanese_font_available_ || chinese_font_available_;
+        if (language == i18n::Language::Arabic) return arabic_font_available_;
+        return !ImGui::GetIO().Fonts->Sources.empty();
+    }
+
+    // Applies a language chosen in the menu to everything that keeps text between frames.
+    void set_language(i18n::Preference preference) {
+        if (!i18n::save_preference(preference)) {
+            gta6master_log::write("Could not save preference Language.");
+            return;
+        }
+        language_preference_ = preference;
+        refresh_language();
+        SetWindowTextW(window_, i18n::wide(language_, Text::AppTitle));
+        // The font order depends on whether the language is Japanese.
+        fonts_dirty_ = (i18n::resolve(preference) == i18n::Language::Japanese) != japanese_first_;
+        search_index_dirty_ = true;
     }
 
     void load_preferences() {
@@ -1301,6 +1445,7 @@ private:
         if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", L"VehicleSpeedometerOverlay",
                 RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS)
             overlay_enabled_ = value != 0;
+        auto_pause_ = auto_pause_enabled();
         value = 0;
         size = sizeof(value);
         if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", L"TeleportDisableWaterAvoidance",
@@ -1939,8 +2084,8 @@ private:
             autostart_ready_since_ = 0;
             return;
         }
-        // From the mods folder the trainer is ready long before Story Mode is loaded. Without a player
-        // the options fail or stay queued, so the delay and the time limit start once there is one.
+        // The trainer is ready long before Story Mode is loaded. Without a player the options fail or
+        // stay queued, so the delay and the time limit start once there is one.
         if (!autostart_player_seen_ && game_features::health_available()) {
             if (now >= next_autostart_) {
                 next_autostart_ = now + 1000;
@@ -1998,6 +2143,7 @@ private:
         const bool was_open = IsWindowVisible(window_) && !overlay_active_;
         overlay_active_ = false;
         RemovePropW(window_, L"gta6master.speedometer.overlay");
+        auto_pause_ = auto_pause_enabled(); // It may have been changed in the registry.
         set_window_interactive(true);
         set_gamepad_navigation(controller_shortcut_);
         if (!resize_window(width_, height_)) return;
@@ -4063,6 +4209,60 @@ private:
             menu_search::pending_jump_tab() == static_cast<int>(MenuTab::Scripts), 8.0f * dpi_scale_);
     }
 
+    void draw_settings_build() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        refresh_build_info();
+        section(text(Text::SettingsBuildSection));
+        readout(text(Text::LoadedBuild), build_loaded_.c_str(), build_built_.empty() ? "?" : build_built_.c_str());
+        if (build_newer_) readout("%s", text(Text::NewerBuildReady));
+        if (!loader_message_.empty()) readout("%s", loader_message_.c_str());
+        group_gap();
+        flow_begin();
+        if (flow_button(text(Text::ReloadTrainer), can_reload_)) request_reload();
+        group_gap();
+        ImGui::BeginDisabled(!can_reload_);
+        draw_build_combo();
+        ImGui::EndDisabled();
+        help(text(Text::BuildToLoadHelp));
+    }
+
+    // One row per build: the name, and at the right when it was built.
+    void draw_build_combo() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        const auto time_of = [&](const build_list::Row& row) {
+            return row.built.empty() ? text(Text::BuildNotBuilt) : row.built.c_str();
+        };
+        const auto& style = ImGui::GetStyle();
+        float width = 0.0f;
+        for (const auto& row : build_rows_)
+            width = std::max(width, ImGui::CalcTextSize(utf8(row.name).c_str()).x + px(ui_style::kSpaceXL) +
+                ImGui::CalcTextSize(time_of(row)).x);
+        ImGui::SetNextWindowSizeConstraints(ImVec2(width + style.WindowPadding.x * 2.0f + style.ScrollbarSize, 0.0f),
+            ImVec2(FLT_MAX, px(360.0f)));
+        const auto current = build_chosen_ >= 0 ? utf8(build_rows_[build_chosen_].name) : std::string();
+        if (!ImGui::BeginCombo(text(Text::BuildToLoad), current.c_str())) return;
+        if (ImGui::IsWindowAppearing()) refresh_build_info(true);
+        else refresh_build_info();
+        std::optional<build_list::Row> picked;
+        for (std::size_t i = 0; i < build_rows_.size(); ++i) {
+            const auto& row = build_rows_[i];
+            const bool chosen = static_cast<int>(i) == build_chosen_;
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const float right = at.x + ImGui::GetContentRegionAvail().x;
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::BeginDisabled(row.built.empty());
+            // The chosen row is only a no-op while it is also the build that runs.
+            if (ImGui::Selectable(utf8(row.name).c_str(), chosen) && !(chosen && utf8(row.name) == build_loaded_))
+                picked = row;
+            ImGui::GetWindowDrawList()->AddText(ImVec2(right - ImGui::CalcTextSize(time_of(row)).x, at.y),
+                ImGui::GetColorU32(ImGuiCol_TextDisabled), time_of(row));
+            ImGui::EndDisabled();
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
+        if (picked) choose_build(*picked);
+    }
+
     void draw_settings_hotkeys() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::SettingsHotkeysSection));
@@ -4105,6 +4305,8 @@ private:
         section(text(Text::SettingsDisplaySection));
         option_grid({check_cell(text(Text::VehicleSpeedometerOverlay), &overlay_enabled_, [this](bool on) {
             save_preference(L"VehicleSpeedometerOverlay", on ? 1u : 0u);
+        }), check_cell(text(Text::PauseGameBeforeMenu), &auto_pause_, [this](bool on) {
+            save_preference(L"AutoPauseGame", on ? 1u : 0u);
         })});
         if (ImGui::BeginCombo(text(Text::VehicleSpeedUnit),
                 text(speed_unit_ == 0 ? Text::Mph : Text::Kmh))) {
@@ -4118,10 +4320,31 @@ private:
             }
             ImGui::EndCombo();
         }
+        draw_language_combo();
         if (ImGui::SliderInt(text(Text::MenuOpacity), &menu_opacity_, kMinOpacity, 100, "%d%%",
                 ImGuiSliderFlags_AlwaysClamp)) apply_opacity();
         if (ImGui::IsItemDeactivatedAfterEdit())
             save_preference(L"MenuOpacity", static_cast<DWORD>(menu_opacity_));
+    }
+
+    void draw_language_combo() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        if (!language_preference_) language_preference_ = i18n::load_preference();
+        const auto saved = *language_preference_;
+        const char* current = saved == i18n::Preference::System ? text(Text::MenuLanguageSystem)
+            : i18n::native_name_utf8(i18n::resolve(saved));
+        if (!ImGui::BeginCombo(text(Text::MenuLanguage), current)) return;
+        std::optional<i18n::Preference> picked;
+        if (ImGui::Selectable(text(Text::MenuLanguageSystem), saved == i18n::Preference::System))
+            picked = i18n::Preference::System;
+        for (std::size_t i = 0; i < i18n::language_count; ++i) {
+            const auto language = static_cast<i18n::Language>(i);
+            if (!can_draw(language)) continue;
+            const auto preference = i18n::preference_for(language);
+            if (ImGui::Selectable(i18n::native_name_utf8(language), saved == preference)) picked = preference;
+        }
+        ImGui::EndCombo();
+        if (picked) set_language(*picked);
     }
 
     void draw_settings_about() {
@@ -4162,6 +4385,7 @@ private:
     }
 
     void draw_settings_tab() {
+        draw_settings_build();
         draw_settings_hotkeys();
         draw_settings_display();
         draw_settings_about();
@@ -4677,6 +4901,7 @@ private:
 
     HRESULT draw() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        if (fonts_dirty_) load_fonts();
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
         // The pad drives the menu only while it has focus: the game gets the pad otherwise.
@@ -4827,6 +5052,19 @@ private:
     };
 
     HINSTANCE instance_;
+    const Session* session_{};
+    Handle reload_event_;
+    bool can_reload_{}; // The loader's reload event could be opened.
+    LONG message_serial_{};
+    std::string loader_message_; // Why the last reload was refused or undone.
+    // Settings > Build, from refresh_build_info().
+    std::string build_loaded_;
+    std::string build_built_;
+    bool build_newer_{};
+    std::vector<build_list::Row> build_rows_;
+    int build_chosen_{-1};
+    std::optional<i18n::Preference> language_preference_;
+    ULONGLONG next_build_refresh_{};
     HWND window_{};
     std::vector<Option> favorites_;
     std::vector<Option> favorites_stay_off_; // Favorites whose startup button is off (FavoritesNoAutostart).
@@ -4859,6 +5097,7 @@ private:
     bool autostart_player_seen_{};
     ULONGLONG next_autostart_{};
     bool overlay_enabled_{};
+    bool auto_pause_{};
     bool water_avoidance_disabled_{};
     bool street_finding_disabled_{};
     bool overlay_active_{};
@@ -4964,6 +5203,8 @@ private:
     bool class_registered_{};
     bool win32_ready_{};
     bool dx11_ready_{};
+    bool fonts_dirty_{};
+    bool japanese_first_{}; // The font order the loaded fonts were merged in.
     bool chinese_font_available_{};
     bool japanese_font_available_{};
     bool arabic_font_available_{};
@@ -4981,13 +5222,15 @@ private:
 };
 
 // Runs the menu on the game window until the stop event is set or the window is gone.
-DWORD run_menu(HINSTANCE instance, HWND game, HANDLE stop, const std::function<void(Startup)>& report) {
-    Menu menu(instance);
+// `session` is the loader's.
+Exit run_menu(HINSTANCE instance, HWND game, HANDLE stop, Session& session,
+    const std::function<void(Startup)>& report) {
+    Menu menu(instance, &session);
     if (!menu.initialize(game)) {
         gta6master_log::write("Startup failed: menu renderer initialization failed.");
         report(Startup::GraphicsError);
         gta6master_log::shutdown();
-        return 1;
+        return Exit::Unloading;
     }
     gta6master_log::write("gta6master menu initialized.");
     gta6master_log::install_exception_reporter();
@@ -4995,7 +5238,7 @@ DWORD run_menu(HINSTANCE instance, HWND game, HANDLE stop, const std::function<v
     if (!host_input::install(menu.window()))
         gta6master_log::write("Host foreground filter unavailable; the runner may keep reading input while the menu is focused.");
     report(Startup::Ready);
-    // The loader can auto-inject before the game image is ready, so keep retrying for a while.
+    // The trainer can start before the game image is ready, so keep retrying for a while.
     std::atomic<bool> runtime_stop{};
     std::thread runtime_thread([&runtime_stop] {
         for (int attempt = 1; !native_invoker::initialize(); ++attempt) {
@@ -5009,59 +5252,36 @@ DWORD run_menu(HINSTANCE instance, HWND game, HANDLE stop, const std::function<v
             }
         }
     });
-    menu.run(game, stop);
+    menu.run(game, stop, session.menu_open);
     runtime_stop.store(true);
     const bool host_input_restored = host_input::uninstall();
     const bool pad_filter_restored = pad_filter::uninstall();
     lua_scripts::shutdown();
     if (runtime_thread.joinable()) runtime_thread.join();
-    if (!game_features::shutdown()) gta6master_log::write("Timed out restoring temporary trainer settings before unload.");
+    // With the game still there this is a reload, and the loader waits 30 s for it.
+    const bool cleaned = game_features::shutdown(IsWindow(game) ? 20000 : 3000);
+    if (!cleaned) gta6master_log::write("Timed out restoring temporary trainer settings before unload.");
     gta6master_log::write("gta6master menu session is stopping.");
     const bool stopped = native_invoker::shutdown() && host_input_restored && pad_filter_restored;
     if (!stopped) gta6master_log::write("Hook shutdown failed; the DLL remains pinned.");
     gta6master_log::set_game_image(0, 0);
     gta6master_log::remove_exception_reporter();
     gta6master_log::shutdown();
-    return stopped ? 0 : 2;
+    if (!stopped) return Exit::Pinned;
+    return cleaned ? Exit::Unloading : Exit::Unclean;
 }
 
-// No loader: the runner's own mod loader (vodka's mods folder) loaded the DLL, before the game
-// started. Finds the game window itself and stays loaded until the process exits.
-DWORD run_mod_session(HINSTANCE instance) {
-    constexpr ULONGLONG min_wait_ms = 15000; // As the loader's auto-inject: the game image is mapped by then.
-    constexpr ULONGLONG stable_window_ms = 3000; // Skips a short-lived startup window.
-    const auto pid = GetCurrentProcessId();
-    // The runner owns the reference to this module, so the session must never release it.
-    HMODULE pinned{};
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
-        reinterpret_cast<LPCWSTR>(&run_mod_session), &pinned);
-    // Tells the loader how the trainer got here, and stops a second copy (the extra mods folder).
-    // Doubles as the stop event, which nothing sets. Never closed: it must last as long as the DLL.
-    const auto marker_name = ipc_name(pid, mod_marker_suffix);
-    const HANDLE marker = CreateEventW(nullptr, TRUE, FALSE, marker_name.c_str());
-    if (!marker || GetLastError() == ERROR_ALREADY_EXISTS) {
-        gta6master_log::write(marker ? "Another copy of the trainer is already running in this process; this one stays idle." :
-            "Startup failed: the mod session marker could not be created.");
-        gta6master_log::shutdown();
-        return 1;
-    }
-    gta6master_log::write("Loaded by the runner as a mod, without the loader. Waiting for the game window.");
-    const auto started = GetTickCount64();
-    HWND game{};
-    ULONGLONG seen_since{};
-    // No time limit: the runner can prepare shaders for an hour without opening a window.
-    while (true) {
-        const HWND found = process_windows::find_window(pid);
-        const auto now = GetTickCount64();
-        if (found != game) {
-            game = found;
-            seen_since = now;
-        }
-        if (game && now - seen_since >= stable_window_ms && now - started >= min_wait_ms) break;
-        Sleep(500);
-    }
-    gta6master_log::write("Game window found.");
-    return run_menu(instance, game, marker, [](Startup) {});
+void log_carried_latches() {
+    static constexpr const char* names[]{"script calls", "person spawning", "Pay 'n' Spray unlocks",
+        "code writes of the built-in cheats", "code writes of Scooter delivery", "the Drunk companion list",
+        "BuckMe"};
+    static_assert(std::size(names) == static_cast<std::size_t>(Carried::Count));
+    std::string off;
+    for (std::size_t i = 0; i < std::size(names); ++i)
+        if (carried::get(static_cast<Carried>(i))) off += (off.empty() ? "" : ", ") + std::string(names[i]);
+    if (!off.empty())
+        gta6master_log::write("Off since an earlier trainer build in this game process hit a failure: " + off +
+            ". Restart the game to use them again.");
 }
 
 DWORD run_session(HINSTANCE instance) {
@@ -5072,7 +5292,11 @@ DWORD run_session(HINSTANCE instance) {
     Handle map(OpenFileMappingW(FILE_MAP_WRITE, FALSE, ipc_name(pid, L".state").c_str()));
     Handle ready(OpenEventW(EVENT_MODIFY_STATE, FALSE, ipc_name(pid, L".ready").c_str()));
     Handle stop(OpenEventW(SYNCHRONIZE, FALSE, ipc_name(pid, L".stop").c_str()));
-    if (!map && !ready && !stop) return run_mod_session(instance);
+    if (!map && !ready && !stop) {
+        gta6master_log::write("Startup failed: no loader session. gta6master-loader.dll in vodka's mods folder starts the trainer.");
+        gta6master_log::shutdown();
+        return 1;
+    }
     if (!map || !ready || !stop) {
         gta6master_log::write("Startup failed: loader IPC objects could not be opened.");
         gta6master_log::shutdown();
@@ -5084,7 +5308,6 @@ DWORD run_session(HINSTANCE instance) {
         gta6master_log::shutdown();
         return 1;
     }
-
     const auto report = [&](Startup status) {
         InterlockedExchange(&session.data->startup, static_cast<LONG>(status));
         SetEvent(ready.value);
@@ -5098,7 +5321,18 @@ DWORD run_session(HINSTANCE instance) {
         gta6master_log::shutdown();
         return 1;
     }
-    return run_menu(instance, game, stop.value, report);
+    carried::attach(session.data->carried);
+    log_carried_latches();
+    const auto result = run_menu(instance, game, stop.value, *session.data, report);
+    InterlockedExchange(&session.data->exit, static_cast<LONG>(result));
+    if (result == Exit::Pinned) {
+        // The hooks that stay installed still run code that reads the carried slots, so the view
+        // stays mapped until the process ends.
+        session.data = nullptr;
+        return 2;
+    }
+    carried::detach();
+    return 0;
 }
 
 DWORD WINAPI session_thread(void* instance) {

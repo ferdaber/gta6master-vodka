@@ -23,7 +23,7 @@ void prepare(std::uintptr_t text_start, std::uintptr_t text_end) noexcept;
 // True when all six patterns matched exactly once and no earlier call failed.
 [[nodiscard]] bool available() noexcept;
 // True after a call faulted, did not finish or could not be cleaned up: script_call stays off for
-// the session.
+// the game process, reloads included.
 [[nodiscard]] bool suspect() noexcept;
 [[nodiscard]] bool usable() noexcept;
 

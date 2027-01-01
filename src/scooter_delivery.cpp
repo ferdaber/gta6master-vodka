@@ -1,5 +1,6 @@
 #include "scooter_delivery.hpp"
 
+#include "carried.hpp"
 #include "game_memory.hpp"
 #include "logger.hpp"
 #include "native_invoker.hpp"
@@ -40,7 +41,6 @@ scan_backoff::State g_scan;
 ULONGLONG g_last_poll{};
 ULONGLONG g_next_write{};
 Tracked g_tracked;
-bool g_code_writes_allowed = true;  // false for the session after a failed protection restore
 std::string g_last_problem;         // to log each change once
 Delivery g_last_delivery;
 SearchWatch g_search;
@@ -59,6 +59,9 @@ std::string hex(std::uintptr_t value) {
     std::snprintf(text, sizeof(text), "0x%llX", static_cast<unsigned long long>(value));
     return text;
 }
+
+// False after a failed protection restore.
+bool code_writes_allowed() noexcept { return !carried::get(Carried::ScooterCodeWritesOff); }
 
 // Plain guarded reads, no allocation: also used inside the VM lock.
 Look read_look(std::uintptr_t program) noexcept {
@@ -100,7 +103,7 @@ script_call::Result run_round(Round& r) noexcept {
     auto body = [&r]() noexcept -> bool {
         r.ran = true;
         r.before = read_look(r.program);
-        r.plan = plan_round(r.before, r.want_patched, g_code_writes_allowed);
+        r.plan = plan_round(r.before, r.want_patched, code_writes_allowed());
         r.outcome = run_writes(r.plan, r.want_patched, [&r](std::size_t i, bool patched) noexcept {
             const auto& site = kSites[i];
             const auto& from = patched ? site.original : site.patched;
@@ -167,7 +170,7 @@ bool write_round(std::uintptr_t program, bool want_patched, ULONGLONG now) {
         problem("cannot write: script_call is unavailable or latched off.");
         return false;
     }
-    if (!g_code_writes_allowed) {
+    if (!code_writes_allowed()) {
         problem(std::string("cannot write: ") + describe(Refusal::CodeWritesOff) + ".");
         return false;
     }
@@ -176,7 +179,7 @@ bool write_round(std::uintptr_t program, bool want_patched, ULONGLONG now) {
     r.program = program;
     r.want_patched = want_patched;
     const auto result = run_round(r);
-    if (!r.protection_ok) g_code_writes_allowed = false;
+    if (!r.protection_ok) carried::set(Carried::ScooterCodeWritesOff);
     // Whatever was written may still be there, also after a failure: remember where.
     if (r.wrote()) g_tracked = {r.program, r.before.code_base};
     const bool done = result == script_call::Result::Ok && r.ran && !r.outcome.failed && r.protection_ok &&
@@ -376,7 +379,7 @@ void poll(ULONGLONG now) {
         return;
     }
     const auto look = read_look(g_service.program);
-    const auto plan = plan_round(look, true, g_code_writes_allowed);
+    const auto plan = plan_round(look, true, code_writes_allowed());
     if (plan.refusal != Refusal::None) {
         problem(refusal_text(look, plan));
     } else if (plan.writes()) {

@@ -31,6 +31,7 @@ int main() {
         expect(bindings[at(HotkeyAction::BringSecondCharacter)] == kNone, "bring key defaults to None");
         expect(bindings[at(HotkeyAction::CopyCoordinates)] == kNone, "copy coordinates key defaults to None");
         expect(bindings[at(HotkeyAction::GoToCoordinates)] == kNone, "go to coordinates key defaults to None");
+        expect(bindings[at(HotkeyAction::ReloadTrainer)] == kNone, "reload trainer key defaults to None");
     }
     {
         StoredValues stored{};
@@ -41,6 +42,7 @@ int main() {
         stored[at(HotkeyAction::ClearWanted)] = kNumpad0 + 5;
         stored[at(HotkeyAction::CopyCoordinates)] = kF6;
         stored[at(HotkeyAction::GoToCoordinates)] = kF8;
+        stored[at(HotkeyAction::ReloadTrainer)] = kF9;
         const auto bindings = resolve(stored);
         expect(bindings[at(HotkeyAction::MenuPrimary)] == kInsert, "menu key 1 cannot be None");
         expect(bindings[at(HotkeyAction::MenuSecondary)] == kNone, "menu key 2 keeps None");
@@ -49,6 +51,7 @@ int main() {
         expect(bindings[at(HotkeyAction::ClearWanted)] == kNumpad0 + 5, "stored Numpad 5 is used");
         expect(bindings[at(HotkeyAction::CopyCoordinates)] == kF6, "stored F6 is used");
         expect(bindings[at(HotkeyAction::GoToCoordinates)] == kF8, "stored F8 is used");
+        expect(bindings[at(HotkeyAction::ReloadTrainer)] == kF9, "stored F9 is used");
     }
     {
         StoredValues stored{};

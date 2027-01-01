@@ -2,7 +2,7 @@
 
 [English](lua-scripting.md) | 简体中文
 
-`gta6master` Lua 接口参考。返回 [README](README.zh-CN.md)。
+`gta6master` Lua 接口参考。返回 [README](../README.md)。
 
 Lua 脚本放在 `%LOCALAPPDATA%\gta6master\scripts`，每个 `.lua` 文件可注册一个或多个页签。保存脚本后，在 **脚本**页面点 **重新加载脚本**。
 

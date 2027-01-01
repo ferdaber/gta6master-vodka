@@ -41,8 +41,8 @@ enum class Text {
 [[nodiscard]] const char* utf8(Language language, Text key) noexcept;
 // UTF-16 for Win32 controls, in logical order (Windows shapes and lays out the text).
 [[nodiscard]] const wchar_t* wide(Language language, Text key) noexcept;
-// The language's own name, for language menus ("Deutsch", "日本語").
-[[nodiscard]] const wchar_t* native_name(Language language) noexcept;
+// The language's own name, for language menus ("Deutsch", "日本語"): UTF-8, Arabic shaped like utf8().
+[[nodiscard]] const char* native_name_utf8(Language language) noexcept;
 
 [[nodiscard]] Preference load_preference() noexcept;
 [[nodiscard]] bool save_preference(Preference preference) noexcept;

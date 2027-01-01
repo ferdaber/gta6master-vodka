@@ -34,7 +34,8 @@ void report_status(i18n::Text value);
 // For a message with values in it: `logged` goes to the log, as the message itself is only a format there.
 void report_status(i18n::Text value, const std::string& logged);
 void tick();
-bool shutdown();
+// Queues the cleanup for the script thread; false when it has not run within the time limit.
+bool shutdown(unsigned long time_limit_ms);
 [[nodiscard]] bool vehicle_controls_available() noexcept;
 bool set_vehicle_engine(bool enabled);
 [[nodiscard]] bool kill_vehicle_engine_available() noexcept;

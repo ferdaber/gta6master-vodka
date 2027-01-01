@@ -1,4 +1,5 @@
 #include "player_progress.hpp"
+#include "carried.hpp"
 #include "cash_deposit.hpp"
 #include "fault_guard.hpp"
 #include "game_features.hpp"
@@ -230,7 +231,7 @@ struct alignas(16) SlotList {
 };
 static_assert(offsetof(SlotList, data) == 0x08 && offsetof(SlotList, own) == 0x10);
 std::atomic<int> bank_code_state{}; // 0 not checked, 1 matches, -1 differs
-std::atomic<bool> bank_faulted{}, bank_active{};
+std::atomic<bool> bank_active{};
 std::atomic<std::int64_t> bank_cached{-1};
 ULONGLONG bank_refresh_due{};
 struct BankDeposit {
@@ -259,8 +260,10 @@ bool bank_code_matches() noexcept {
     return true;
 }
 void bank_fault(const char* where) {
-    if (!bank_faulted.exchange(true))
-        gta6master_log::write(std::string("BuckMe: ") + where + " faulted; BuckMe is off until the trainer is reloaded");
+    if (!carried::get(Carried::BankFaulted)) {
+        carried::set(Carried::BankFaulted);
+        gta6master_log::write(std::string("BuckMe: ") + where + " faulted; BuckMe is off until the game is restarted");
+    }
     bank_cached.store(-1);
 }
 bool read_bank_balance(std::int64_t& result) noexcept {
@@ -358,7 +361,7 @@ void finish_bank(Text result, std::int64_t balance) {
 Text deposit(std::int64_t before, std::int64_t amount) {
     if (before >= bank_cap) return Text::BankAtLimit;
     Purse purse;
-    if (!story_purse(purse)) return bank_faulted.load() ? Text::BankFaulted : Text::LocalPlayerNotReady;
+    if (!story_purse(purse)) return carried::get(Carried::BankFaulted) ? Text::BankFaulted : Text::LocalPlayerNotReady;
     const auto pay = std::min(amount, bank_cap - before);
     std::int64_t fits{};
     const auto result = pay_into_bank(purse, pay, fits);
@@ -381,7 +384,7 @@ bool queue_bank(std::int64_t amount, bool absolute) {
     return game_features::queue_action(Text::ActionQueued, [amount, absolute] {
         if (cash_busy()) return Text::PlayerActionAlreadyQueued;
         std::int64_t before{};
-        if (!read_bank_balance(before)) return bank_faulted.load() ? Text::BankFaulted : Text::LocalPlayerNotReady;
+        if (!read_bank_balance(before)) return carried::get(Carried::BankFaulted) ? Text::BankFaulted : Text::LocalPlayerNotReady;
         bank_cached.store(before);
         if (!absolute) return deposit(before, amount);
         if (amount == before) return Text::BankAlreadyAtAmount;
@@ -451,7 +454,7 @@ Text start_deposit_all() {
     auto* owner = inventory();
     std::int64_t cash_before{}, bank_before{};
     if (!ped.IsValid() || !owner || !cash_balance(owner, cash_before) || !read_bank_balance(bank_before))
-        return bank_faulted.load() ? Text::BankFaulted : Text::LocalPlayerNotReady;
+        return carried::get(Carried::BankFaulted) ? Text::BankFaulted : Text::LocalPlayerNotReady;
 
     tool_unlocks::PlayerComponent wallet;
     std::string why;
@@ -724,7 +727,7 @@ bool add_cash(std::int64_t amount) {
     });
 }
 bool cash_busy() noexcept { return cash_active.load() || bank_active.load() || deposit_all_active.load(); }
-bool bank_available() noexcept { return !bank_faulted.load() && bank_code_matches(); }
+bool bank_available() noexcept { return !carried::get(Carried::BankFaulted) && bank_code_matches(); }
 std::int64_t bank_balance() noexcept { return bank_available() ? bank_cached.load() : -1; }
 std::int64_t bank_limit() noexcept { return bank_cap; }
 bool add_bank(std::int64_t amount) { return queue_bank(amount, false); }

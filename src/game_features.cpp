@@ -1,5 +1,6 @@
 #include "game_features.hpp"
 
+#include "carried.hpp"
 #include "fault_guard.hpp"
 #include "logger.hpp"
 #include "native_invoker.hpp"
@@ -600,9 +601,11 @@ group_members::Fetch fetch_group_members(native_invoker::Ped ped, native_invoker
 std::int32_t read_group_members(native_invoker::Ped ped, native_invoker::Entity (&members)[kMaxGroupMembers],
                                 bool force) noexcept {
     group_members::Event event{};
+    if (carried::get(Carried::GroupListFaulted)) g_group_roster.kill();
     const auto count = g_group_roster.get(ped, GetTickCount64(), force,
         [ped](auto& list, std::int32_t& n) noexcept { return fetch_group_members(ped, list, n); }, members, event);
     if (event == group_members::Event::BecameDead) {
+        carried::set(Carried::GroupListFaulted);
         gta6master_log::write("Drunk: the companion list Native faulted inside the script scope. It will not be called "
                               "again this session; Drunk now applies to the player only.");
     } else if (event == group_members::Event::Failed && !g_group_unavailable_logged) {
@@ -1522,7 +1525,7 @@ void tick() {
     }
 }
 
-bool shutdown() {
+bool shutdown(unsigned long time_limit_ms) {
     if (!native_invoker::ready()) return true;
     if (!native_invoker::queue([] {
         g_stopping = true;
@@ -1662,7 +1665,7 @@ bool shutdown() {
         world_features::restore_temporary_settings();
         g_cleanup_complete.store(true, std::memory_order_release);
     })) return false;
-    const auto deadline = GetTickCount64() + 3000;
+    const auto deadline = GetTickCount64() + time_limit_ms;
     while (!g_cleanup_complete.load(std::memory_order_acquire) && GetTickCount64() < deadline) Sleep(10);
     return g_cleanup_complete.load(std::memory_order_acquire);
 }

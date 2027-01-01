@@ -1,6 +1,6 @@
 # Validating the menu without the game
 
-`gta6master_ui_preview` draws the real menu (`src/app.cpp`) with a fake game behind it, saves every page as a PNG, and checks the layout. It needs no game, no injection and no GPU, and it never touches your own favorites, hotkeys, scripts or saved locations. It covers the in-game ImGui menu, not the Win32 loader window.
+`gta6master_ui_preview` draws the real menu (`src/app.cpp`) with a fake game behind it, saves every page as a PNG, and checks the layout. It needs no game and no GPU, and it never touches your own favorites, hotkeys, scripts or saved locations. It covers the in-game ImGui menu.
 
 This file is about checking a change. What a good change looks like, where controls belong and how to review someone else's change are in [ui-design.md](ui-design.md).
 

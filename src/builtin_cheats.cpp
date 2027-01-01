@@ -1,5 +1,6 @@
 #include "builtin_cheats.hpp"
 
+#include "carried.hpp"
 #include "cheat_features.hpp"
 #include "game_features.hpp"
 #include "logger.hpp"
@@ -1389,7 +1390,8 @@ enum class BottlesMode : std::uint8_t { Stack, Fallback };
 std::atomic<BottlesMode> g_bottles_mode{BottlesMode::Stack};
 std::atomic<bool> g_bottles_desired{};  // menu: Bottles wanted beside the others (Stack mode only)
 std::atomic<bool> g_bottles_stuck{};    // menu: on and cannot be switched off (bottles_shown_stuck)
-bool g_code_writes_allowed = true;       // false for the session after a failed protection restore
+// False after a failed protection restore.
+bool code_writes_allowed() noexcept { return !carried::get(Carried::CheatCodeWritesOff); }
 
 constexpr ULONGLONG kBottlesRetryMs = 2000;
 
@@ -1419,7 +1421,7 @@ BottlesLook look_bottles(std::uintptr_t context, bool wanted, bool first_on) noe
     BottlesLook l;
     l.in.wanted = wanted;
     l.in.first_on = first_on;
-    l.in.code_writes_allowed = g_code_writes_allowed;
+    l.in.code_writes_allowed = code_writes_allowed();
     cheat_features::Manager manager;
     const char* why = nullptr;
     l.in.manager_valid = cheat_features::revalidate_manager(manager, why) &&
@@ -1557,7 +1559,7 @@ BottlesEvidence look_evidence(const BottlesLook& l) noexcept {
 // A protection we changed and could not restore: warn, and no code write for the rest of the session.
 void check_protection_restore(const BottlesRound& r) {
     if (!r.code_attempted || !r.code.changed || r.code.restored) return;
-    g_code_writes_allowed = false;
+    carried::set(Carried::CheatCodeWritesOff);
     note(std::string("slot cheats: WARNING: the page protection at ") + hex(r.look.byte_address) + " could not be restored to " +
          protect_name(r.code.protect_before) + " (now " + protect_name(r.code.protect_after) +
          "); no more code writes this session.");
@@ -1756,7 +1758,7 @@ void bottles_switch_on() {
     }
     auto refusal = r.ran ? r.plan.refusal : StackRefusal::None;
     if (refusal == StackRefusal::None && r.code_attempted && !r.code.wrote) refusal = StackRefusal::SiteForeign;
-    if (refusal == StackRefusal::None && !g_code_writes_allowed) refusal = StackRefusal::CodeWritesOff;
+    if (refusal == StackRefusal::None && !code_writes_allowed()) refusal = StackRefusal::CodeWritesOff;
     if (bottles_unreadable_retry(r, refusal)) return;  // still wanted: tick_bottles tries again
     if (bottles_fallback_action(refusal, true, other_slot_cheat_on()) != FallbackAction::None) {
         if (r.code_attempted && !r.code.wrote)
@@ -1772,7 +1774,7 @@ void bottles_switch_on() {
 // Keeps the menu honest while Bottles is off but its cleanup cannot run: a plain guarded look.
 void update_stuck(std::uintptr_t context) noexcept {
     const auto look = look_bottles(context, false, false);
-    const bool possible = bottles_cleanup_possible(script_call::usable(), g_code_writes_allowed, look.in.manager_valid);
+    const bool possible = bottles_cleanup_possible(script_call::usable(), code_writes_allowed(), look.in.manager_valid);
     const bool stuck = bottles_shown_stuck(look_evidence(look), possible);
     if (stuck != g_bottles_stuck.exchange(stuck, std::memory_order_acq_rel))
         note(stuck ? "slot cheats: Exploding Bottles is still on and cannot be switched off now (script_call unavailable); "
@@ -1867,7 +1869,7 @@ void tick_bottles() {
     g_bottles.next_attempt = now + kBottlesRetryMs;
     auto refusal = r.ran ? r.plan.refusal : StackRefusal::None;
     if (refusal == StackRefusal::None && r.code_attempted && !r.code.wrote) refusal = StackRefusal::SiteForeign;
-    if (refusal == StackRefusal::None && !g_code_writes_allowed) refusal = StackRefusal::CodeWritesOff;
+    if (refusal == StackRefusal::None && !code_writes_allowed()) refusal = StackRefusal::CodeWritesOff;
     if (bottles_unreadable_retry(r, refusal)) return;
     if (bottles_fallback_action(refusal, true, other_slot_cheat_on()) != FallbackAction::None) {
         note(std::string("slot cheats: Exploding Bottles can no longer run beside the others: ") + describe(refusal) + ".");
@@ -1911,7 +1913,7 @@ struct PairLook {
 PairLook look_pair(std::uintptr_t context, bool wanted, bool full) noexcept {
     PairLook l;
     l.in.wanted = wanted;
-    l.in.code_writes_allowed = g_code_writes_allowed;
+    l.in.code_writes_allowed = code_writes_allowed();
     cheat_features::Manager manager;
     const char* why = nullptr;
     l.in.manager_valid = cheat_features::revalidate_manager(manager, why) &&
@@ -2109,7 +2111,7 @@ void check_pair_protection(const PairRound& r) {
         const std::size_t i = n % kForceSiteCount;
         const auto& c = n < kForceSiteCount ? r.code[i] : r.rollback[i];
         if (!c.changed || c.restored) continue;
-        g_code_writes_allowed = false;
+        carried::set(Carried::CheatCodeWritesOff);
         note(std::string("slot cheats: WARNING: the page protection at ") +
              hex(r.look.code_base + kForceSites[i].patch_offset()) + " could not be restored to " +
              protect_name(c.protect_before) + " (now " + protect_name(c.protect_after) + "); no more code writes this session.");
@@ -2147,7 +2149,7 @@ PairRefusal pair_round_refusal(const PairRound& r) noexcept {
     bool write_failed = false;
     for (std::size_t i = 0; i < kForceSiteCount; ++i) write_failed = write_failed || (r.attempted[i] && !r.code[i].wrote);
     if (refusal == PairRefusal::None && write_failed) refusal = PairRefusal::CodeMismatch;
-    if (refusal == PairRefusal::None && !g_code_writes_allowed) refusal = PairRefusal::CodeWritesOff;
+    if (refusal == PairRefusal::None && !code_writes_allowed()) refusal = PairRefusal::CodeWritesOff;
     return refusal;
 }
 
@@ -2161,7 +2163,7 @@ void update_pair_stuck(std::uintptr_t context) noexcept {
     bool af_seen = false;
     if (look.operands_read)
         for (const auto op : look.operands) af_seen = af_seen || op == ForceOperand::Af;
-    const bool possible = script_call::usable() && g_code_writes_allowed;
+    const bool possible = script_call::usable() && code_writes_allowed();
     const bool stuck = pair_shown_stuck(af_seen, look.in.manager_valid && look.in.slot == kAttackForceId, possible);
     if (stuck != g_pair_stuck.exchange(stuck, std::memory_order_acq_rel))
         note(stuck ? "slot cheats: Vehicle Force is still acting with Attack Force and its checks cannot be put back now "

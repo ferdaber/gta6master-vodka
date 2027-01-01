@@ -1,5 +1,7 @@
+# The test host loads the loader as vodka does; the loader loads a copy of the test build.
 param(
     [Parameter(Mandatory)][string]$Loader,
+    [Parameter(Mandatory)][string]$Module,
     [Parameter(Mandatory)][string]$TestHost
 )
 $ErrorActionPreference = 'Stop'
@@ -48,7 +50,7 @@ function Find-TestMenu {
 function Wait-Until {
     param([scriptblock]$Condition, [string]$Failure)
     $deadline = [Diagnostics.Stopwatch]::StartNew()
-    while ($deadline.Elapsed.TotalSeconds -lt 6) {
+    while ($deadline.Elapsed.TotalSeconds -lt 10) {
         if (& $Condition) { return }
         Start-Sleep -Milliseconds 50
     }
@@ -62,28 +64,25 @@ function Toggle-TestMenu {
     }
 }
 
-function Run-Loader {
-    & $Loader @args
-    if ($LASTEXITCODE -ne 0) { throw "gta6master-cli $args exited $LASTEXITCODE" }
-}
-
 $originalLocalAppData = $env:LOCALAPPDATA
+$originalBuild = $env:GTA6MASTER_BUILD
 $testData = Join-Path ([IO.Path]::GetTempPath()) ('gta6master-smoke-' + [guid]::NewGuid())
 $scripts = Join-Path $testData 'gta6master\scripts'
 New-Item -ItemType Directory -Path $scripts | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'memory.lua') -Destination $scripts
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'trainer.lua') -Destination $scripts
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'native_fault.lua') -Destination $scripts
+# The loader writes its copy beside the build file, so the build gets a folder of its own.
+$build = Join-Path $testData 'build\gta6master.dll'
+New-Item -ItemType Directory -Path (Split-Path $build) | Out-Null
+Copy-Item -LiteralPath $Module -Destination $build
 $env:LOCALAPPDATA = $testData
+$env:GTA6MASTER_BUILD = $build
 $hostProcess = $null
 try {
-    $hostProcess = Start-Process -FilePath $TestHost -PassThru
-    Wait-Until {
-        $hostProcess.Refresh()
-        $hostProcess.MainWindowHandle -ne [IntPtr]::Zero
-    } 'The test host did not create its window.'
-    Run-Loader attach $hostProcess.Id
-    Wait-Until { (Find-TestMenu) -ne [IntPtr]::Zero } 'The DLL did not create its menu.'
+    $hostProcess = Start-Process -FilePath $TestHost -ArgumentList "--mod `"$Loader`"" -PassThru
+    $null = $hostProcess.Handle # Keeps ExitCode readable.
+    Wait-Until { (Find-TestMenu) -ne [IntPtr]::Zero } 'The loader did not start the menu.'
     if ([Gta6masterSmoke]::IsWindowVisible((Find-TestMenu))) { throw 'Menu should start hidden.' }
     $logFile = Join-Path $env:LOCALAPPDATA "gta6master\logs\gta6master-$($hostProcess.Id).log"
     Wait-Until {
@@ -124,18 +123,27 @@ try {
     Wait-Until { [Gta6masterSmoke]::IsWindowVisible((Find-TestMenu)) } 'The menu did not reopen.'
     Toggle-TestMenu
     Wait-Until { -not [Gta6masterSmoke]::IsWindowVisible((Find-TestMenu)) } 'The menu did not close after reopening.'
-    Run-Loader detach $hostProcess.Id
-    Wait-Until { (Find-TestMenu) -eq [IntPtr]::Zero } 'Detach did not destroy the menu.'
+    $first = Find-TestMenu
+    [void][System.Threading.EventWaitHandle]::OpenExisting("Local\gta6master.v1.$($hostProcess.Id).reload").Set()
     Wait-Until {
         (Get-Content -LiteralPath $logFile -Raw).Contains('Native runtime stopped.')
     } 'gta6master did not flush its shutdown log.'
+    Wait-Until {
+        $menu = Find-TestMenu
+        $menu -ne [IntPtr]::Zero -and $menu -ne $first
+    } 'The reload did not create a new menu.'
+    $loaderLog = Join-Path $env:LOCALAPPDATA "gta6master\logs\loader-$($hostProcess.Id).log"
+    Wait-Until {
+        [regex]::Matches((Get-Content -LiteralPath $loaderLog -Raw), 'Reload finished: .* is running\.').Count -eq 2
+    } 'The loader did not finish the reload.'
 
-    Run-Loader attach $hostProcess.Id
-    Run-Loader detach $hostProcess.Id
     $hostProcess.Refresh()
-    if ($hostProcess.HasExited) { throw 'The test host exited during detach.' }
+    [void]$hostProcess.CloseMainWindow()
+    if (-not $hostProcess.WaitForExit(10000)) { throw 'The test host did not exit after closing its window.' }
+    if ($hostProcess.ExitCode -ne 0) { throw "The test host exited with $($hostProcess.ExitCode)." }
 } finally {
     $env:LOCALAPPDATA = $originalLocalAppData
+    $env:GTA6MASTER_BUILD = $originalBuild
     if ($hostProcess) {
         $hostProcess.Refresh()
         if (-not $hostProcess.HasExited) {

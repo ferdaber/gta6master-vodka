@@ -239,6 +239,14 @@ struct MenuPreview {
         menu->spawn_model_ = vehicle_spawn::preset_model(40);
         menu->recent_searches_ = {"god mode", "wanted", "vehicle paint"};
         menu->selected_weapon_ = &weapon_presets[0];
+        menu->can_reload_ = true;
+        menu->build_loaded_ = "wt-bret-lucia";
+        menu->build_built_ = "2027-01-01 14:32:10";
+        menu->build_newer_ = true;
+        menu->build_rows_ = {{L"main", L"", true, "2027-01-01 12:05"},
+            {L"wt-bret-cooldown", L"", false, "2026-12-31 22:41"},
+            {L"wt-bret-lucia", L"", false, "2027-01-01 14:32"}, {L"wt-watercraft", L""}};
+        menu->build_chosen_ = 2;
         // Without the script's font the menu falls back to English, which says nothing about this language.
         return menu->language_ == language || fail("font");
     }

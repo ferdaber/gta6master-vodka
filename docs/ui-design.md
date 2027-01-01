@@ -45,12 +45,12 @@ Ask what the player is thinking about, not which source file implements it.
 | World | Everything around the player: time, weather, speed, traffic, nearby area, screen and audio |
 | Progress | What the story or the save remembers: ranks, profile, fitness, relationship, cash |
 | Scripts | Lua scripts and the tabs they add |
-| Settings | The trainer itself: hotkeys, display, about, log |
+| Settings | The trainer itself: build, hotkeys, display, about, log |
 
 - **Use an existing section** when its heading still describes everything in it afterwards.
 - **Add a section** when a group has its own purpose and several controls. Do not name a section after its only control.
 - **Add a category** only with the maintainer's agreement. Ten is already a full sidebar.
-- **Moving something** that players know is a visible change: mention it in the PR's "What's new", and check whether a recent PR put it there on purpose.
+- **Moving something** that players know is a visible change: mention it in the commit message, and check whether a recent commit put it there on purpose.
 
 ## Which control to use
 
@@ -114,7 +114,7 @@ Say what you saw in an image, what you read in code, and what you could not chec
 
 ## What images cannot show
 
-Hover and tooltips, wheel scrolling (especially over a list inside a page), keyboard focus, clicking a search result, and how the menu reads over a bright game scene. List what was not tried in the game in the PR.
+Hover and tooltips, wheel scrolling (especially over a list inside a page), keyboard focus, clicking a search result, and how the menu reads over a bright game scene. List what was not tried in the game in the commit message.
 
 ## Known gaps
 

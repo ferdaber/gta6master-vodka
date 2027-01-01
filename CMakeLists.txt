@@ -1,13 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(gta6master LANGUAGES C CXX)
 
-set(GTA6MASTER_VERSION "" CACHE STRING "Override updater::current_version (YYYY-MM-DD or YYYY-MM-DD.N)")
-if(NOT GTA6MASTER_VERSION STREQUAL "")
-    if(NOT GTA6MASTER_VERSION MATCHES "^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9](\\.[1-9][0-9]*)?$")
-        message(FATAL_ERROR "GTA6MASTER_VERSION ('${GTA6MASTER_VERSION}') must be YYYY-MM-DD or YYYY-MM-DD.N")
-    endif()
-endif()
-
 include(CTest)
 
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -78,14 +71,6 @@ add_compile_options($<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
 add_library(gta6master_i18n STATIC src/i18n.cpp)
 target_link_libraries(gta6master_i18n PRIVATE advapi32)
 
-add_executable(gta6master_app WIN32 src/loader_gui.cpp src/updater.cpp src/mods_copy.cpp src/app_icon.rc)
-if(NOT GTA6MASTER_VERSION STREQUAL "")
-    target_compile_definitions(gta6master_app PRIVATE "GTA6MASTER_VERSION=${GTA6MASTER_VERSION}")
-endif()
-set_target_properties(gta6master_app PROPERTIES OUTPUT_NAME gta6master)
-target_link_libraries(gta6master_app PRIVATE comctl32 shell32 ole32 winhttp bcrypt gta6master_i18n)
-add_executable(gta6master_cli src/loader.cpp src/app_icon.rc)
-set_target_properties(gta6master_cli PROPERTIES OUTPUT_NAME gta6master-cli)
 add_library(gta6master_module SHARED src/app.cpp src/native_invoker.cpp src/game_features.cpp src/logger.cpp src/lua_scripts.cpp
     src/process_memory.cpp src/saved_locations.cpp src/world_features.cpp src/trainer_features.cpp src/player_progress.cpp
     src/vehicle_spawn.cpp src/vehicle_paint.cpp src/fitness_features.cpp src/cheat_features.cpp src/builtin_cheats.cpp src/ride_skip.cpp src/scooter_bros.cpp src/scooter_delivery.cpp src/mission_save.cpp src/tool_unlocks.cpp src/pns_unlocks.cpp src/loadout_anywhere.cpp src/script_heap.cpp src/script_call.cpp src/script_code.cpp src/game_speed_hook.cpp src/fault_guard.cpp src/host_input.cpp src/pad_filter.cpp
@@ -104,33 +89,15 @@ target_compile_definitions(gta6master_module PRIVATE IMGUI_ENABLE_TEST_ENGINE
     # The menu feeds ImGui its own merged pad (XInput plus the game's GameInput pad, src/app.cpp).
     IMGUI_IMPL_WIN32_DISABLE_GAMEPAD)
 target_link_libraries(gta6master_module PRIVATE d3d11 dxgi dwmapi minhook lua54 gta6master_i18n)
-add_dependencies(gta6master_app gta6master_module)
-add_dependencies(gta6master_cli gta6master_module)
+
+add_library(gta6master_loader SHARED src/loader.cpp)
+set_target_properties(gta6master_loader PROPERTIES OUTPUT_NAME gta6master-loader)
+target_link_libraries(gta6master_loader PRIVATE advapi32)
 
 if(BUILD_TESTING)
     target_compile_definitions(gta6master_module PRIVATE GTA6MASTER_TESTING=1)
+    target_compile_definitions(gta6master_loader PRIVATE GTA6MASTER_TESTING=1)
 endif()
-
-install(TARGETS gta6master_app gta6master_cli gta6master_module RUNTIME DESTINATION .)
-install(FILES README.md 使用说明.txt LICENSE DESTINATION .)
-install(FILES docs/README.zh-CN.md docs/README.de.md docs/README.fr.md docs/README.es.md
-    docs/README.it.md docs/README.pt-BR.md docs/README.nl.md docs/README.ja.md docs/README.ar.md
-    docs/lua-scripting.md docs/lua-scripting.zh-CN.md
-    DESTINATION docs)
-install(FILES analysis/pc-modifier-review.md analysis/pc-config-xrefs.tsv
-    analysis/native-analysis-scarlett-1.0.2.1.md
-    analysis/menu-feature-comparison.md
-    analysis/ps5-feature-port.md analysis/native-handlers-scarlett-1.0.2.1.tsv
-    analysis/vehicle-spawn-scarlett.md analysis/weapon-acquisition-scarlett.md
-    analysis/ps5-weapon-catalog.csv
-    DESTINATION analysis)
-install(FILES examples/quick_actions.lua DESTINATION examples)
-install(FILES examples/native_invoke.lua DESTINATION examples)
-install(FILES examples/position_probe.lua DESTINATION examples)
-install(FILES examples/trainer_options.lua DESTINATION examples)
-install(FILES "${imgui_SOURCE_DIR}/LICENSE.txt" DESTINATION . RENAME LICENSE-Dear-ImGui.txt)
-install(FILES "${minhook_SOURCE_DIR}/LICENSE.txt" DESTINATION . RENAME LICENSE-MinHook.txt)
-install(FILES LICENSE-Lua-5.4.txt LICENSE-Kerosene.txt DESTINATION .)
 
 if(BUILD_TESTING)
     add_executable(victory-gta6master-test-host WIN32 tests/host.cpp)
@@ -151,13 +118,15 @@ if(BUILD_TESTING)
     target_include_directories(gta6master_menu_search_test PRIVATE src "${imgui_SOURCE_DIR}")
     target_compile_definitions(gta6master_menu_search_test PRIVATE IMGUI_ENABLE_TEST_ENGINE)
     add_test(NAME menu_search_indexes_and_finds_widgets COMMAND gta6master_menu_search_test)
-    add_executable(gta6master_updater_test tests/updater.cpp src/updater.cpp)
-    target_include_directories(gta6master_updater_test PRIVATE src)
-    target_link_libraries(gta6master_updater_test PRIVATE winhttp bcrypt)
-    add_test(NAME updater_parses_releases_and_installs COMMAND gta6master_updater_test)
-    add_executable(gta6master_mods_copy_test tests/mods_copy.cpp src/mods_copy.cpp)
-    target_include_directories(gta6master_mods_copy_test PRIVATE src)
-    add_test(NAME mods_copy_follows_the_mod_state COMMAND gta6master_mods_copy_test)
+    add_executable(gta6master_carried_test tests/carried.cpp)
+    target_include_directories(gta6master_carried_test PRIVATE src)
+    add_test(NAME carried_latches_survive COMMAND gta6master_carried_test)
+    add_executable(gta6master_build_select_test tests/build_select.cpp)
+    target_include_directories(gta6master_build_select_test PRIVATE src)
+    add_test(NAME build_select_logic COMMAND gta6master_build_select_test)
+    add_executable(gta6master_build_list_test tests/build_list.cpp)
+    target_include_directories(gta6master_build_list_test PRIVATE src)
+    add_test(NAME build_list_logic COMMAND gta6master_build_list_test)
     add_executable(gta6master_hotkeys_test tests/hotkeys.cpp src/hotkeys.cpp)
     target_include_directories(gta6master_hotkeys_test PRIVATE src)
     add_test(NAME hotkeys_resolve_and_assign COMMAND gta6master_hotkeys_test)
@@ -233,18 +202,13 @@ if(BUILD_TESTING)
     add_test(NAME load_menu_and_unload
         COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke.ps1"
-            "$<TARGET_FILE:gta6master_cli>" "$<TARGET_FILE:victory-gta6master-test-host>")
+            "$<TARGET_FILE:gta6master_loader>" "$<TARGET_FILE:gta6master_module>"
+            "$<TARGET_FILE:victory-gta6master-test-host>")
     set_tests_properties(load_menu_and_unload PROPERTIES TIMEOUT 80)
-    add_test(NAME gui_loader_attach_and_detach
+    add_test(NAME loader_starts_and_reloads
         COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/gui_smoke.ps1"
-            "$<TARGET_FILE:gta6master_app>" "$<TARGET_FILE:gta6master_cli>"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/loader_smoke.ps1"
+            "$<TARGET_FILE:gta6master_loader>" "$<TARGET_FILE:gta6master_module>"
             "$<TARGET_FILE:victory-gta6master-test-host>")
-    set_tests_properties(gui_loader_attach_and_detach PROPERTIES TIMEOUT 100)
-    add_test(NAME mods_folder_starts_without_loader
-        COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/mod_smoke.ps1"
-            "$<TARGET_FILE:gta6master_module>" "$<TARGET_FILE:gta6master_cli>"
-            "$<TARGET_FILE:victory-gta6master-test-host>")
-    set_tests_properties(mods_folder_starts_without_loader PROPERTIES TIMEOUT 100)
+    set_tests_properties(loader_starts_and_reloads PROPERTIES TIMEOUT 100)
 endif()

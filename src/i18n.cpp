@@ -419,8 +419,26 @@ const wchar_t* wide(Language language, Text key) noexcept {
     return lookup(language, key).wide;
 }
 
-const wchar_t* native_name(Language language) noexcept {
-    return info(language).name;
+const char* native_name_utf8(Language language) noexcept {
+    try {
+        static const auto names = [] {
+            std::array<std::string, language_count> result;
+            for (std::size_t i = 0; i < language_count; ++i) {
+                const wchar_t* name = languages[i].name;
+                const int size = WideCharToMultiByte(CP_UTF8, 0, name, -1, nullptr, 0, nullptr, nullptr);
+                if (size <= 1) continue;
+                std::string text(static_cast<std::size_t>(size), '\0');
+                WideCharToMultiByte(CP_UTF8, 0, name, -1, text.data(), size, nullptr, nullptr);
+                text.pop_back();
+                result[i] = languages[i].language == Language::Arabic ? arabic_for_imgui(text) : std::move(text);
+            }
+            return result;
+        }();
+        const auto index = static_cast<std::size_t>(language);
+        return names[index < names.size() ? index : 0].c_str();
+    } catch (...) {
+        return "";
+    }
 }
 
 Preference load_preference() noexcept {

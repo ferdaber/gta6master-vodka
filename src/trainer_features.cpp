@@ -2,6 +2,7 @@
 
 #include "fault_guard.hpp"
 #include "builtin_cheats.hpp"
+#include "carried.hpp"
 #include "game_features.hpp"
 #include "logger.hpp"
 #include "game_memory.hpp"
@@ -94,9 +95,6 @@ struct PedSpawnWork {
 } ped_spawn_work;
 std::vector<Ped> spawned_peds;
 std::atomic<bool> ped_spawn_pending_state{};
-// Set when CREATE_PED faulted inside the game. The handler stopped part-way, so the Ped pool or
-// model state may be inconsistent; further creation attempts stay blocked for this session.
-std::atomic<bool> ped_spawn_faulted_state{};
 std::atomic<std::size_t> spawned_ped_count_state{};
 constexpr std::size_t max_spawned_peds = 8;
 std::atomic<HWND> menu_window{};
@@ -557,7 +555,7 @@ FrameResult in_story_frame(const char* what, Body& body) {
     const auto result = script_call::invoke_scope(selection.context, what, body);
     if (result == script_call::Result::Ok) return FrameResult::Ok;
     if (result == script_call::Result::BodyFaulted) {
-        ped_spawn_faulted_state.store(true, std::memory_order_release);
+        carried::set(Carried::PersonSpawnFaulted);
         gta6master_log::write(std::string(what) + " faulted inside the game (native hash CREATE_PED=0xC3A8018F37C83A00 "
             "DELETE_ENTITY=0x18DF83E9A16B15F6, see the scope line above for stage and code). Person spawning "
             "is blocked until the game restarts.");
@@ -579,7 +577,7 @@ FrameResult delete_in_frame(const std::vector<Ped>& peds, const char* what) {
 }
 Text begin_ped_spawn(std::uint64_t model, Ped ped) {
     if (!kPedSpawnEnabled) return Text::PedSpawnOff;
-    if (ped_spawn_faulted_state.load(std::memory_order_acquire)) return Text::PedSpawnFaulted;
+    if (carried::get(Carried::PersonSpawnFaulted)) return Text::PedSpawnFaulted;
     if (ped_spawn_pending_state.load(std::memory_order_acquire) || ped_spawn_work.active)
         return Text::PedSpawnBusy;
     spawned_peds.erase(std::remove_if(spawned_peds.begin(), spawned_peds.end(),
@@ -665,11 +663,10 @@ void ped_spawn_tick() {
         return;
     }
     if (created == FrameResult::Faulted) {
-        ped_spawn_faulted_state.store(true, std::memory_order_release);
         ped_spawn_work = {};
         ped_spawn_pending_state.store(false, std::memory_order_release);
         gta6master_log::write("CREATE_PED faulted inside the game. The model was not released, "
-            "and person spawning is blocked until the trainer is injected into a restarted game.");
+            "and person spawning is blocked until the game is restarted.");
         game_features::report_status(Text::PedSpawnFaulted);
         return;
     }
@@ -1019,7 +1016,7 @@ bool ped_spawn_available() noexcept {
         model_loaded, model_release, create_ped, delete_entity, is_entity_a_ped});
 }
 bool ped_spawn_blocked() noexcept {
-    return ped_spawn_faulted_state.load(std::memory_order_acquire);
+    return carried::get(Carried::PersonSpawnFaulted);
 }
 bool ped_spawn_pending() noexcept {
     return ped_spawn_pending_state.load(std::memory_order_acquire);

@@ -1,5 +1,6 @@
 #include "script_call.hpp"
 
+#include "carried.hpp"
 #include "fault_guard.hpp"
 #include "logger.hpp"
 #include "native_invoker.hpp"
@@ -56,6 +57,11 @@ std::atomic<std::uintptr_t> g_unlock{};
 std::atomic<bool> g_available{};
 std::atomic<bool> g_suspect{};
 std::atomic<bool> g_logged_first{};
+
+void latch_suspect() noexcept {
+    g_suspect.store(true, std::memory_order_release);
+    carried::set(Carried::ScriptCallSuspect);
+}
 
 std::uintptr_t find_unique(std::span<const std::uint8_t> text, std::uintptr_t text_start, const char* text_pattern,
                            const char* name) noexcept {
@@ -124,7 +130,9 @@ void prepare(std::uintptr_t text_start, std::uintptr_t text_end) noexcept {
 }
 
 bool available() noexcept { return g_available.load(std::memory_order_acquire); }
-bool suspect() noexcept { return g_suspect.load(std::memory_order_acquire); }
+bool suspect() noexcept {
+    return g_suspect.load(std::memory_order_acquire) || carried::get(Carried::ScriptCallSuspect);
+}
 bool usable() noexcept { return available() && !suspect(); }
 
 Result invoke(std::uintptr_t context, const Request& request, const char* caller) noexcept {
@@ -167,7 +175,7 @@ Result invoke(std::uintptr_t context, const Request& request, const char* caller
         out.cleanup_verified ? "yes" : "no", out.refusal ? ": " : "", out.refusal ? out.refusal : "",
         out.latch ? "; exit was not called where the call failed; disabling script_call for this session." : ".");
     gta6master_log::write(message);
-    if (out.latch) g_suspect.store(true, std::memory_order_release);
+    if (out.latch) latch_suspect();
     return out.result;
 }
 
@@ -213,7 +221,7 @@ Result invoke_scope(const core::ScopeRequest& request, const char* caller) noexc
         out.unlocks, out.cleanup_verified ? "yes" : "no",
         latch ? "; disabling script_call for this session." : ".");
     gta6master_log::write(message);
-    if (latch) g_suspect.store(true, std::memory_order_release);
+    if (latch) latch_suspect();
     return out.result;
 }
 
