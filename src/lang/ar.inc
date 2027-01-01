@@ -929,3 +929,7 @@ TRANSLATION(SaveDuringMissionsHint, "يعيد تفعيل الحفظ في قائ�
 TRANSLATION(SaveDuringMissionsHelp, "استخدم خانة حفظ جديدة: تحميل حفظ تم أثناء مهمة يعيدك إلى ما قبل بدء تلك المهمة.")
 TRANSLATION(BetterScooterDelivery, "توصيل Scooter Bros محسّن")
 TRANSLATION(BetterScooterDeliveryHint, "يمكن أن تظهر السيارات المُوصَّلة أمام الكاميرا، دون تحريك الكاميرا، ويُعدّ المكان على الطريق مساويًا لموقف السيارات، لذا يفوز الأقرب عادةً. لا يُحفظ أي شيء.")
+TRANSLATION(BretPickupCooldown, "بدون تهدئة لاستلام Bret")
+TRANSLATION(BretPickupCooldownHint, "يدفع Bret بعد ثوانٍ قليلة من التقاط الصورة، دون أن تضطر إلى الابتعاد، وتختفي جثة الحيوان. إذا أجرى محادثة معك، فسيدفع عند انتهائها. يمكنك بعد ذلك تصوير حيوان كبير آخر على الفور. ينهي هذا أيضًا فترة تهدئة جارية بالفعل.")
+TRANSLATION(BretPickupLucia, "استلام Bret مع Lucia")
+TRANSLATION(BretPickupLuciaHint, "يمكن لـ Lucia تصوير الحيوانات الكبيرة ليستلمها Bret، بعد أن تفتح القصة خدمة الاستلام لديه. يذهب المال إلى الشخصية التي تلعب بها عندما يدفع. ما زال البيع في متجر Bret يتطلب Jason.")

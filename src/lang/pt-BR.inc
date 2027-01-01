@@ -931,3 +931,7 @@ TRANSLATION(SaveDuringMissionsHint, "Reativa o salvamento no menu de pausa duran
 TRANSLATION(SaveDuringMissionsHelp, "Use um novo espaço: carregar um save feito durante uma missão leva você de volta para antes do início dessa missão.")
 TRANSLATION(BetterScooterDelivery, "Entrega melhorada do Scooter Bros")
 TRANSLATION(BetterScooterDeliveryHint, "Os carros entregues podem aparecer à vista da câmera, sem o movimento de câmera, e um local na rua vale tanto quanto uma vaga de estacionamento, então o mais próximo geralmente ganha. Nada é salvo.")
+TRANSLATION(BretPickupCooldown, "Sem recarga nas coletas do Bret")
+TRANSLATION(BretPickupCooldownHint, "O Bret paga alguns segundos depois da foto, sem que você precise se afastar, e a carcaça desaparece. Se ele tiver uma conversa com você, paga quando ela terminar. Depois, você já pode fotografar outro animal grande. Isso também encerra uma recarga que já esteja em andamento.")
+TRANSLATION(BretPickupLucia, "Coletas do Bret com a Lucia")
+TRANSLATION(BretPickupLuciaHint, "A Lucia pode fotografar animais grandes para o Bret buscar, depois que a história desbloquear as coletas dele. O dinheiro vai para quem você estiver jogando quando ele pagar. Para vender na loja do Bret, ainda é preciso usar o Jason.")

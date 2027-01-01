@@ -5,8 +5,9 @@
 
 // Finds a live script object on the script VM's GC heap by its type: the object header's low 56 bits
 // are its TypeRecord*, whose +0x10 is the 64-bit type hash and whose +0x50 is the owning Program*
-// (program hash at +0x10). The heaps are P_OLD_SPACE (16 MB) and P_YOUNG_SPACE (2 MB), found once
-// through the same .text pattern fitness_features and cheat_features use.
+// (program hash at +0x10). The heaps are P_OLD_SPACE and P_YOUNG_SPACE, found once through the same
+// .text pattern fitness_features and cheat_features use. Both can name the same memory, which is then
+// read once.
 //
 // The GC can move objects between frames, so callers keep the object only as a hint: check it with
 // still_there() before each use, and scan again when it fails. A scan allocates and calls
@@ -22,7 +23,7 @@ inline constexpr std::uintptr_t kFieldBase = 8;  // VM field +N is at object + 8
 struct Type {
     std::uint64_t type_hash{};
     std::uint32_t program_hash{};
-    std::uintptr_t program{};  // when set, only types this Program owns
+    std::uintptr_t program{};  // when set, only types this Program owns; also makes the scan much faster
 };
 
 struct Found {

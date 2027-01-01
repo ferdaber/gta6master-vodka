@@ -17,6 +17,8 @@
 #include "../../src/mission_save.hpp"
 #include "../../src/scooter_bros.hpp"
 #include "../../src/scooter_delivery.hpp"
+#include "../../src/bret_pickup.hpp"
+#include "../../src/bret_lucia.hpp"
 #include "../../src/tool_unlocks.hpp"
 #include "../../src/pns_unlocks.hpp"
 #include "../../src/trainer_features.hpp"
@@ -106,6 +108,16 @@ namespace shim_scooter_delivery {
 using namespace ::scooter_delivery;
 inline bool available() noexcept { return ui_preview::game_ready(); }
 } // namespace shim_scooter_delivery
+
+namespace shim_bret_pickup {
+using namespace ::bret_pickup;
+inline bool available() noexcept { return ui_preview::game_ready(); }
+} // namespace shim_bret_pickup
+
+namespace shim_bret_lucia {
+using namespace ::bret_lucia;
+inline bool available() noexcept { return ui_preview::game_ready(); }
+} // namespace shim_bret_lucia
 
 namespace shim_mission_save {
 using namespace ::mission_save;

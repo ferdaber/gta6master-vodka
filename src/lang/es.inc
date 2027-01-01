@@ -929,3 +929,7 @@ TRANSLATION(SaveDuringMissionsHint, "Vuelve a activar el guardado en el menú de
 TRANSLATION(SaveDuringMissionsHelp, "Usa una ranura nueva: al cargar una partida guardada durante una misión, vuelves al punto anterior al inicio de esa misión.")
 TRANSLATION(BetterScooterDelivery, "Mejor entrega de Scooter Bros")
 TRANSLATION(BetterScooterDeliveryHint, "Los coches entregados pueden aparecer a la vista de la cámara, sin el barrido de cámara, y un sitio en la calzada cuenta tanto como una plaza de aparcamiento, así que suele ganar el más cercano. No se guarda nada.")
+TRANSLATION(BretPickupCooldown, "Recogidas de Bret sin enfriamiento")
+TRANSLATION(BretPickupCooldownHint, "Bret paga unos segundos después de la foto, sin que tengas que alejarte, y el cadáver desaparece. Si mantiene una conversación contigo, paga cuando termina. Después puedes fotografiar otro animal grande de inmediato. Esto también termina un enfriamiento que ya esté en curso.")
+TRANSLATION(BretPickupLucia, "Recogidas de Bret con Lucia")
+TRANSLATION(BretPickupLuciaHint, "Lucia puede fotografiar animales grandes para que Bret los recoja, una vez que la historia haya desbloqueado sus recogidas. El dinero es para el personaje con el que juegues cuando pague. Para vender en la tienda de Bret sigue haciendo falta Jason.")

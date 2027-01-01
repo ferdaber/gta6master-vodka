@@ -929,3 +929,7 @@ TRANSLATION(SaveDuringMissionsHint, "Riattiva il salvataggio nel menu di pausa m
 TRANSLATION(SaveDuringMissionsHelp, "Usa un nuovo slot: caricando un salvataggio fatto durante una missione torni a prima dell'inizio di quella missione.")
 TRANSLATION(BetterScooterDelivery, "Consegna Scooter Bros migliorata")
 TRANSLATION(BetterScooterDeliveryHint, "Le auto consegnate possono apparire nell'inquadratura, senza la panoramica della telecamera, e un posto sulla strada vale quanto un posto auto, quindi di solito vince il più vicino. Non viene salvato nulla.")
+TRANSLATION(BretPickupCooldown, "Nessun tempo di recupero per i ritiri di Bret")
+TRANSLATION(BretPickupCooldownHint, "Bret paga pochi secondi dopo la foto, senza che tu debba allontanarti, e la carcassa scompare. Se ha una conversazione con te, paga quando finisce. Puoi poi fotografare subito un altro animale di grossa taglia. Questo termina anche un tempo di recupero già in corso.")
+TRANSLATION(BretPickupLucia, "Ritiri di Bret con Lucia")
+TRANSLATION(BretPickupLuciaHint, "Lucia può fotografare animali di grossa taglia da far ritirare a Bret, una volta che la storia ha sbloccato i suoi ritiri. I soldi vanno al personaggio che stai usando quando paga. Per vendere nel negozio di Bret serve ancora Jason.")

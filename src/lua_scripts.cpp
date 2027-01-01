@@ -11,6 +11,8 @@
 #include "ride_skip.hpp"
 #include "scooter_bros.hpp"
 #include "scooter_delivery.hpp"
+#include "bret_pickup.hpp"
+#include "bret_lucia.hpp"
 #include "saved_locations.hpp"
 #include "trainer_features.hpp"
 #include "ui_style.hpp"
@@ -1219,6 +1221,8 @@ constexpr TrainerOption kTrainerOptions[]{
     {"scooter_bros_credits", scooter_bros::available, scooter_bros::enabled, scooter_bros::set_enabled},
     {"better_scooter_delivery", scooter_delivery::available, scooter_delivery::enabled,
         scooter_delivery::set_enabled},
+    {"no_bret_pickup_cooldown", bret_pickup::available, bret_pickup::enabled, bret_pickup::set_enabled},
+    {"bret_pickups_as_lucia", bret_lucia::available, bret_lucia::enabled, bret_lucia::set_enabled},
     {"save_during_missions", mission_save::available, mission_save::enabled, mission_save::set_enabled},
     {"lock_lucia_profile", player_progress::criminal_record_available, [] { return player_progress::criminal_lock_enabled(0); },
         [](bool value) { return player_progress::set_criminal_lock(0, value); }},

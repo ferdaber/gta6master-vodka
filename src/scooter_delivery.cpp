@@ -1,6 +1,5 @@
 #include "scooter_delivery.hpp"
 
-#include "carried.hpp"
 #include "game_memory.hpp"
 #include "logger.hpp"
 #include "native_invoker.hpp"
@@ -8,6 +7,7 @@
 #include "script_call.hpp"
 #include "script_context.hpp"
 #include "script_heap.hpp"
+#include "script_patcher.hpp"
 #include "script_statics.hpp"
 
 #include <Windows.h>
@@ -21,10 +21,9 @@
 namespace scooter_delivery {
 namespace {
 
-using script_code::CodeByteWrite;
+using script_patch::hex;
 
 constexpr ULONGLONG kPollMs = 250;
-constexpr ULONGLONG kWriteRetryMs = 2000;
 constexpr ULONGLONG kContextCheckMs = 2000;
 
 std::atomic<bool> g_enabled{};
@@ -39,161 +38,12 @@ std::uint32_t g_context_id{};
 ULONGLONG g_last_context_check{};
 scan_backoff::State g_scan;
 ULONGLONG g_last_poll{};
-ULONGLONG g_next_write{};
-Tracked g_tracked;
-std::string g_last_problem;         // to log each change once
+script_patch::Patcher<Patches> g_patcher{"Scooter delivery", Carried::ScooterCodeWritesOff};
 Delivery g_last_delivery;
 SearchWatch g_search;
 OrderWatch g_order;
 
-void note(const std::string& line) { gta6master_log::write("Scooter delivery: " + line); }
-
-void problem(const std::string& text) {
-    if (text == g_last_problem) return;
-    if (!text.empty()) note(text);
-    g_last_problem = text;
-}
-
-std::string hex(std::uintptr_t value) {
-    char text[24];
-    std::snprintf(text, sizeof(text), "0x%llX", static_cast<unsigned long long>(value));
-    return text;
-}
-
-// False after a failed protection restore.
-bool code_writes_allowed() noexcept { return !carried::get(Carried::ScooterCodeWritesOff); }
-
-// Plain guarded reads, no allocation: also used inside the VM lock.
-Look read_look(std::uintptr_t program) noexcept {
-    Look look;
-    std::uint64_t base = 0;
-    look.header_read = program >= 0x10000 &&
-        game_memory::read(program + script_context::kProgramHashOffset, look.program_hash) &&
-        game_memory::read(program + script_code::kProgramCodeOffset, base) &&
-        game_memory::read(program + script_code::kProgramCodeSizeOffset, look.code_size);
-    look.code_base = static_cast<std::uintptr_t>(base);
-    // Only read inside the program's own code.
-    if (!look.header_read || look.program_hash != kProgramHash || look.code_size != kCodeSize) return look;
-    look.windows_read = true;
-    for (std::size_t i = 0; i < kSiteCount && look.windows_read; ++i)
-        look.windows_read = game_memory::read(look.code_base + kSites[i].window_offset, look.windows[i].data(),
-                                              kSites[i].window_size);
-    return look;
-}
-
-// One locked round: looks again inside the lock, plans, writes and reads back.
-struct Round {
-    std::uintptr_t program{};
-    bool want_patched{};
-    bool ran{};
-    Look before{}, after{};
-    Plan plan{};
-    WriteOutcome outcome{};
-    std::array<CodeByteWrite, kSiteCount> code{}, rollback{};
-    std::array<bool, kSiteCount> attempted{};
-    [[nodiscard]] bool wrote() const noexcept {
-        for (const bool a : attempted)
-            if (a) return true;
-        return false;
-    }
-    bool protection_ok{true};
-};
-
-script_call::Result run_round(Round& r) noexcept {
-    auto body = [&r]() noexcept -> bool {
-        r.ran = true;
-        r.before = read_look(r.program);
-        r.plan = plan_round(r.before, r.want_patched, code_writes_allowed());
-        r.outcome = run_writes(r.plan, r.want_patched, [&r](std::size_t i, bool patched) noexcept {
-            const auto& site = kSites[i];
-            const auto& from = patched ? site.original : site.patched;
-            const auto& to = patched ? site.patched : site.original;
-            const bool undo = r.attempted[i];
-            r.attempted[i] = true;
-            auto& w = undo ? r.rollback[i] : r.code[i];
-            w = script_code::write_code(r.before.code_base + site.patch_offset, from.data(), to.data(), site.patch_size);
-            if (w.changed && !w.restored) r.protection_ok = false;
-            return w.wrote;
-        }, [&r]() noexcept { return !r.protection_ok; });
-        r.after = read_look(r.program);
-        return true;
-    };
-    return script_call::invoke_scope("Scooter delivery", body);
-}
-
-std::string site_name(SiteState state) {
-    return state == SiteState::Original ? "original" : state == SiteState::Patched ? "patched" : "unexpected";
-}
-
-std::string patch_bytes(const Look& look, std::size_t i) {
-    if (!look.windows_read) return "unread";
-    std::string text;
-    for (std::size_t n = 0; n < kSites[i].patch_size; ++n) {
-        char byte[4];
-        std::snprintf(byte, sizeof(byte), n ? " %02X" : "%02X", look.windows[i][patch_index(kSites[i]) + n]);
-        text += byte;
-    }
-    return text;
-}
-
-std::string round_text(const Round& r, script_call::Result result) {
-    std::string text = "program " + hex(r.program) + " code " + hex(r.before.code_base);
-    for (std::size_t i = 0; i < kSiteCount; ++i) {
-        text += std::string(", ") + kSites[i].name + " at " +
-            hex(r.before.code_base ? r.before.code_base + kSites[i].patch_offset : 0) + " " + patch_bytes(r.before, i) +
-            " -> " + patch_bytes(r.after, i);
-        if (r.attempted[i] && r.code[i].failure) text += std::string(" (write failed: ") + r.code[i].failure + ")";
-        if (r.outcome.rolled_back[i]) text += " (put back)";
-        for (const auto* w : {&r.code[i], &r.rollback[i]})
-            if (w->changed && !w->restored)
-                text += std::string(" (page protection NOT restored, now ") + script_code::protect_name(w->protect_after) + ")";
-    }
-    if (r.plan.refusal != Refusal::None) text += std::string(", refused: ") + describe(r.plan.refusal);
-    return text + ", result=" + script_call::describe(result);
-}
-
-// Why nothing can be written to the program `look` was read from, with what each site holds.
-std::string refusal_text(const Look& look, const Plan& plan) {
-    std::string text = std::string("refused, nothing written: ") + describe(plan.refusal);
-    if (plan.refusal == Refusal::WrongSize) text += " (" + hex(look.code_size) + ")";
-    if (look.windows_read)
-        for (std::size_t i = 0; i < kSiteCount; ++i)
-            text += std::string("; ") + kSites[i].name + " " + site_name(classify_site(kSites[i], look.windows[i])) +
-                ", bytes " + patch_bytes(look, i);
-    return text + ".";
-}
-
-// Runs a round when the script thread may write and the last attempt is long enough ago. Returns
-// true when a read-back confirms the wanted state.
-bool write_round(std::uintptr_t program, bool want_patched, ULONGLONG now) {
-    if (!script_call::usable()) {
-        problem("cannot write: script_call is unavailable or latched off.");
-        return false;
-    }
-    if (!code_writes_allowed()) {
-        problem(std::string("cannot write: ") + describe(Refusal::CodeWritesOff) + ".");
-        return false;
-    }
-    if (now < g_next_write) return false;
-    Round r;
-    r.program = program;
-    r.want_patched = want_patched;
-    const auto result = run_round(r);
-    if (!r.protection_ok) carried::set(Carried::ScooterCodeWritesOff);
-    // Whatever was written may still be there, also after a failure: remember where.
-    if (r.wrote()) g_tracked = {r.program, r.before.code_base};
-    const bool done = result == script_call::Result::Ok && r.ran && !r.outcome.failed && r.protection_ok &&
-        confirmed(r.after, want_patched);
-    if (done) {
-        g_next_write = 0;
-        g_last_problem.clear();
-        note((want_patched ? "patched: " : "restored: ") + round_text(r, result) + ".");
-    } else {
-        g_next_write = now + kWriteRetryMs;
-        problem((want_patched ? "patching failed: " : "restoring failed: ") + round_text(r, result) + ".");
-    }
-    return done;
-}
+void note(const std::string& line) { g_patcher.note(line); }
 
 // The delivery program the story context runs or imports (program 0: none). Only the program is
 // used, so a statics size that locate() cannot work out does not matter.
@@ -203,28 +53,8 @@ script_statics::Location running_program() noexcept {
     return script_statics::locate(game_memory::Reader{}, selection.context, kProgramHash);
 }
 
-// Off: puts the original bytes back into the tracked program, from its cached address alone.
 void restore(ULONGLONG now) {
-    const auto look = read_look(g_tracked.program);
-    const bool running = look.header_read || running_program().program == g_tracked.program;
-    switch (cleanup_step(g_tracked, look, running)) {
-    case Cleanup::Done:
-        note(look.program_hash == kProgramHash && look.code_base == g_tracked.code_base
-                 ? "restored: all sites hold the original bytes."
-                 : "the patched program is gone (scripts reloaded); nothing to restore.");
-        break;
-    case Cleanup::Write:
-        if (!write_round(g_tracked.program, false, now)) return;
-        break;
-    case Cleanup::Wait: {
-        const auto plan = plan_round(look, false, true);
-        problem("cannot restore yet, trying again later: " + refusal_text(look, plan));
-        return;
-    }
-    }
-    g_tracked = {};
-    g_next_write = 0;
-    g_last_problem.clear();
+    g_patcher.restore(now, [](std::uintptr_t program) { return running_program().program == program; });
 }
 
 bool context_changed(ULONGLONG now) {
@@ -374,29 +204,8 @@ void watch_service() {
 }
 
 void poll(ULONGLONG now) {
-    if (!locate(now)) {
-        problem("waiting: the Scooter Bros service is not on the script heap (not in story mode yet?).");
-        return;
-    }
-    const auto look = read_look(g_service.program);
-    const auto plan = plan_round(look, true, code_writes_allowed());
-    if (plan.refusal != Refusal::None) {
-        problem(refusal_text(look, plan));
-    } else if (plan.writes()) {
-        if (g_tracked.program && !same_code(g_tracked, g_service.program, look)) {
-            note("the script was reloaded; patching it again.");
-            g_tracked = {};
-            g_next_write = 0;
-        }
-        write_round(g_service.program, true, now);
-    } else {
-        if (!same_code(g_tracked, g_service.program, look)) {
-            // Left by an earlier session of the trainer: ours to restore on off.
-            g_tracked = {g_service.program, look.code_base};
-            note("patched: all sites already held the patched bytes.");
-        }
-        g_last_problem.clear();
-    }
+    if (locate(now)) g_patcher.apply(g_service.program, now);
+    else g_patcher.problem("waiting: the Scooter Bros service is not on the script heap (not in story mode yet?).");
 }
 
 void forget_service() noexcept {
@@ -425,10 +234,10 @@ bool set_enabled(bool value) noexcept {
 void tick() {
     if (g_stopping.load(std::memory_order_acquire)) return;
     const bool on = enabled();
-    if (!on && !g_tracked.program) {
+    if (!on && !g_patcher.holds_patch()) {
         if (g_last_poll) {
             forget_service();
-            g_last_problem.clear();
+            g_patcher.forget();
             g_last_poll = 0;
         }
         return;
@@ -436,7 +245,7 @@ void tick() {
     const auto now = GetTickCount64();
     if (g_rescan.exchange(false, std::memory_order_acq_rel)) {
         forget_service();
-        g_next_write = 0;
+        g_patcher.retry_now();
     }
     if (!g_last_poll || now - g_last_poll >= kPollMs) {
         g_last_poll = now;
@@ -449,17 +258,16 @@ void tick() {
 void shutdown() noexcept {
     g_stopping.store(true, std::memory_order_release);
     g_enabled.store(false, std::memory_order_release);
-    if (g_tracked.program) {
+    if (g_patcher.holds_patch()) {
         try {
-            g_next_write = 0;
-            g_last_problem.clear();
+            g_patcher.retry_now();
             restore(GetTickCount64());
-            if (g_tracked.program)
+            if (g_patcher.holds_patch())
                 note("WARNING: not restored at close; the patches stay until the game reloads its scripts.");
         } catch (...) {
         }
     }
-    g_tracked = {};
+    g_patcher.forget();
     forget_service();
 }
 

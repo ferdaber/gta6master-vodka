@@ -73,7 +73,7 @@ target_link_libraries(gta6master_i18n PRIVATE advapi32)
 
 add_library(gta6master_module SHARED src/app.cpp src/native_invoker.cpp src/game_features.cpp src/logger.cpp src/lua_scripts.cpp
     src/process_memory.cpp src/saved_locations.cpp src/world_features.cpp src/trainer_features.cpp src/player_progress.cpp
-    src/vehicle_spawn.cpp src/vehicle_paint.cpp src/fitness_features.cpp src/cheat_features.cpp src/builtin_cheats.cpp src/ride_skip.cpp src/scooter_bros.cpp src/scooter_delivery.cpp src/mission_save.cpp src/tool_unlocks.cpp src/pns_unlocks.cpp src/loadout_anywhere.cpp src/script_heap.cpp src/script_call.cpp src/script_code.cpp src/game_speed_hook.cpp src/fault_guard.cpp src/host_input.cpp src/pad_filter.cpp
+    src/vehicle_spawn.cpp src/vehicle_paint.cpp src/fitness_features.cpp src/cheat_features.cpp src/builtin_cheats.cpp src/ride_skip.cpp src/scooter_bros.cpp src/scooter_delivery.cpp src/bret_script.cpp src/bret_payment.cpp src/bret_pickup.cpp src/bret_lucia.cpp src/mission_save.cpp src/tool_unlocks.cpp src/pns_unlocks.cpp src/loadout_anywhere.cpp src/script_heap.cpp src/script_call.cpp src/script_code.cpp src/game_speed_hook.cpp src/fault_guard.cpp src/host_input.cpp src/pad_filter.cpp
     src/menu_search.cpp src/hotkeys.cpp
     "${imgui_SOURCE_DIR}/imgui.cpp"
     "${imgui_SOURCE_DIR}/imgui_draw.cpp"
@@ -154,6 +154,18 @@ if(BUILD_TESTING)
     add_executable(gta6master_scooter_delivery_test tests/scooter_delivery.cpp)
     target_include_directories(gta6master_scooter_delivery_test PRIVATE src)
     add_test(NAME scooter_delivery_logic COMMAND gta6master_scooter_delivery_test)
+    add_executable(gta6master_bret_pickup_test tests/bret_pickup.cpp)
+    target_include_directories(gta6master_bret_pickup_test PRIVATE src)
+    add_test(NAME bret_pickup_logic COMMAND gta6master_bret_pickup_test)
+    add_executable(gta6master_script_heap_test tests/script_heap.cpp src/script_heap.cpp src/process_memory.cpp src/fault_guard.cpp)
+    target_include_directories(gta6master_script_heap_test PRIVATE src)
+    add_test(NAME script_heap_search COMMAND gta6master_script_heap_test)
+    add_executable(gta6master_bret_payment_test tests/bret_payment.cpp)
+    target_include_directories(gta6master_bret_payment_test PRIVATE src)
+    add_test(NAME bret_payment_logic COMMAND gta6master_bret_payment_test)
+    add_executable(gta6master_bret_lucia_test tests/bret_lucia.cpp)
+    target_include_directories(gta6master_bret_lucia_test PRIVATE src)
+    add_test(NAME bret_lucia_logic COMMAND gta6master_bret_lucia_test)
     add_executable(gta6master_mission_save_test tests/mission_save.cpp)
     target_include_directories(gta6master_mission_save_test PRIVATE src)
     add_test(NAME mission_save_logic COMMAND gta6master_mission_save_test)
@@ -183,7 +195,7 @@ if(BUILD_TESTING)
     add_executable(gta6master_ui_preview tests/ui/preview.cpp tests/ui/search_hooks.cpp tests/ui/fake_runtime.cpp
         src/game_features.cpp src/logger.cpp src/lua_scripts.cpp src/process_memory.cpp src/saved_locations.cpp
         src/world_features.cpp src/trainer_features.cpp src/player_progress.cpp src/vehicle_spawn.cpp
-        src/vehicle_paint.cpp src/fitness_features.cpp src/cheat_features.cpp src/builtin_cheats.cpp src/ride_skip.cpp src/scooter_bros.cpp src/scooter_delivery.cpp src/mission_save.cpp src/tool_unlocks.cpp src/pns_unlocks.cpp src/loadout_anywhere.cpp src/script_heap.cpp src/script_call.cpp src/script_code.cpp
+        src/vehicle_paint.cpp src/fitness_features.cpp src/cheat_features.cpp src/builtin_cheats.cpp src/ride_skip.cpp src/scooter_bros.cpp src/scooter_delivery.cpp src/bret_script.cpp src/bret_payment.cpp src/bret_pickup.cpp src/bret_lucia.cpp src/mission_save.cpp src/tool_unlocks.cpp src/pns_unlocks.cpp src/loadout_anywhere.cpp src/script_heap.cpp src/script_call.cpp src/script_code.cpp
         src/game_speed_hook.cpp src/fault_guard.cpp src/host_input.cpp src/hotkeys.cpp src/pad_filter.cpp
         "${imgui_SOURCE_DIR}/imgui.cpp"
         "${imgui_SOURCE_DIR}/imgui_draw.cpp"

@@ -86,6 +86,8 @@ inline void set_section(std::string_view label) {
 #define ride_skip shim_ride_skip
 #define scooter_bros shim_scooter_bros
 #define scooter_delivery shim_scooter_delivery
+#define bret_pickup shim_bret_pickup
+#define bret_lucia shim_bret_lucia
 #define mission_save shim_mission_save
 #define player_progress shim_player_progress
 #define tool_unlocks shim_tool_unlocks

@@ -17,6 +17,8 @@
 #include "mission_save.hpp"
 #include "scooter_bros.hpp"
 #include "scooter_delivery.hpp"
+#include "bret_pickup.hpp"
+#include "bret_lucia.hpp"
 #include "tool_unlocks.hpp"
 #include "pns_unlocks.hpp"
 #include "loadout_anywhere_runtime.hpp"
@@ -405,6 +407,8 @@ enum class Option {
     CheatFilter14, CheatFilter15,
     CheatAttackForce, CheatVehicleForce, CheatExplodingBalls, CheatExplodingBottles, AutoSkipJourney, ScooterBrosCredits,
     BetterScooterDelivery,
+    BretPickupCooldown,
+    BretPickupLucia,
     LoadoutAnywhere, LoadoutOutfits,
     LockLuciaProfile, LockJasonProfile, LockRelationship,
     SaveDuringMissions,
@@ -616,6 +620,12 @@ constexpr OptionSpec option_specs[]{
     {Option::BetterScooterDelivery, "better_scooter_delivery", Text::BetterScooterDelivery,
         [] { return scooter_delivery::available(); }, [] { return scooter_delivery::enabled(); },
         [](bool value) { return scooter_delivery::set_enabled(value); }},
+    {Option::BretPickupCooldown, "no_bret_pickup_cooldown", Text::BretPickupCooldown,
+        [] { return bret_pickup::available(); }, [] { return bret_pickup::enabled(); },
+        [](bool value) { return bret_pickup::set_enabled(value); }},
+    {Option::BretPickupLucia, "bret_pickups_as_lucia", Text::BretPickupLucia,
+        [] { return bret_lucia::available(); }, [] { return bret_lucia::enabled(); },
+        [](bool value) { return bret_lucia::set_enabled(value); }},
     // Patches gamemodes bytecode in memory (src/loadout_anywhere.hpp).
     {Option::LoadoutAnywhere, "loadout_anywhere", Text::LoadoutAnywhere,
         [] { return loadout_anywhere::available(); },
@@ -3156,6 +3166,9 @@ private:
             cell(Option::BetterScooterDelivery, Text::BetterScooterDeliveryHint)});
         help(text(Text::ScooterBrosCreditsHelp));
         group_gap();
+        option_grid({cell(Option::BretPickupCooldown, Text::BretPickupCooldownHint),
+            cell(Option::BretPickupLucia, Text::BretPickupLuciaHint)});
+        group_gap();
         ImGui::InputScalar(text(Text::CashAmount), ImGuiDataType_S64, &cash_amount_);
         if (value_button(text(Text::AddCash), player_progress::cash_transactions_available() &&
                 !player_progress::cash_busy() && cash_amount_ > 0 && cash_amount_ <= 10000000, false))
@@ -5274,7 +5287,7 @@ Exit run_menu(HINSTANCE instance, HWND game, HANDLE stop, Session& session,
 void log_carried_latches() {
     static constexpr const char* names[]{"script calls", "person spawning", "Pay 'n' Spray unlocks",
         "code writes of the built-in cheats", "code writes of Scooter delivery", "the Drunk companion list",
-        "BuckMe"};
+        "BuckMe", "No Bret pickup cooldown", "Bret's early payment", "code writes of Bret pickups as Lucia"};
     static_assert(std::size(names) == static_cast<std::size_t>(Carried::Count));
     std::string off;
     for (std::size_t i = 0; i < std::size(names); ++i)

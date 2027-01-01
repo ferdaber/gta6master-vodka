@@ -929,3 +929,7 @@ TRANSLATION(SaveDuringMissionsHint, "Zet opslaan in het pauzemenu weer aan terwi
 TRANSLATION(SaveDuringMissionsHelp, "Gebruik een nieuw opslagslot: als je een save laadt die tijdens een missie is gemaakt, ga je terug naar het moment vóór het begin van die missie.")
 TRANSLATION(BetterScooterDelivery, "Betere Scooter Bros-levering")
 TRANSLATION(BetterScooterDeliveryHint, "Geleverde auto's kunnen in beeld van de camera verschijnen, zonder de camerabeweging, en een plek op de weg telt evenveel als een parkeervak, dus meestal wint de dichtstbijzijnde. Er wordt niets opgeslagen.")
+TRANSLATION(BretPickupCooldown, "Geen afkoeltijd voor Brets ophaaldienst")
+TRANSLATION(BretPickupCooldownHint, "Bret betaalt een paar seconden na de foto, zonder dat je hoeft weg te lopen, en het karkas verdwijnt. Als hij een gesprek met je heeft, betaalt hij zodra dat is afgelopen. Daarna kun je meteen een ander groot dier fotograferen. Dit beëindigt ook een afkoeltijd die al loopt.")
+TRANSLATION(BretPickupLucia, "Brets ophaaldienst met Lucia")
+TRANSLATION(BretPickupLuciaHint, "Lucia kan foto's maken van grote dieren zodat Bret ze ophaalt, zodra het verhaal zijn ophaaldienst heeft ontgrendeld. Het geld gaat naar het personage waarmee je speelt wanneer hij betaalt. Voor verkopen in Brets winkel heb je nog steeds Jason nodig.")

@@ -35,7 +35,7 @@ bool ready() noexcept { return g_ready; }
 std::uintptr_t game_image_base() { return 0; }
 std::size_t handler_count() noexcept { return g_ready ? 6000 : 0; }
 std::wstring status() { return g_ready ? L"Ready" : L"Waiting for the game"; }
-script_context::Selection find_script_context_for_programs(const std::uint32_t*, std::size_t) noexcept { return {}; }
+script_context::Selection find_script_context_for_programs(const std::uint32_t*, std::size_t, bool) noexcept { return {}; }
 std::uintptr_t script_tls_block() noexcept { return 0; }
 bool script_tls_known() noexcept { return false; }
 bool queue(std::function<void()>) { return g_ready; }

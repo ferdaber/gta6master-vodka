@@ -80,6 +80,9 @@ enum class Carried : std::size_t {
     ScooterCodeWritesOff,  // The same for Scooter delivery.
     GroupListFaulted,      // Reading a ped's companions faulted (Drunk): never asked again.
     BankFaulted,           // The game's bank transaction code faulted (BuckMe): no further calls.
+    BretCooldownFaulted,   // A Native of No Bret pickup cooldown faulted: the option stays off.
+    BretPaymentOff,        // Bret's early payment failed halfway: he pays when you walk away.
+    BretCodeWritesOff,     // The same as CheatCodeWritesOff for Bret pickups as Lucia.
     Count,
 };
 static_assert(static_cast<std::size_t>(Carried::Count) <= carried_slots);

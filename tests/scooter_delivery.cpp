@@ -9,6 +9,12 @@
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #expr); return 1; } } while (false)
 
 using namespace scooter_delivery;
+using script_patch::Cleanup;
+using script_patch::Refusal;
+using script_patch::SiteState;
+using script_patch::Tracked;
+using Look = Patches::Look;
+using Plan = Patches::Plan;
 
 namespace {
 
@@ -27,7 +33,7 @@ Look original_look() {
 void set_site(Look& look, std::size_t i, bool patched) {
     const auto& site = kSites[i];
     for (std::size_t n = 0; n < site.patch_size; ++n)
-        look.windows[i][patch_index(site) + n] = patched ? site.patched[n] : site.original[n];
+        look.windows[i][Patches::patch_index(site) + n] = patched ? site.patched[n] : site.original[n];
 }
 
 Look patched_look() {
@@ -85,8 +91,8 @@ struct FakeTask {
 
 bool refuses(const Look& look, Refusal refusal) {
     for (const bool want : {false, true}) {
-        const auto p = plan_round(look, want, true);
-        if (p.refusal != refusal || p.writes() || confirmed(look, want)) return false;
+        const auto p = Patches::plan_round(look, want, true);
+        if (p.refusal != refusal || p.writes() || Patches::confirmed(look, want)) return false;
     }
     return true;
 }
@@ -97,10 +103,10 @@ int main() {
     // 1. Offsets and patches (VM field +N is at object + 8 + N).
     static_assert(kRequestFlags == 0x68 && kSpot == 0x78 && kSpotType == 0x88 && kHeading == 0xEC && kAttempt == 0xF8 &&
                   kSearchCenter == 0x138);
-    static_assert(patch_index(kSites[0]) == 17 && patch_index(kSites[1]) == 20 && patch_index(kSites[2]) == 15 &&
-                  patch_index(kSites[3]) == 17 && patch_index(kSites[4]) == 22 && patch_index(kSites[5]) == 21 &&
-                  patch_index(kSites[6]) == 8);
-    for (const auto& site : kSites) CHECK(classify_site(site, site.window) == SiteState::Original);
+    static_assert(Patches::patch_index(kSites[0]) == 17 && Patches::patch_index(kSites[1]) == 20 && Patches::patch_index(kSites[2]) == 15 &&
+                  Patches::patch_index(kSites[3]) == 17 && Patches::patch_index(kSites[4]) == 22 && Patches::patch_index(kSites[5]) == 21 &&
+                  Patches::patch_index(kSites[6]) == 8);
+    for (const auto& site : kSites) CHECK(Patches::classify_site(site, site.window) == SiteState::Original);
     // Script operands are encoded by position: both weights become the same 1.0f.
     CHECK(kSites[0].patched == kSites[2].patched);
     // The camera pan site changes the branch operand and the code from 0x39602 on. What lies between,
@@ -117,32 +123,32 @@ int main() {
     // 2. All original: switching on writes all, switching off writes nothing.
     {
         const auto look = original_look();
-        const auto on = plan_round(look, true, true);
+        const auto on = Patches::plan_round(look, true, true);
         CHECK(writes_all(on));
-        CHECK(!plan_round(look, false, true).writes() && confirmed(look, false) && !confirmed(look, true));
+        CHECK(!Patches::plan_round(look, false, true).writes() && Patches::confirmed(look, false) && !Patches::confirmed(look, true));
     }
 
     // 3. All patched: the reverse.
     {
         const auto look = patched_look();
-        const auto off = plan_round(look, false, true);
+        const auto off = Patches::plan_round(look, false, true);
         CHECK(writes_all(off));
-        CHECK(!plan_round(look, true, true).writes() && confirmed(look, true) && !confirmed(look, false));
+        CHECK(!Patches::plan_round(look, true, true).writes() && Patches::confirmed(look, true) && !Patches::confirmed(look, false));
     }
 
     // 4. Mixed: only the sites that are not in the wanted state are written.
     for (std::size_t done = 0; done < kSiteCount; ++done) {
         auto look = original_look();
         set_site(look, done, true);
-        const auto on = plan_round(look, true, true);
-        const auto off = plan_round(look, false, true);
+        const auto on = Patches::plan_round(look, true, true);
+        const auto off = Patches::plan_round(look, false, true);
         CHECK(on.refusal == Refusal::None && off.refusal == Refusal::None);
         for (std::size_t i = 0; i < kSiteCount; ++i) CHECK(on.write[i] == (i != done) && off.write[i] == (i == done));
     }
 
     // 5. Any foreign byte, in the patch or around it, refuses the whole round.
     for (std::size_t i = 0; i < kSiteCount; ++i) {
-        const auto at = patch_index(kSites[i]);
+        const auto at = Patches::patch_index(kSites[i]);
         for (std::size_t n = 0; n < kSites[i].window_size; ++n) {
             auto look = original_look();
             look.windows[i][n] ^= 0x01;
@@ -168,9 +174,9 @@ int main() {
 
     // 7. Code writes switched off: nothing is written, but a state already reached still counts.
     {
-        const auto p = plan_round(original_look(), true, false);
+        const auto p = Patches::plan_round(original_look(), true, false);
         CHECK(p.refusal == Refusal::CodeWritesOff && !p.writes());
-        CHECK(plan_round(patched_look(), true, false).refusal == Refusal::None);
+        CHECK(Patches::plan_round(patched_look(), true, false).refusal == Refusal::None);
     }
 
     // 8. Writes and rollback.
@@ -178,14 +184,14 @@ int main() {
         struct Call { std::size_t site; bool patched; };
         const auto run = [](const Plan& plan, bool want, std::size_t fails, std::array<Call, 2 * kSiteCount>& calls, std::size_t& n) {
             n = 0;
-            return run_writes(plan, want, [&](std::size_t i, bool patched) {
+            return Patches::run_writes(plan, want, [&](std::size_t i, bool patched) {
                 calls[n++] = {i, patched};
                 return i != fails || patched != want;
             }, [] { return false; });
         };
         std::array<Call, 2 * kSiteCount> calls{};
         std::size_t n = 0;
-        const auto on = plan_round(original_look(), true, true);
+        const auto on = Patches::plan_round(original_look(), true, true);
         auto out = run(on, true, kSiteCount, calls, n);
         CHECK(!out.failed && n == kSiteCount);
         for (std::size_t i = 0; i < n; ++i) CHECK(calls[i].site == i && calls[i].patched);
@@ -200,49 +206,49 @@ int main() {
         out = run(on, true, 0, calls, n);
         CHECK(out.failed && !out.rolled_back[0] && !out.rolled_back[1] && n == 1);
         // A restore that fails once still restores the other sites.
-        const auto off = plan_round(patched_look(), false, true);
+        const auto off = Patches::plan_round(patched_look(), false, true);
         out = run(off, false, 0, calls, n);
         CHECK(out.failed && n == kSiteCount && calls[n - 1].site == n - 1 && !calls[n - 1].patched && !out.rolled_back[0]);
         // A page protection left unrestored by the first write stops the rest, the rollback included.
         for (const bool want : {true, false}) {
             const auto plan = want ? on : off;
             n = 0;
-            out = run_writes(plan, want, [&](std::size_t i, bool patched) {
+            out = Patches::run_writes(plan, want, [&](std::size_t i, bool patched) {
                 calls[n++] = {i, patched};
                 return true;
             }, [&] { return n > 0; });
             CHECK(out.failed && n == 1 && !out.rolled_back[0]);
         }
         // A refused plan writes nothing.
-        out = run(plan_round(original_look(), true, false), true, kSiteCount, calls, n);
+        out = run(Patches::plan_round(original_look(), true, false), true, kSiteCount, calls, n);
         CHECK(!out.failed && n == 0);
     }
 
     // 9. Off: what is left to clean up in the program we patched.
     {
         const Tracked tracked{kProgram, kCode};
-        CHECK(cleanup_step(Tracked{}, patched_look(), true) == Cleanup::Done);
-        CHECK(cleanup_step(tracked, patched_look(), true) == Cleanup::Write);
-        CHECK(cleanup_step(tracked, original_look(), true) == Cleanup::Done);
+        CHECK(Patches::cleanup_step(Tracked{}, patched_look(), true) == Cleanup::Done);
+        CHECK(Patches::cleanup_step(tracked, patched_look(), true) == Cleanup::Write);
+        CHECK(Patches::cleanup_step(tracked, original_look(), true) == Cleanup::Done);
         auto mixed = original_look(); set_site(mixed, 1, true);
-        CHECK(cleanup_step(tracked, mixed, true) == Cleanup::Write);
+        CHECK(Patches::cleanup_step(tracked, mixed, true) == Cleanup::Write);
         auto foreign = patched_look(); foreign.windows[0][0] ^= 1;
-        CHECK(cleanup_step(tracked, foreign, true) == Cleanup::Wait);
+        CHECK(Patches::cleanup_step(tracked, foreign, true) == Cleanup::Wait);
         // Unreadable: worth waiting for only while the story still runs that program.
-        CHECK(cleanup_step(tracked, Look{}, true) == Cleanup::Wait);
-        CHECK(cleanup_step(tracked, Look{}, false) == Cleanup::Done);
+        CHECK(Patches::cleanup_step(tracked, Look{}, true) == Cleanup::Wait);
+        CHECK(Patches::cleanup_step(tracked, Look{}, false) == Cleanup::Done);
     }
 
     // 10. Program changed: the old patch is gone with it, and the new code needs patching.
     {
         const Tracked tracked{kProgram, kCode};
         auto moved = original_look(); moved.code_base = kCode + 0x1000;
-        CHECK(!same_code(tracked, kProgram, moved) && !same_code(tracked, kProgram + 8, original_look()));
-        CHECK(same_code(tracked, kProgram, patched_look()));
-        CHECK(cleanup_step(tracked, moved, true) == Cleanup::Done);
-        CHECK(plan_round(moved, true, true).writes());
+        CHECK(!Patches::same_code(tracked, kProgram, moved) && !Patches::same_code(tracked, kProgram + 8, original_look()));
+        CHECK(Patches::same_code(tracked, kProgram, patched_look()));
+        CHECK(Patches::cleanup_step(tracked, moved, true) == Cleanup::Done);
+        CHECK(Patches::plan_round(moved, true, true).writes());
         auto other = original_look(); other.program_hash = 0x12345678u; other.windows_read = false;
-        CHECK(cleanup_step(tracked, other, true) == Cleanup::Done);
+        CHECK(Patches::cleanup_step(tracked, other, true) == Cleanup::Done);
     }
 
     // 11. The delivery log: one line per new spot, only for values that make sense.

@@ -665,7 +665,8 @@ public:
 };
 } // namespace
 
-script_context::Selection find_script_context_for_programs(const std::uint32_t* hashes, std::size_t count) noexcept {
+script_context::Selection find_script_context_for_programs(const std::uint32_t* hashes, std::size_t count,
+                                                           bool log_failure) noexcept {
     script_context::Selection none;
     if (!g_ready.load(std::memory_order_acquire) || !g_runtime.thread_hash_count ||
         !g_runtime.thread_hash_table) return none;
@@ -674,13 +675,13 @@ script_context::Selection find_script_context_for_programs(const std::uint32_t* 
     if (!read_integer(reinterpret_cast<std::uintptr_t>(g_runtime.thread_hash_count), &capacity) ||
         !read_pointer(reinterpret_cast<std::uintptr_t>(g_runtime.thread_hash_table), &table) ||
         !capacity || capacity > script_context::kMaxTableEntries || !table) {
-        gta6master_log::write("Script context search: the script table is empty or unreadable.");
+        if (log_failure) gta6master_log::write("Script context search: the script table is empty or unreadable.");
         return none;
     }
     script_context::Stats stats;
     const auto chosen = script_context::select_context(GuardedReader{}, reinterpret_cast<std::uintptr_t>(table),
         capacity, {g_runtime.image_base, kGameImageSize}, hashes, count, stats);
-    if (!chosen.context) {
+    if (!chosen.context && log_failure) {
         char line[256];
         script_context::format_failure(stats, hashes, count, line, sizeof(line));
         gta6master_log::write(line);

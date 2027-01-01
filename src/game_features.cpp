@@ -18,6 +18,8 @@
 #include "ride_skip.hpp"
 #include "scooter_bros.hpp"
 #include "scooter_delivery.hpp"
+#include "bret_pickup.hpp"
+#include "bret_lucia.hpp"
 #include "tool_unlocks.hpp"
 #include "pns_unlocks.hpp"
 #include "loadout_anywhere_runtime.hpp"
@@ -1200,6 +1202,8 @@ void tick() {
     ride_skip::tick();
     scooter_bros::tick();
     scooter_delivery::tick();
+    bret_pickup::tick();
+    bret_lucia::tick();
     mission_save::tick();
     tool_unlocks::tick();
     pns_unlocks::tick();
@@ -1649,6 +1653,8 @@ bool shutdown(unsigned long time_limit_ms) {
         ride_skip::shutdown();
         scooter_bros::shutdown();
         scooter_delivery::shutdown();
+        bret_pickup::shutdown();
+        bret_lucia::shutdown();
         mission_save::shutdown();
         tool_unlocks::shutdown();
         pns_unlocks::shutdown();

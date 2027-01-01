@@ -931,3 +931,7 @@ TRANSLATION(SaveDuringMissionsHint, "Schaltet das Speichern im Pausenmenü wiede
 TRANSLATION(SaveDuringMissionsHelp, "Nutze einen neuen Speicherplatz: Ein Spielstand aus einer Mission bringt dich beim Laden an den Punkt vor Beginn dieser Mission zurück.")
 TRANSLATION(BetterScooterDelivery, "Bessere Scooter-Bros-Lieferung")
 TRANSLATION(BetterScooterDeliveryHint, "Gelieferte Autos können im Blickfeld der Kamera erscheinen, ohne den Kameraschwenk, und ein Platz auf der Straße zählt so viel wie eine Parklücke, sodass meist der nächstgelegene gewinnt. Es wird nichts gespeichert.")
+TRANSLATION(BretPickupCooldown, "Keine Abklingzeit für Brets Abholung")
+TRANSLATION(BretPickupCooldownHint, "Bret zahlt wenige Sekunden nach dem Foto, ohne dass du dich entfernen musst, und der Kadaver verschwindet. Wenn er ein Gespräch mit dir führt, zahlt er, sobald es endet. Danach kannst du sofort ein weiteres großes Tier fotografieren. Das beendet auch eine bereits laufende Abklingzeit.")
+TRANSLATION(BretPickupLucia, "Brets Abholung mit Lucia")
+TRANSLATION(BretPickupLuciaHint, "Lucia kann große Tiere fotografieren, damit Bret sie abholt, sobald die Story seine Abholungen freigeschaltet hat. Das Geld bekommt die Figur, die du spielst, wenn er zahlt. Für den Verkauf in Brets Laden brauchst du weiterhin Jason.")

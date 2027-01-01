@@ -929,3 +929,7 @@ TRANSLATION(SaveDuringMissionsHint, "ミッションやその他のアクティ�
 TRANSLATION(SaveDuringMissionsHelp, "新しいセーブスロットを使ってください。ミッション中のセーブをロードすると、そのミッションの開始前に戻ります。")
 TRANSLATION(BetterScooterDelivery, "Scooter Bros の配達を改善")
 TRANSLATION(BetterScooterDeliveryHint, "配達された車がカメラに映る場所に、カメラ移動の演出なしで現れることがあります。また、道路上の場所は駐車スペースと同等に扱われるため、通常は最も近い場所が選ばれます。何も保存されません。")
+TRANSLATION(BretPickupCooldown, "Bret の引き取りクールダウンなし")
+TRANSLATION(BretPickupCooldownHint, "写真を撮ると、その場を離れなくても数秒後に Bret が代金を支払い、死骸は消えます。Bret との会話が始まった場合は、会話が終わったときに支払われます。その後すぐに、別の大型動物を撮影できます。すでに進行中のクールダウンも終了します。")
+TRANSLATION(BretPickupLucia, "Lucia で Bret の引き取りを利用")
+TRANSLATION(BretPickupLuciaHint, "ストーリーで Bret の引き取りが解除されると、Lucia でも大型動物の写真を撮って Bret に引き取ってもらえます。代金は、Bret が支払う時点で操作しているキャラクターに入ります。Bret の店での売却には引き続き Jason が必要です。")

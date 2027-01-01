@@ -23,6 +23,12 @@ constexpr const char* kGcCheckPattern =
 constexpr std::size_t kScanBudget = 128u * 1024u * 1024u;
 constexpr std::size_t kChunk = 64 * 1024;
 
+// A Program's table of its TypeRecords.
+constexpr std::size_t kProgramTypeCount = 0x28;
+constexpr std::size_t kProgramTypes = 0x30;
+constexpr std::size_t kTypeRecordSize = 0x88;
+constexpr std::uint32_t kMaxTypes = 1u << 20;
+
 std::atomic<std::uintptr_t> g_young_space_global{};
 std::atomic<std::uintptr_t> g_old_space_global{};
 
@@ -76,13 +82,41 @@ bool record_matches(std::uintptr_t record, const Type& type, ReadableRanges& ran
         ranges.read(program + kProgramHash, program_hash) && program_hash == type.program_hash;
 }
 
+// The type's record in its program's table, or 0 when it is not there exactly once. Records of some
+// engine types live in the game image instead.
+std::uintptr_t record_in_table(const Type& type) noexcept {
+    std::uint32_t program_hash{}, count{};
+    std::uintptr_t table{}, owner{};
+    if (!type.program || !game_memory::read(type.program + kProgramHash, program_hash) ||
+        program_hash != type.program_hash || !game_memory::read(type.program + kProgramTypeCount, count) ||
+        count > kMaxTypes || !game_memory::read(type.program + kProgramTypes, table))
+        return 0;
+    table &= static_cast<std::uintptr_t>(kHeaderMask);
+    if ((table & 7u) != 0 || !game_memory::plausible(table, count * kTypeRecordSize)) return 0;
+    std::uintptr_t found{};
+    std::size_t matches{};
+    const bool complete = fault_guard::guarded([&] {
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const auto record = table + i * kTypeRecordSize;
+            if (*reinterpret_cast<const std::uint64_t*>(record + kTypeRecordHash) != type.type_hash) continue;
+            found = record;
+            ++matches;
+        }
+    });
+    return complete && matches == 1 && game_memory::read(found + kTypeRecordProgram, owner) && owner == type.program
+        ? found : 0;
+}
+
+// `scanned` is the allocation the previous space was in. With `out.record` set, only that type's objects count.
 bool scan_space(std::uintptr_t space_global, const Type& type, Accept accept, void* user, std::size_t& budget,
-                std::unordered_set<std::uintptr_t>& rejected, ReadableRanges& ranges, Found& out) {
+                std::unordered_set<std::uintptr_t>& rejected, ReadableRanges& ranges, const void*& scanned, Found& out) {
     std::uintptr_t base{};
     if (!space_global || !game_memory::read(space_global, base) || base < 0x10000) return false;
     MEMORY_BASIC_INFORMATION mbi{};
     if (!VirtualQuery(reinterpret_cast<const void*>(base), &mbi, sizeof(mbi))) return false;
     const void* allocation = mbi.AllocationBase;
+    if (allocation == scanned) return false;
+    scanned = allocation;
 
     std::vector<std::pair<std::uintptr_t, std::size_t>> regions;
     std::uintptr_t heap_min = ~std::uintptr_t{0}, heap_max = 0;
@@ -112,12 +146,12 @@ bool scan_space(std::uintptr_t space_global, const Type& type, Accept accept, vo
                 std::uint64_t word{};
                 std::memcpy(&word, buffer.data() + pos, sizeof(word));
                 const auto record = static_cast<std::uintptr_t>(word & kHeaderMask);
-                // Type records live outside the GC heap; anything inside it is a field, not a header.
-                if (record < 0x10000 || (record & 7u) != 0 || (record >> 47) != 0) continue;
-                if (record >= heap_min && record < heap_max) continue;
                 if (out.record) {
                     if (record != out.record) continue;
                 } else {
+                    // Type records live outside the GC heap; anything inside it is a field, not a header.
+                    if (record < 0x10000 || (record & 7u) != 0 || (record >> 47) != 0) continue;
+                    if (record >= heap_min && record < heap_max) continue;
                     if (rejected.count(record)) continue;
                     std::uintptr_t program{};
                     if (!record_matches(record, type, ranges, program)) {
@@ -171,9 +205,13 @@ bool find_matching(const Type& type, Accept accept, void* user, Found& out) noex
         rejected.reserve(2048);
         ReadableRanges ranges;
         std::size_t budget = kScanBudget;
-        const bool found =
-            scan_space(g_old_space_global.load(std::memory_order_acquire), type, accept, user, budget, rejected, ranges, out) ||
-            scan_space(g_young_space_global.load(std::memory_order_acquire), type, accept, user, budget, rejected, ranges, out);
+        const void* scanned{};
+        out.record = record_in_table(type);
+        if (out.record) out.program = type.program;
+        const auto scan = [&](const std::atomic<std::uintptr_t>& space) {
+            return scan_space(space.load(std::memory_order_acquire), type, accept, user, budget, rejected, ranges, scanned, out);
+        };
+        const bool found = scan(g_old_space_global) || scan(g_young_space_global);
         if (!found) out = {};  // a scan that saw the type but no accepted object leaves no half answer
         return found;
     } catch (...) {

@@ -120,11 +120,13 @@ bool shutdown();
 // Must be called on the game script thread.
 // The context must be (or import) every program in `hashes`; fitness passes gamemodes, the cheats
 // pass the cheat script and gamemodes, which selects the main story context.
+// `log_failure` false is for callers that poll for a script that is often not running.
 [[nodiscard]] script_context::Selection find_script_context_for_programs(const std::uint32_t* hashes,
-                                                                         std::size_t count) noexcept;
+                                                                         std::size_t count,
+                                                                         bool log_failure = true) noexcept;
 [[nodiscard]] inline script_context::Selection find_script_context_for_programs(
-    std::initializer_list<std::uint32_t> hashes) noexcept {
-    return find_script_context_for_programs(hashes.begin(), hashes.size());
+    std::initializer_list<std::uint32_t> hashes, bool log_failure = true) noexcept {
+    return find_script_context_for_programs(hashes.begin(), hashes.size(), log_failure);
 }
 // The game's script TLS block of the calling thread, or 0. It is found through the game's own
 // access site (script_tls.hpp), NOT as gs:[0x58][0]: under the runner the game's block is another
