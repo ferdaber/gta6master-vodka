@@ -7,6 +7,7 @@
 // handler through script_call. This header holds only pure logic and constants so that
 // tests/builtin_cheats.cpp can compile it without the game.
 
+#include "script_code.hpp"
 #include "script_context.hpp"
 
 #include <array>
@@ -645,8 +646,8 @@ constexpr void autostart_slot_filter(const bool* is_slot, bool* keep, std::size_
 // is off, so the game's own Bottles combination works whenever the trainer's Bottles is not on.
 // ---------------------------------------------------------------------------------------------
 inline constexpr std::size_t kManagerBottlesFieldOffset = 8 + 76;  // u32: the ID our Bottles check reads
-inline constexpr std::uintptr_t kProgramCodeOffset = 0xE8;        // program: u64 loaded code base
-inline constexpr std::uintptr_t kProgramCodeSizeOffset = 0xF8;    // program: u32 code size
+using script_code::kProgramCodeOffset;
+using script_code::kProgramCodeSizeOffset;
 inline constexpr std::uint32_t kBottlesCheckOffset = 0x6762Fu;    // `ldthis.i32 +72` in f_0675fb
 inline constexpr std::uint32_t kBottlesPatchOffset = kBottlesCheckOffset + 2;  // its operand byte
 inline constexpr std::uint8_t kBottlesOpcode0 = 0x89;
@@ -722,31 +723,9 @@ enum class PatchStep : std::uint8_t { Keep, Apply, Restore, Refuse };
     return (flags & kManagerSuspendedBit) != 0 || (statics_ok && static_suspended != 0);
 }
 
-// Page protection for the one code byte (Windows PAGE_* and MEM_COMMIT values, so the header does
-// not need <Windows.h>). Writable pages are written directly; read-only ones are made writable for
-// the write and restored right after; anything else is refused.
-inline constexpr std::uint32_t kMemCommit = 0x1000;
-inline constexpr std::uint32_t kPageNoAccess = 0x01, kPageReadOnly = 0x02, kPageReadWrite = 0x04,
-    kPageWriteCopy = 0x08, kPageExecute = 0x10, kPageExecuteRead = 0x20, kPageExecuteReadWrite = 0x40,
-    kPageExecuteWriteCopy = 0x80, kPageGuard = 0x100;
-enum class ProtectPlan : std::uint8_t { Direct, Change, Refuse };
-struct ProtectDecision {
-    ProtectPlan plan{ProtectPlan::Refuse};
-    std::uint32_t temporary{};  // Change: the protection to set for the write
-};
-[[nodiscard]] constexpr ProtectDecision code_protect_plan(std::uint32_t state, std::uint32_t protect) noexcept {
-    if (state != kMemCommit || (protect & kPageGuard) != 0) return {};
-    switch (protect & 0xFFu) {
-    case kPageReadWrite:
-    case kPageWriteCopy:
-    case kPageExecuteReadWrite:
-    case kPageExecuteWriteCopy:
-        return {ProtectPlan::Direct, 0};
-    case kPageReadOnly: return {ProtectPlan::Change, kPageReadWrite};
-    case kPageExecuteRead: return {ProtectPlan::Change, kPageExecuteReadWrite};
-    default: return {};
-    }
-}
+using script_code::ProtectPlan;
+using script_code::ProtectDecision;
+using script_code::code_protect_plan;
 
 enum class StackRefusal : std::uint8_t {
     None,
