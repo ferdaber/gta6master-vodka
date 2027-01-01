@@ -48,7 +48,7 @@ The user often plays while changes are developed, and an older build may still b
 - **Hand over a build as a command.** When a change needs checking in the game, give a single-line `powershell` code block that starts the build, with full absolute paths, so the user can run it from Claude Desktop:
 
   ```powershell
-  Start-Process -FilePath "C:\Users\Ferdy\dev\gta6\wt-<topic>\build\ci\bin\Release\gta6master.exe" -WorkingDirectory "C:\Users\Ferdy\dev\gta6\wt-<topic>\build\ci\bin\Release"
+  Start-Process -FilePath "C:\Users\Ferdy\dev\games\gta6\wt-<topic>\build\ci\bin\Release\gta6master.exe" -WorkingDirectory "C:\Users\Ferdy\dev\games\gta6\wt-<topic>\build\ci\bin\Release"
   ```
 
 ## Build and test
