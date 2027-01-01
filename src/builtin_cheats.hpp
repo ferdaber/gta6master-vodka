@@ -83,7 +83,7 @@ inline constexpr std::array<std::uint32_t, kFilterCount> kFilterHashes{
     0x2314C321u, 0x5546A784u, 0xC6AF96D0u, 0x1FEC494Cu, 0x115AAC29u, 0x8B90A093u, 0x88E59B3Du, 0xFB36FFDEu,
 };
 
-// Display names by postfx index. Proper names: never translated.
+// Display names by postfx index.
 inline constexpr std::array<const char*, kFilterCount> kFilterNames{
     "Golden Hour", "Powdered Sugar", "Pinhole", "Neon Jungle", "Yesteryear", "Cataclysm", "Videotape",
     "Dark Mirror", "Migraine", "Dollhouse", "Bubblegum", "Fast Forward", "Fisheye", "Faded Glory",

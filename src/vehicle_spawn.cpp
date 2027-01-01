@@ -841,13 +841,13 @@ std::size_t preset_count() {
     std::lock_guard lock(runtime_presets_mutex);
     return std::size(presets) + runtime_presets.size() + 1;
 }
-const char* preset_name(std::size_t index, i18n::Language language) {
-    if (index == 0) return i18n::utf8(language, Text::SpawnCurrentModelName);
+const char* preset_name(std::size_t index) {
+    if (index == 0) return i18n::utf8(Text::SpawnCurrentModelName);
     if (index <= std::size(presets)) return presets[index - 1].display_name;
     std::lock_guard lock(runtime_presets_mutex);
     const auto dynamic_index = index - std::size(presets) - 1;
     return dynamic_index < runtime_presets.size() ? runtime_presets[dynamic_index].display_name.c_str() :
-        i18n::utf8(language, Text::SpawnCurrentModelName);
+        i18n::utf8(Text::SpawnCurrentModelName);
 }
 const char* preset_internal_name(std::size_t index) {
     if (index == 0) return "";

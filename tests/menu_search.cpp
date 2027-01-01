@@ -35,7 +35,6 @@ void text_matching() {
     using menu_search::normalize;
     check(normalize("  Ação   Rápida ") == "acao rapida", "accents, case and spaces are folded");
     check(normalize("GOD Mode") == "god mode", "upper case is folded");
-    check(normalize("\xEF\xBC\xA1\xEF\xBC\xA2") == "ab", "full-width letters are folded");
     check(normalize("") .empty(), "empty text stays empty");
 
     const auto query = menu_search::terms("  mode   GOD ");

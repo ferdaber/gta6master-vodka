@@ -4,7 +4,7 @@ Draws the trainer menu without the game and checks its layout. See docs/ui-valid
   tools/ui-check.ps1 -Before               Before a UI change: save how every page looks now.
   tools/ui-check.ps1                       After it: render again and compare with -Before.
   tools/ui-check.ps1 -Pages player,teleport     Only some pages.
-  tools/ui-check.ps1 -Check                Layout checks in every language at 100% and 150%.
+  tools/ui-check.ps1 -Check                Layout checks at 100% and 150%.
   tools/ui-check.ps1 -Check -Accept        Record the current issues as known.
 
 Images and index.html go to build/ui/before and build/ui/after.
@@ -14,7 +14,6 @@ param(
     [switch]$Check,
     [switch]$Accept,
     [string[]]$Pages,
-    [string[]]$Langs = @('en'),
     [string[]]$Scales = @('1'),
     [string[]]$States = @('live'),
     [string[]]$Click,
@@ -63,7 +62,7 @@ $outDir = if ($Before) { $beforeDir } else { Join-Path $root 'build/ui/after' }
 # Images from an earlier run would be mistaken for this one's.
 if (Test-Path -LiteralPath $outDir) { Get-ChildItem -LiteralPath $outDir -Filter *.png -Recurse | Remove-Item }
 
-$arguments = @('--out', $outDir, '--langs', ($Langs -join ','), '--scales', ($Scales -join ','),
+$arguments = @('--out', $outDir, '--scales', ($Scales -join ','),
     '--states', ($States -join ','))
 if ($Pages) { $arguments += @('--pages', ($Pages -join ',')) }
 if ($Search) { $arguments += @('--search', $Search) }

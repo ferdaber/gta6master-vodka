@@ -61,7 +61,7 @@ inline constexpr Key key_options[]{
     kNumpad0, kNumpad0 + 1, kNumpad0 + 2, kNumpad0 + 3, kNumpad0 + 4, kNumpad0 + 5, kNumpad0 + 6,
     kNumpad0 + 7, kNumpad0 + 8, kNumpad0 + 9,
 };
-// English key names, parallel to key_options. The menu translates None itself.
+// English key names, parallel to key_options. The menu supplies None itself.
 inline constexpr const char* key_names[]{
     "None", "Insert", "F5", "Home", "F6", "F7", "F8", "F9", "F10", "End", "Delete", "Page Up",
     "Page Down", "Numpad 0", "Numpad 1", "Numpad 2", "Numpad 3", "Numpad 4", "Numpad 5",

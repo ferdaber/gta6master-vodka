@@ -128,27 +128,23 @@ using ui_preview::Finding;
 using ui_preview::Image;
 
 constexpr const char* text_names[]{
-#define MESSAGE(key, en, zh) #key,
+#define MESSAGE(key, text) #key,
 #include "../../src/translations.inc"
 #undef MESSAGE
 };
 constexpr const char* tab_names[]{"favorites", "player", "vehicle", "weapons", "ingamecheats", "teleport", "world", "progress",
     "scripts", "settings"};
 static_assert(std::size(tab_names) == static_cast<std::size_t>(MenuTab::Count));
-constexpr const char* language_tags[]{"en", "zh-CN", "de", "fr", "es", "it", "pt-BR", "nl", "ja", "ar"};
-static_assert(std::size(language_tags) == i18n::language_count);
-
 struct Options {
     fs::path out;
     fs::path compare;
     fs::path known;
     std::vector<std::string> pages; // Empty: all.
-    std::vector<i18n::Language> languages{i18n::Language::English};
     std::vector<float> scales{1.0f};
     std::vector<bool> states{true}; // True: the game is ready.
     std::vector<std::string> clicks;
     std::string search{"vehicle"};
-    bool check{};  // Layout checks over every language and scale, no images.
+    bool check{};  // Layout checks over every scale, no images.
     bool accept{}; // With --check: rewrite the known-issues file.
 };
 
@@ -168,15 +164,15 @@ std::vector<std::string> split(const std::string& text) {
     return parts;
 }
 
-// Message key of a drawn string, so issue ids survive rewording and are the same in every language.
-std::string key_name(i18n::Language language, const std::string& text) {
+// Message key of a drawn string, so issue ids survive rewording.
+std::string key_name(const std::string& text) {
     auto visible = menu_search::visible_label(text);
     if (visible.empty()) return text;
     // "Sedans (34)": the count is data, not part of the message.
     if (const auto count = visible.rfind(" ("); count != std::string_view::npos && visible.back() == ')' &&
         visible.find_first_not_of("0123456789", count + 2) == visible.size() - 1) visible = visible.substr(0, count);
     for (std::size_t i = 0; i < std::size(text_names); ++i)
-        if (menu_search::visible_label(i18n::utf8(language, static_cast<i18n::Text>(i))) == visible)
+        if (menu_search::visible_label(i18n::utf8(static_cast<i18n::Text>(i))) == visible)
             return text_names[i];
     std::string name(visible.substr(0, 60));
     std::replace_if(name.begin(), name.end(), [](char c) { return c == '\n' || c == '\r' || c == '|'; }, ' ');
@@ -216,7 +212,6 @@ private:
 struct MenuPreview {
     const Options& options;
     std::vector<Shot>& shots;
-    i18n::Language language;
     float scale;
     bool game_ready;
     std::unique_ptr<Menu> menu{};
@@ -224,7 +219,6 @@ struct MenuPreview {
     bool start() {
         ui_preview::set_game_ready(game_ready);
         ui_preview::screen.scale = scale;
-        if (!i18n::save_preference(i18n::preference_for(language))) return fail("language preference");
         menu = std::make_unique<Menu>(GetModuleHandleW(nullptr));
         if (!menu->initialize(nullptr)) return fail(menu->window_ ? "renderer" : "window");
         // Sample data a regular user would have.
@@ -249,8 +243,7 @@ struct MenuPreview {
             {L"wt-bret-cooldown", L"", false, "2026-12-31 22:41"},
             {L"wt-bret-lucia", L"", false, "2027-01-01 14:32"}, {L"wt-watercraft", L""}};
         menu->build_chosen_ = 2;
-        // Without the script's font the menu falls back to English, which says nothing about this language.
-        return menu->language_ == language || fail("font");
+        return true;
     }
 
     static bool fail(const char* what) {
@@ -354,7 +347,7 @@ struct MenuPreview {
     void shoot(const std::string& page, MenuTab tab) {
         Shot shot;
         shot.page = page;
-        shot.name = page + "-" + language_tags[static_cast<int>(language)];
+        shot.name = page;
         if (scale != 1.0f) shot.name += "-" + std::to_string(static_cast<int>(std::lround(scale * 100)));
         if (!game_ready) shot.name += "-loading";
         const bool recent = page == "recent";
@@ -385,8 +378,8 @@ struct MenuPreview {
         }
         shot.findings = ui_preview::check_layout(ui_preview::recorder.items, scale, visible, content);
         for (auto& finding : shot.findings) {
-            finding.section = key_name(language, finding.section);
-            finding.subject = key_name(language, finding.subject);
+            finding.section = key_name(finding.section);
+            finding.subject = key_name(finding.subject);
         }
         if (!options.check) save_full(shot, capture(), scrolls || !options.clicks.empty());
         shots.push_back(std::move(shot));
@@ -484,7 +477,7 @@ void write_report(const Options& options, const std::vector<Shot>& shots) {
     }
 }
 
-// Issues by id, with the languages and scales they appear in.
+// Issues by id, with the scales and states they appear in.
 int check_against_known(const Options& options, const std::vector<Shot>& shots) {
     std::map<std::string, std::pair<std::string, std::set<std::string>>> found;
     for (const auto& shot : shots)
@@ -492,7 +485,9 @@ int check_against_known(const Options& options, const std::vector<Shot>& shots) 
             if (finding.note) continue;
             auto& entry = found[issue_id(shot, finding)];
             if (entry.first.empty()) entry.first = finding.detail;
-            entry.second.insert(shot.name.substr(shot.page.size() + 1));
+            // The shot's name is the page plus a suffix for anything but 100% and a ready game.
+            const auto suffix = shot.name.substr(shot.page.size());
+            entry.second.insert(suffix.empty() ? "100" : suffix.substr(1));
         }
     if (options.accept) {
         std::ofstream output(options.known, std::ios::binary);
@@ -570,20 +565,13 @@ bool parse(int argc, wchar_t** argv, Options& options) {
             options.scales.clear();
             for (const auto& scale : split(utf8(value())))
                 options.scales.push_back(std::clamp(std::strtof(scale.c_str(), nullptr), 0.5f, 4.0f));
-        } else if (name == "--langs") {
-            options.languages.clear();
-            const auto wanted = split(utf8(value()));
-            for (std::size_t l = 0; l < i18n::language_count; ++l)
-                if (std::any_of(wanted.begin(), wanted.end(),
-                        [l](const std::string& tag) { return tag == "all" || tag == language_tags[l]; }))
-                    options.languages.push_back(static_cast<i18n::Language>(l));
         } else {
             std::printf("Unknown argument: %s\n", name.c_str());
             return false;
         }
     }
     if (options.check) return !options.known.empty();
-    return !options.out.empty() && !options.languages.empty() && !options.scales.empty() && !options.states.empty();
+    return !options.out.empty() && !options.scales.empty() && !options.states.empty();
 }
 
 } // namespace
@@ -592,7 +580,7 @@ int wmain(int argc, wchar_t** argv) {
     SetConsoleOutputCP(CP_UTF8);
     Options options;
     if (!parse(argc, argv, options)) {
-        std::printf("Usage: --out DIR [--pages a,b] [--langs en,de|all] [--scales 1,1.5] [--states live,loading]\n"
+        std::printf("Usage: --out DIR [--pages a,b] [--scales 1,1.5] [--states live,loading]\n"
                     "       [--click LABEL]... [--search TEXT] [--compare DIR]\n"
                     "       --check --known FILE [--accept]\n");
         return 2;
@@ -618,24 +606,21 @@ int wmain(int argc, wchar_t** argv) {
         lua_scripts::initialize();
         if (!options.check) fs::create_directories(options.out);
 
-        const auto run = [&](i18n::Language language, float scale, bool ready) {
-            MenuPreview preview{options, shots, language, scale, ready};
+        const auto run = [&](float scale, bool ready) {
+            MenuPreview preview{options, shots, scale, ready};
             if (preview.start()) {
                 preview.run();
                 return;
             }
             skipped = true;
-            std::printf("SKIPPED  %s at %.2f\n",
-                language_tags[static_cast<int>(language)], scale);
+            std::printf("SKIPPED  %.2f\n", scale);
         };
         if (options.check) {
-            for (std::size_t l = 0; l < i18n::language_count; ++l)
-                for (const float scale : {1.0f, 1.5f}) run(static_cast<i18n::Language>(l), scale, true);
-            run(i18n::Language::English, 1.0f, false);
+            for (const float scale : {1.0f, 1.5f}) run(scale, true);
+            run(1.0f, false);
         } else {
-            for (const auto language : options.languages)
-                for (const float scale : options.scales)
-                    for (const bool ready : options.states) run(language, scale, ready);
+            for (const float scale : options.scales)
+                for (const bool ready : options.states) run(scale, ready);
         }
         lua_scripts::shutdown();
     }

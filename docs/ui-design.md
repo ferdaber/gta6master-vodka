@@ -28,7 +28,7 @@ A player who opened the menu over a running game, wants one thing, and wants to 
 8. **Keep cause and effect together.** A Set button is on the row of its value, an explanation is right under its control, a status is in the section it describes.
 9. **Colour has a meaning.** Teal: headings and things that are on. Amber: favorites only. Red: destructive or error. Never rely on colour alone. Control edges need at least 3:1 contrast against the page and text 4.5:1, except dimmed and disabled text.
 10. **Plain words.** Say what the player gets, not which Native runs. No internal names.
-11. **Every language is the real menu.** Never size anything to the English label. Two columns fall back to one, rows wrap, and rows that belong together change layout together.
+11. **Layouts follow their labels.** Never size anything to one particular label. Two columns fall back to one, rows wrap, and rows that belong together change layout together.
 
 ## Where a new control goes
 
@@ -89,7 +89,7 @@ Review the rendered pages, not only the diff. A reviewer who did not write the c
 3. **Walk the edges.** Follow the left edge, the right edge and the column of labels down the page. Each break needs a reason.
 4. **Check the rhythm.** Compare the same gap in several places: under headings, between groups, between rows, inside tables and lists, around the header and footer.
 5. **Measure what looks off.** Read the pixel positions in the PNG (`System.Drawing.Bitmap.GetPixel` in PowerShell is enough) and compare them with the scale of 4, 8, 12, 16 and 24 px. Do not report a distance you only estimated, or only read in code.
-6. **Look at other languages and states.** `-Langs de,fr,ja,ar` finds long labels, other fonts and other scripts. `-States live,loading` shows the menu before the game is ready. `-Scales 1.5` shows rounding. Use `-Click` for an open list and `-Search` for the results.
+6. **Look at other states and scales.** `-States live,loading` shows the menu before the game is ready. `-Scales 1.5` shows rounding. Use `-Click` for an open list and `-Search` for the results.
 7. **Try three tasks,** one common, one rare and one dangerous. Count the clicks and scrolls for each, and note what could be pressed by mistake.
 8. **Go through the review list** in [ui-validation.md](ui-validation.md).
 
@@ -109,7 +109,6 @@ Say what you saw in an image, what you read in code, and what you could not chec
 
 - **Passing checks did not mean it looked right.** The layout check was clean while headings were cramped, table cells were unevenly padded and Set buttons zigzagged down the page.
 - **A new check needs proof.** Break the layout on purpose, see the rule report it, then restore the file.
-- **English hid problems.** French showed a full-width apostrophe from the Chinese font, and a pair of rows of which only one wrapped.
 - **Pages outside `app.cpp` are easy to miss.** The Scripts page is drawn in `src/lua_scripts.cpp` and kept its old spacing until someone looked at it.
 
 ## What images cannot show

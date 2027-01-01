@@ -754,7 +754,7 @@ void tick_weapon_acquisition() {
     gta6master_log::write("Weapon inventory request finished. weapon=" + std::to_string(pending.weapon) +
         ", ammo requested=" + std::to_string(pending.ammo_quantity) +
         ", already owned=" + (pending.already_owned ? "yes" : "no") +
-        ", status=" + i18n::utf8(i18n::Language::English, result));
+        ", status=" + i18n::utf8(result));
     report_status(result);
     g_weapon_acquisition.reset();
     g_weapon_acquisition_pending.store(false, std::memory_order_release);
@@ -1083,7 +1083,7 @@ bool queue_action(Text queued_status, std::function<Text()> action) {
         try {
             const auto result = action();
             g_status.store(result, std::memory_order_release);
-            gta6master_log::write(i18n::utf8(i18n::Language::English, result));
+            gta6master_log::write(i18n::utf8(result));
         } catch (...) {
             g_status.store(Text::ActionFailed, std::memory_order_release);
         }
@@ -1122,7 +1122,7 @@ void tick_auto_waypoint() {
             std::snprintf(details, sizeof(details),
                 "Auto waypoint: giving up on the marker at (%.2f, %.2f) after %u attempts (last: %s).",
                 attempt.target.x, attempt.target.y, attempt.attempts,
-                started ? i18n::utf8(i18n::Language::English, result) : "teleport did not start");
+                started ? i18n::utf8(result) : "teleport did not start");
             gta6master_log::write(details);
             g_auto_waypoint_last_target = attempt.target;
             g_auto_waypoint_attempt.reset();
@@ -1131,7 +1131,7 @@ void tick_auto_waypoint() {
             std::snprintf(details, sizeof(details),
                 "Auto waypoint: teleport to (%.2f, %.2f) did not arrive (%s); retrying (attempt %u of %u).",
                 attempt.target.x, attempt.target.y,
-                started ? i18n::utf8(i18n::Language::English, result) : "teleport did not start",
+                started ? i18n::utf8(result) : "teleport did not start",
                 attempt.attempts + 1, kAutoWaypointAttempts);
             gta6master_log::write(details);
         }
@@ -3881,7 +3881,7 @@ i18n::Text status() noexcept {
 
 void report_status(Text value) {
     g_status.store(value, std::memory_order_release);
-    gta6master_log::write(i18n::utf8(i18n::Language::English, value));
+    gta6master_log::write(i18n::utf8(value));
 }
 void report_status(Text value, const std::string& logged) {
     g_status.store(value, std::memory_order_release);

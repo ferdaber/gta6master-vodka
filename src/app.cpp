@@ -48,7 +48,6 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
-#include <initializer_list>
 #include <iterator>
 #include <utility>
 #include <memory>
@@ -703,7 +702,7 @@ struct SearchEntry {
     std::string section;
     std::string header; // Collapsing header the control sits under, opened by a jump.
     std::optional<Option> option{}; // Shown as a live checkbox in the results.
-    std::string haystack{};         // Normalized label forms, one per line.
+    std::string haystack{};         // Normalized label.
 };
 
 const OptionSpec& option_spec(Option option) {
@@ -947,7 +946,7 @@ public:
         load_preferences();
         // Layered for the menu opacity setting (whole-window alpha; works with the blt-model swap chain).
         window_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED, gta6master_window_class,
-            i18n::wide(language_, Text::AppTitle),
+            wide_text(text(Text::AppTitle)).c_str(),
             WS_POPUP, 0, 0, width_, height_, game, nullptr, instance_, nullptr);
         if (!window_) return false;
         apply_opacity();
@@ -982,7 +981,6 @@ public:
         io.LogFilename = nullptr;
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
         load_fonts();
-        refresh_language();
         ImGui::StyleColorsDark();
         auto& style = ImGui::GetStyle();
         style.FontScaleDpi = dpi_scale_;
@@ -1048,46 +1046,34 @@ public:
         return dx11_ready_;
     }
 
-    // Call outside a frame.
     void load_fonts() {
         auto& io = ImGui::GetIO();
-        io.Fonts->Clear();
-        fonts_dirty_ = false;
         std::wstring windows_directory(MAX_PATH, L'\0');
         const UINT windows_directory_length = GetWindowsDirectoryW(
             windows_directory.data(), static_cast<UINT>(windows_directory.size()));
         if (windows_directory_length > 0 && windows_directory_length < windows_directory.size()) {
             windows_directory.resize(windows_directory_length);
             // ImGui 1.92 looks glyphs up in each merged source in order, so the first font sets the
-            // look and later ones only fill in missing scripts. Japanese prefers a Japanese font
-            // first, because Chinese fonts draw shared kanji with Chinese glyph shapes.
-            // The Chinese and Japanese fonts draw the apostrophe U+2019 as wide as a kanji, which tears
-            // French and Italian words apart. Leave it to Segoe UI, merged last, when that is there.
+            // look and later ones only fill in missing glyphs.
+            // Microsoft YaHei draws the apostrophe U+2019 as wide as a kanji. Leave it to Segoe UI when
+            // that is there.
             static constexpr ImWchar wide_apostrophe[]{0x2019, 0x2019, 0};
             const bool segoe = GetFileAttributesW((windows_directory + L"\\Fonts\\segoeui.ttf").c_str()) !=
                 INVALID_FILE_ATTRIBUTES;
-            const auto load_first = [&](std::initializer_list<const wchar_t*> files, bool cjk = true) {
-                for (const auto* file : files) {
-                    ImFontConfig font_config{};
-                    font_config.Flags |= ImFontFlags_NoLoadError;
-                    font_config.MergeMode = !io.Fonts->Sources.empty();
-                    if (cjk && segoe) font_config.GlyphExcludeRanges = wide_apostrophe;
-                    const auto font_path = utf8(windows_directory + L"\\Fonts\\" + file);
-                    if (io.Fonts->AddFontFromFileTTF(font_path.c_str(), 16.0f, &font_config)) {
-                        gta6master_log::write("Loaded menu font: " + utf8(file));
-                        return true;
-                    }
-                }
-                return false;
+            const auto load = [&](const wchar_t* file, const ImWchar* excluded = nullptr) {
+                ImFontConfig font_config{};
+                font_config.Flags |= ImFontFlags_NoLoadError;
+                font_config.MergeMode = !io.Fonts->Sources.empty();
+                font_config.GlyphExcludeRanges = excluded;
+                const auto font_path = utf8(windows_directory + L"\\Fonts\\" + file);
+                if (io.Fonts->AddFontFromFileTTF(font_path.c_str(), 16.0f, &font_config))
+                    gta6master_log::write("Loaded menu font: " + utf8(file));
             };
-            japanese_first_ = i18n::resolve(i18n::load_preference()) == i18n::Language::Japanese;
-            if (japanese_first_) japanese_font_available_ = load_first({L"YuGothM.ttc", L"meiryo.ttc", L"msgothic.ttc"});
-            chinese_font_available_ = load_first({L"msyh.ttc", L"simsun.ttc"});
-            if (!japanese_first_) japanese_font_available_ = load_first({L"YuGothM.ttc", L"meiryo.ttc", L"msgothic.ttc"});
-            arabic_font_available_ = load_first({L"segoeui.ttf", L"tahoma.ttf", L"arial.ttf"}, false);
+            load(L"msyh.ttc", segoe ? wide_apostrophe : nullptr);
+            load(L"segoeui.ttf");
         }
         if (io.Fonts->Sources.empty()) {
-            gta6master_log::write("No system menu font was found. ImGui will use its default font and English labels.");
+            gta6master_log::write("No system menu font was found. ImGui will use its default font.");
         }
     }
 
@@ -1415,34 +1401,7 @@ private:
         else gta6master_log::write("Auto-pause: could not send Esc to resume the game.");
     }
 
-    // Falls back to English when the language's script has no loaded font. Latin languages also
-    // need a system font: the ImGui default font lacks some accented letters (ő, ş and so on).
-    void refresh_language() {
-        const auto wanted = i18n::resolve(i18n::load_preference());
-        language_ = can_draw(wanted) ? wanted : i18n::Language::English;
-    }
-
-    // Whether a loaded font has the language's script.
-    bool can_draw(i18n::Language language) const {
-        if (language == i18n::Language::SimplifiedChinese) return chinese_font_available_;
-        if (language == i18n::Language::Japanese) return japanese_font_available_ || chinese_font_available_;
-        if (language == i18n::Language::Arabic) return arabic_font_available_;
-        return !ImGui::GetIO().Fonts->Sources.empty();
-    }
-
-    // Applies a language chosen in the menu to everything that keeps text between frames.
-    void set_language(i18n::Preference preference) {
-        if (!i18n::save_preference(preference)) {
-            gta6master_log::write("Could not save preference Language.");
-            return;
-        }
-        language_preference_ = preference;
-        refresh_language();
-        SetWindowTextW(window_, i18n::wide(language_, Text::AppTitle));
-        // The font order depends on whether the language is Japanese.
-        fonts_dirty_ = (i18n::resolve(preference) == i18n::Language::Japanese) != japanese_first_;
-        search_index_dirty_ = true;
-    }
+    static const char* text(Text key) { return i18n::utf8(key); }
 
     void load_preferences() {
         DWORD value{};
@@ -1707,7 +1666,6 @@ private:
 
     // Star + checkbox for a registered on/off option. Returns true when the checkbox was clicked.
     bool option_checkbox(Option option) {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         const auto& spec = option_spec(option);
         ImGui::PushID(spec.id);
         const bool favorite = is_favorite(option);
@@ -1866,7 +1824,6 @@ private:
     // Action buttons as wide as the widest one, so they line up in columns (row by row). At most
     // `max_columns`, fewer when they do not fit the page.
     void button_grid(const std::vector<GridButton>& buttons, int max_columns) {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         const float spacing = ImGui::GetStyle().ItemSpacing.x;
         float width = 0.0f;
         for (const auto& button : buttons) width = std::max(width, button_width(text(button.label)));
@@ -1892,7 +1849,7 @@ private:
     // the button between the control and its label, so the buttons and the labels of a page line up.
     void value_slot() {
         const float inner = ImGui::GetStyle().ItemInnerSpacing.x;
-        const float button = button_width(i18n::utf8(language_, Text::ApplyShort));
+        const float button = button_width(i18n::utf8(Text::ApplyShort));
         const float width = ImGui::CalcItemWidth();
         slot_x_ = ImGui::GetCursorScreenPos().x + width - button;
         ImGui::SetNextItemWidth(width - button - inner);
@@ -1916,7 +1873,7 @@ private:
         ImGui::PushID(full_label);
         ImGui::BeginDisabled(!enabled);
         menu_search::set_alias(full_label);
-        const bool clicked = ImGui::Button(short_label ? i18n::utf8(language_, Text::ApplyShort) : full_label);
+        const bool clicked = ImGui::Button(short_label ? i18n::utf8(Text::ApplyShort) : full_label);
         menu_search::clear_alias();
         ImGui::EndDisabled();
         if (short_label) {
@@ -1952,7 +1909,6 @@ private:
     };
 
     GridCell cell(Option option) {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         const float label = ImGui::CalcTextSize(text(option_spec(option).label), nullptr, true).x;
         const float frame = ImGui::GetFrameHeight();
         const float inner = ImGui::GetStyle().ItemInnerSpacing.x;
@@ -1966,7 +1922,7 @@ private:
         base.width += ImGui::GetStyle().ItemSpacing.x + mark;
         base.draw = [this, option, tip] {
             option_checkbox(option);
-            hint(i18n::utf8(language_, tip));
+            hint(i18n::utf8(tip));
         };
         return base;
     }
@@ -2024,7 +1980,6 @@ private:
     };
 
     void onoff_pairs(const std::vector<OnOffPair>& pairs) {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         const auto& style = ImGui::GetStyle();
         float on_width = 0.0f, off_width = 0.0f;
         for (const auto& pair : pairs) {
@@ -2168,7 +2123,6 @@ private:
             work.top, std::max(work.top, work.bottom - height_));
         SetWindowPos(window_, HWND_NOTOPMOST, x, y, width_, height_, SWP_SHOWWINDOW);
         SetForegroundWindow(window_);
-        refresh_language();
         if (!was_open) lua_scripts::emit_event("menu.open");
         draw();
     }
@@ -2246,7 +2200,6 @@ private:
     }
 
     void draw_weapons_get() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::WeaponAcquireSection));
         const char* all_categories = text(Text::SpawnAllCategories);
         if (ImGui::BeginCombo(text(Text::WeaponCategory),
@@ -2296,7 +2249,6 @@ private:
     }
 
     void draw_teleport_waypoint() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::TeleportWaypointSection));
         flow_begin();
         if (flow_button(text(Text::TeleportToWaypoint), game_features::waypoint_teleport_available()))
@@ -2322,14 +2274,12 @@ private:
     }
 
     void draw_teleport_rides() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::TeleportRidesSection));
         option_grid({cell(Option::AutoSkipJourney)});
         help(text(Text::AutoSkipJourneyHint));
     }
 
     void draw_teleport_saved() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::SavedLocations));
         if (location_file_error_) {
             ImGui::TextWrapped("%s", text(Text::LocationFileFailed));
@@ -2404,7 +2354,6 @@ private:
     }
 
     void draw_teleport_nudge() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::TeleportNudgeSection));
         ImGui::SliderFloat(text(Text::TeleportStep), &teleport_step_, 1.0f, 500.0f, "%.0f m");
         flow_begin();
@@ -2417,7 +2366,6 @@ private:
     }
 
     void draw_teleport_coordinates() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::TeleportCoordinatesHeadingSection));
         ImGui::SliderFloat(text(Text::CoordinateX), &coordinate_x_, -20000.0f, 20000.0f, "%.1f");
         ImGui::SliderFloat(text(Text::CoordinateY), &coordinate_y_, -20000.0f, 20000.0f, "%.1f");
@@ -2463,7 +2411,6 @@ private:
     }
 
     void draw_world_time(const std::optional<world_features::WorldState>& state) {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::WorldTimeSection));
         const bool clock_ready = world_features::clock_available();
         if (state && state->hour >= 0 && state->hour < 24 && state->minute >= 0 && state->minute < 60)
@@ -2511,7 +2458,6 @@ private:
     }
 
     void draw_world_speed() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::WorldSpeedPhysicsSection));
         option_grid({cell(Option::GameSpeed), cell(Option::PauseGame)});
         group_gap();
@@ -2545,7 +2491,6 @@ private:
     }
 
     void draw_world_weather(const std::optional<world_features::WorldState>& state) {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::WorldWeatherOnlySection));
         const bool weather_known = state && !state->weather_types.empty();
         if (weather_known) {
@@ -2606,7 +2551,6 @@ private:
     }
 
     void draw_world_traffic() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::WorldTrafficPeopleSection));
         const bool beside = check_fits_beside(text(Text::TrafficDensity), text(Text::ApplyTrafficDensity)) &&
             check_fits_beside(text(Text::PedestrianDensity), text(Text::ApplyPedestrianDensity));
@@ -2640,7 +2584,6 @@ private:
     }
 
     void draw_world_area() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::WorldNearbyAreaSection));
         ImGui::SliderFloat(text(Text::WorldAreaRadius), &world_area_radius_, 5.0f, 300.0f, "%.0f m");
         flow_begin();
@@ -2662,7 +2605,6 @@ private:
     }
 
     void draw_world_effects() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::EffectsSection));
         flow_begin();
         if (flow_button(text(Text::ClearScreenEffects), game_features::clear_screen_effects_available()))
@@ -2698,7 +2640,6 @@ private:
     }
 
     void draw_player_health() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::PlayerHealthProtectionSection));
         if (const auto health = game_features::player_health()) {
             readout(text(Text::PlayerHealth), health->current, health->maximum);
@@ -2721,7 +2662,6 @@ private:
     }
 
     void draw_player_wanted() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::PlayerWantedSection));
         // Clicking star N sets the level to N; clicking the highest lit star again lowers it by one, so 0
         // can be reached too.
@@ -2757,7 +2697,6 @@ private:
     }
 
     void draw_player_movement() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::PlayerMovementSection));
         flow_begin();
         if (flow_button(text(Text::LaunchUpward), game_features::launch_upward_available())) game_features::launch_upward();
@@ -2778,14 +2717,12 @@ private:
     }
 
     void draw_player_loadout() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::PlayerLoadoutSection));
         option_grid({cell(Option::LoadoutAnywhere, Text::LoadoutAnywhereHelp),
             cell(Option::LoadoutOutfits, Text::LoadoutOutfitsHelp)});
     }
 
     void draw_player_abilities() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::PlayerAbilitiesAppearanceSection));
         flow_begin();
         if (flow_button(text(Text::ActivateSpecialAbility), game_features::special_ability_activate_available()))
@@ -2813,7 +2750,6 @@ private:
     }
 
     void draw_player_people() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::PlayerPeopleSection));
         if (trainer_features::ped_spawn_off()) {
             ImGui::TextWrapped("%s", text(Text::PedSpawnOff));
@@ -2851,7 +2787,6 @@ private:
     }
 
     void draw_player_tuning() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::PlayerTuningSection));
         ImGui::SliderInt(text(Text::VitalIndex), &player_vital_index_, 0, 5);
         ImGui::SliderFloat(text(Text::VitalFraction), &player_vital_fraction_, 0.0f, 1.0f, "%.2f");
@@ -2871,7 +2806,6 @@ private:
     }
 
     void draw_player_stamina() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::StaminaModifiers));
         ImGui::SliderFloat(text(Text::StaminaDepletion), &stamina_depletion_, 0.0f, 5.0f, "%.2fx");
         ImGui::SliderFloat(text(Text::StaminaRecharge), &stamina_recharge_, 0.0f, 5.0f, "%.2fx");
@@ -2885,7 +2819,6 @@ private:
     }
 
     void draw_player_focus() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::FocusModifiers));
         ImGui::SliderFloat(text(Text::FocusDepletion), &focus_depletion_, 0.0f, 5.0f, "%.2fx");
         flow_begin();
@@ -2897,7 +2830,6 @@ private:
     }
 
     void draw_player_danger() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::PlayerDangerSection));
         flow_begin();
         if (flow_button(text(Text::PlayerSuicide), game_features::suicide_player_available(), true))
@@ -2924,7 +2856,6 @@ private:
     }
 
     void draw_progress_attributes() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::ProgressAttributesSection));
         const Text labels[]{Text::AttributeHealth, Text::AttributeStamina, Text::AttributeMelee, Text::AttributeFocus};
         for (int i = 0; i < 4; ++i)
@@ -2938,7 +2869,6 @@ private:
     // Criminal profile of the character picked at the top of the page: what the game has now, a profile
     // list that applies at once, the exact score and the lock (from Kerosene's src/criminal.cpp).
     void draw_progress_criminal() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::CriminalProfileSection));
         const int character = progress_character_;
         const bool available = player_progress::criminal_record_available();
@@ -2981,7 +2911,6 @@ private:
     }
 
     void draw_progress_fitness() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::FitnessSection));
         const auto snap = fitness_features::character_snapshot(progress_character_);
         std::string_view char_name = text(progress_character_ == 0 ? Text::CharacterLucia : Text::CharacterJason);
@@ -3114,7 +3043,6 @@ private:
     }
 
     void draw_progress_relationship() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::ProgressRelationshipSection));
         const float relation = player_progress::relationship_now();
         const int low = player_progress::relationship_low(), high = player_progress::relationship_high();
@@ -3160,7 +3088,6 @@ private:
     }
 
     void draw_progress_cash() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::PlayerEconomySection));
         option_grid({cell(Option::ScooterBrosCredits),
             cell(Option::BetterScooterDelivery, Text::BetterScooterDeliveryHint)});
@@ -3195,7 +3122,6 @@ private:
     // Saving: both switches that keep the game's own saving available. "Keep saving & progress with
     // cheats" is the same option as on the In-Game Cheats page.
     void draw_progress_saving() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::SavingSection));
         option_grid({cell(Option::SaveDuringMissions, Text::SaveDuringMissionsHint),
             cell(Option::CheatsKeepSavingAndProgress)});
@@ -3205,7 +3131,6 @@ private:
     // Tools: the three one-time unlocks of the current character. Each row is a button, its hint and the
     // game's answer, which the page asks for by drawing it (tool_unlocks::status).
     void draw_progress_tools() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::ToolsSection));
         struct Row { tool_unlocks::Tool tool; Text label; Text hint; };
         const Row rows[] = {
@@ -3240,7 +3165,6 @@ private:
     // trackers), laid out as the Tools rows. The status is the game's flags, which the page asks for by
     // drawing it (pns_unlocks::status); outcomes go to the footer.
     void draw_progress_pns() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::PnsSection));
         struct Row { pns_unlocks::Group group; Text label; Text hint; };
         const Row rows[] = {
@@ -3271,7 +3195,6 @@ private:
     }
 
     void draw_progress_tab() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         help(text(Text::ProgressHelp));
         gap(ui_style::kSpaceM);
         ImGui::RadioButton(text(Text::CharacterLucia), &progress_character_, 0);
@@ -3296,7 +3219,7 @@ private:
     };
 
     std::string vehicle_name(std::uint64_t model, std::size_t preset) const {
-        if (preset) return vehicle_spawn::preset_name(preset, language_);
+        if (preset) return vehicle_spawn::preset_name(preset);
         char key[24];
         std::snprintf(key, sizeof(key), "0x%016llX", static_cast<unsigned long long>(model));
         return key;
@@ -3317,7 +3240,6 @@ private:
     // the player, which also leaves the vehicle unlocked, so "enter" and "unlocked" then show as on and
     // cannot be changed.
     std::vector<GridCell> spawn_option_cells(bool can_spawn) {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         const bool by_game = spawn_by_game();
         spawn_seated_by_game_ = true;
         return {check_cell(text(Text::SpawnGamePlacement), &spawn_game_placement_,
@@ -3332,7 +3254,6 @@ private:
     // Favorites tab: one button per favorite vehicle, wrapped to the page width. Spawns with the
     // Vehicle tab's placement, distance, enter and unlocked settings.
     void draw_favorite_vehicles() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::FavoriteVehiclesSection));
         if (vehicle_favorites_.empty()) {
             ImGui::TextDisabled("%s", text(Text::FavoriteVehiclesEmpty));
@@ -3483,7 +3404,6 @@ private:
     }
 
     void draw_vehicle_paint() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         struct Preset {
             Text name;
             DWORD rgb;
@@ -3553,7 +3473,6 @@ private:
     }
 
     void draw_vehicle_browser() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         const auto& style = ImGui::GetStyle();
         const bool search_changed = ImGui::InputText(text(Text::SpawnSearch), spawn_search_, sizeof(spawn_search_));
         note_text_field();
@@ -3722,7 +3641,6 @@ private:
     }
 
     void draw_vehicle_current() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::VehicleStatusSection));
         if (const auto speed_kmh = trainer_features::current_vehicle_speed_kmh()) {
             const auto speed = speed_unit_ == 0 ? *speed_kmh * (1.0f / 1.609344f) : *speed_kmh;
@@ -3761,26 +3679,22 @@ private:
     }
 
     void draw_vehicle_protection() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::VehicleProtectionEffectsSection));
         option_grid({cell(Option::VehicleInvincible), cell(Option::BulletproofTyres), cell(Option::VehicleInvisible),
             cell(Option::VehicleNoGravity)});
     }
 
     void draw_vehicle_spawn() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::SpawnVehicleSection));
         draw_vehicle_browser();
     }
 
     void draw_vehicle_paint_section() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::PaintSection));
         draw_vehicle_paint();
     }
 
     void draw_vehicle_performance() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::VehiclePerformanceSection));
         if (ImGui::SliderFloat(text(Text::VehicleBoostSpeed), &vehicle_boost_speed_, 5.0f, 150.0f, "%.0f m/s"))
             game_features::set_vehicle_boost_speed(vehicle_boost_speed_);
@@ -3807,7 +3721,6 @@ private:
     }
 
     void draw_vehicle_controls() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::VehicleControlsSection));
         // The game does not let us read these states back, so each one keeps an On and an Off button.
         onoff_pairs({
@@ -3858,7 +3771,6 @@ private:
     }
 
     void draw_vehicle_damage() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::VehicleDamageSection));
         const bool controls = game_features::vehicle_controls_available();
         flow_begin();
@@ -3886,7 +3798,6 @@ private:
     }
 
     void draw_weapons_ammo() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::WeaponRefillSection));
         flow_begin();
         if (flow_button(text(Text::RefillCurrentWeapon), game_features::ammo_refill_available()))
@@ -3899,7 +3810,6 @@ private:
     }
 
     void draw_weapons_collections() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::WeaponCollectionsSection));
         const auto ammo_type_count = game_features::ammo_type_count();
         const auto ammo_type_label = game_features::ammo_type_name(ammo_type_index_);
@@ -3938,7 +3848,6 @@ private:
     }
 
     void draw_weapons_combat() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::WeaponModifiersSection));
         option_grid({cell(Option::OneShotKill), cell(Option::TeleportGun)});
         group_gap();
@@ -3949,7 +3858,6 @@ private:
     }
 
     void draw_weapons_remove() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::WeaponRemoveSection));
         flow_begin();
         if (flow_button(text(Text::HideCarriedWeapons), game_features::hide_carried_weapons_available()))
@@ -3971,7 +3879,6 @@ private:
     // A button for a one-shot in-game cheat, in the current flow. Disabled while the feature is unavailable
     // or another player action is pending; the tooltip says why when the game's own cheat call is missing.
     bool cheat_button(Text label, builtin_cheats::Action action) {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         const bool available = builtin_cheats::action_available(action);
         const bool clicked = flow_button(text(label), available && !game_features::queue_busy());
         cheat_call_tooltip(available);
@@ -3983,11 +3890,10 @@ private:
     void cheat_call_tooltip(bool available) {
         if (!available && !builtin_cheats::game_cheats_available() &&
             ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip))
-            ImGui::SetTooltip("%s", i18n::utf8(language_, Text::GameCheatNeedsCall));
+            ImGui::SetTooltip("%s", i18n::utf8(Text::GameCheatNeedsCall));
     }
 
     void draw_cheats_player() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         using builtin_cheats::Action;
         section(text(Text::CheatSecPlayer));
         flow_begin();
@@ -4001,7 +3907,6 @@ private:
     }
 
     void draw_cheats_combat() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         using builtin_cheats::Action;
         section(text(Text::CheatSecCombat));
         flow_begin();
@@ -4014,7 +3919,6 @@ private:
     }
 
     void draw_cheats_vehicle() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::CheatSecVehicle));
         flow_begin();
         cheat_button(Text::CheatRepairVehicle, builtin_cheats::Action::RepairVehicle);
@@ -4023,7 +3927,6 @@ private:
     }
 
     void draw_cheats_world() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         using builtin_cheats::Action;
         section(text(Text::CheatSecWorld));
         flow_begin();
@@ -4036,7 +3939,6 @@ private:
     }
 
     void draw_cheats_filters() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::CheatSecFilters));
         std::vector<GridCell> cells;
         for (int i = 0; i < builtin_cheats::kFilterCount; ++i)
@@ -4045,7 +3947,6 @@ private:
     }
 
     void draw_cheats_spawn() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::CheatSecSpawn));
         const bool available = builtin_cheats::vehicle_available();
         flow_begin();
@@ -4062,7 +3963,6 @@ private:
     // (builtin_cheats::slot_cheats_conflict); ticking a conflicting one switches. The status line
     // says why one is not on or not off yet.
     void draw_cheats_slot() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::CheatSecSlot));
         Text status = Text::Count;
         switch (builtin_cheats::slot_status()) {
@@ -4096,7 +3996,6 @@ private:
 
     // The button-combo options. Keep saving is also in the Progress page's Saving section.
     void draw_cheats_combo() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::CheatSecCombo));
         option_grid({cell(Option::CheatsKeepSavingAndProgress), cell(Option::CheatsUnlockBeforeStoryEnd),
             cell(Option::CheatsUnlockAll)});
@@ -4105,7 +4004,6 @@ private:
     }
 
     void draw_in_game_cheats_tab() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         help(text(Text::InGameCheatsHint));
         draw_cheats_player();
         draw_cheats_combat();
@@ -4120,7 +4018,6 @@ private:
     // One row per favorite option: drag grip, star and checkbox, then on the right its startup button
     // and Move up / Move down. Drag a row by its grip onto another row to move it there.
     void draw_favorite_options() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         const float frame = ImGui::GetFrameHeight();
         const float grip_width = std::round(frame * 0.6f);
         const float gap = px(ui_style::kSpaceS);
@@ -4202,7 +4099,6 @@ private:
     }
 
     void draw_favorites_tab() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         draw_favorite_vehicles();
         section(text(Text::FavoritesSection));
         draw_favorite_options();
@@ -4218,12 +4114,11 @@ private:
 
     void draw_scripts_tab() {
         // Script tab callbacks must not run while the search index is built.
-        lua_scripts::draw_scripts_page(language_, search_indexing_,
+        lua_scripts::draw_scripts_page(search_indexing_,
             menu_search::pending_jump_tab() == static_cast<int>(MenuTab::Scripts), 8.0f * dpi_scale_);
     }
 
     void draw_settings_build() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         refresh_build_info();
         section(text(Text::SettingsBuildSection));
         readout(text(Text::LoadedBuild), build_loaded_.c_str(), build_built_.empty() ? "?" : build_built_.c_str());
@@ -4241,7 +4136,6 @@ private:
 
     // One row per build: the name, and at the right when it was built.
     void draw_build_combo() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         const auto time_of = [&](const build_list::Row& row) {
             return row.built.empty() ? text(Text::BuildNotBuilt) : row.built.c_str();
         };
@@ -4277,9 +4171,8 @@ private:
     }
 
     void draw_settings_hotkeys() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::SettingsHotkeysSection));
-        // Key names for the combos; None is translated, the key names are not.
+        // Key names for the combos; None comes from the messages, the other names from hotkeys.hpp.
         const std::string none = text(Text::HotkeyNone);
         const char* names[std::size(hotkeys::key_names)];
         std::copy(std::begin(hotkeys::key_names), std::end(hotkeys::key_names), names);
@@ -4314,7 +4207,6 @@ private:
     }
 
     void draw_settings_display() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::SettingsDisplaySection));
         option_grid({check_cell(text(Text::VehicleSpeedometerOverlay), &overlay_enabled_, [this](bool on) {
             save_preference(L"VehicleSpeedometerOverlay", on ? 1u : 0u);
@@ -4333,35 +4225,13 @@ private:
             }
             ImGui::EndCombo();
         }
-        draw_language_combo();
         if (ImGui::SliderInt(text(Text::MenuOpacity), &menu_opacity_, kMinOpacity, 100, "%d%%",
                 ImGuiSliderFlags_AlwaysClamp)) apply_opacity();
         if (ImGui::IsItemDeactivatedAfterEdit())
             save_preference(L"MenuOpacity", static_cast<DWORD>(menu_opacity_));
     }
 
-    void draw_language_combo() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
-        if (!language_preference_) language_preference_ = i18n::load_preference();
-        const auto saved = *language_preference_;
-        const char* current = saved == i18n::Preference::System ? text(Text::MenuLanguageSystem)
-            : i18n::native_name_utf8(i18n::resolve(saved));
-        if (!ImGui::BeginCombo(text(Text::MenuLanguage), current)) return;
-        std::optional<i18n::Preference> picked;
-        if (ImGui::Selectable(text(Text::MenuLanguageSystem), saved == i18n::Preference::System))
-            picked = i18n::Preference::System;
-        for (std::size_t i = 0; i < i18n::language_count; ++i) {
-            const auto language = static_cast<i18n::Language>(i);
-            if (!can_draw(language)) continue;
-            const auto preference = i18n::preference_for(language);
-            if (ImGui::Selectable(i18n::native_name_utf8(language), saved == preference)) picked = preference;
-        }
-        ImGui::EndCombo();
-        if (picked) set_language(*picked);
-    }
-
     void draw_settings_about() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::SettingsAboutSection));
         const auto runtime_status = utf8(native_invoker::status());
         readout(text(Text::NativeRuntime), runtime_status.c_str());
@@ -4377,7 +4247,6 @@ private:
     }
 
     void draw_settings_log() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::SettingsLogSection));
         // The log is not searchable: keep it out of the search index, and skip copying it.
         if (search_indexing_) return;
@@ -4414,7 +4283,6 @@ private:
     // Settings tab: what each controller button does, with the Xbox and PlayStation names. Plain
     // text only, so the D-pad passes over the table.
     void draw_controller_buttons() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         const std::string dpad_left = text(Text::ControllerDpadLeft);
         const std::string dpad_left_right = text(Text::ControllerDpadLeftRight);
         const auto ps = [&](const char* symbol, Text name) { return std::string(symbol) + " " + text(name); };
@@ -4455,7 +4323,7 @@ private:
     // The status message; the ones with amounts in them get the last deposit's.
     std::string footer_status() const {
         const Text key = game_features::status();
-        const char* message = i18n::utf8(language_, key);
+        const char* message = i18n::utf8(key);
         if (key != Text::DepositAllDone && key != Text::DepositAllLimit) return message;
         const auto last = player_progress::last_deposit_all();
         char line[512];
@@ -4470,7 +4338,6 @@ private:
     // items, so the footer keeps its size and the D-pad never lands on them. They hide again on
     // mouse or keyboard input, and when the window is too narrow for them.
     void draw_status_line() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         const auto& io = ImGui::GetIO();
         bool keyboard = false;
         for (int key = ImGuiKey_NamedKey_BEGIN; key < ImGuiKey_GamepadStart && !keyboard; ++key)
@@ -4588,13 +4455,13 @@ private:
     }
 
     // Draws the searchable tabs once, off screen, and records their labelled widgets. Runs when
-    // the search box is focused, so the index follows the language and the current game state.
+    // the search box is focused, so the index follows the current game state.
     void rebuild_search_index() {
         search_index_dirty_ = false;
         std::unordered_map<std::string, Text> keys;
         for (std::size_t i = 0; i < static_cast<std::size_t>(Text::Count); ++i) {
             const auto key = static_cast<Text>(i);
-            keys.emplace(std::string(menu_search::visible_label(i18n::utf8(language_, key))), key);
+            keys.emplace(std::string(menu_search::visible_label(i18n::utf8(key))), key);
         }
         const auto& io = ImGui::GetIO();
         ImGui::SetNextWindowPos(ImVec2(-4.0f * io.DisplaySize.x - 1000.0f, 0.0f));
@@ -4621,19 +4488,9 @@ private:
         for (auto& item : items) {
             SearchEntry entry{static_cast<MenuTab>(item.tab), std::move(item.label), std::move(item.section),
                 std::move(item.header)};
-            // Match the label as shown, as typed (Arabic is drawn shaped and reordered) and in English.
             entry.haystack = menu_search::normalize(entry.label);
-            if (const auto found = keys.find(entry.label); found != keys.end()) {
+            if (const auto found = keys.find(entry.label); found != keys.end())
                 entry.option = option_from_label(found->second);
-                const auto logical = utf8(i18n::wide(language_, found->second));
-                entry.haystack += '\n';
-                entry.haystack += menu_search::normalize(menu_search::visible_label(logical));
-                if (language_ != i18n::Language::English) {
-                    entry.haystack += '\n';
-                    entry.haystack += menu_search::normalize(
-                        menu_search::visible_label(i18n::utf8(i18n::Language::English, found->second)));
-                }
-            }
             search_index_.push_back(std::move(entry));
         }
         if (search_index_.size() != search_index_logged_) {
@@ -4656,7 +4513,6 @@ private:
     }
 
     void draw_search_box(float width) {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         if (search_clear_request_) {
             search_clear_request_ = false;
             // Esc: drop the box's own copy of the text, which ImGui would otherwise restore.
@@ -4714,7 +4570,6 @@ private:
     }
 
     void draw_recent_searches() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         search_row_count_ = static_cast<int>(recent_searches_.size());
         search_cursor_ = std::clamp(search_cursor_, -1, search_row_count_ - 1);
         const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
@@ -4750,7 +4605,6 @@ private:
     }
 
     void draw_search_results(const std::vector<std::string>& terms) {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         if (search_index_.empty()) search_index_dirty_ = true;
         std::vector<const SearchEntry*> results;
         for (const auto& entry : search_index_)
@@ -4840,7 +4694,6 @@ private:
 
     // The top-level categories, one row each, left of the page. Scrolls by itself when too short.
     void draw_sidebar(float height) {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         // The pill's left edge is on the page grid (the title's edge); text is inset 12 px inside it.
         const float inset = 0.0f;
         const float pad_left = px(ui_style::kSpaceM);
@@ -4913,8 +4766,6 @@ private:
     }
 
     HRESULT draw() {
-        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
-        if (fonts_dirty_) load_fonts();
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
         // The pad drives the menu only while it has focus: the game gets the pad otherwise.
@@ -5076,7 +4927,6 @@ private:
     bool build_newer_{};
     std::vector<build_list::Row> build_rows_;
     int build_chosen_{-1};
-    std::optional<i18n::Preference> language_preference_;
     ULONGLONG next_build_refresh_{};
     HWND window_{};
     std::vector<Option> favorites_;
@@ -5216,12 +5066,6 @@ private:
     bool class_registered_{};
     bool win32_ready_{};
     bool dx11_ready_{};
-    bool fonts_dirty_{};
-    bool japanese_first_{}; // The font order the loaded fonts were merged in.
-    bool chinese_font_available_{};
-    bool japanese_font_available_{};
-    bool arabic_font_available_{};
-    i18n::Language language_{i18n::Language::English};
     int width_{};
     int height_{};
     int buffer_width_{};

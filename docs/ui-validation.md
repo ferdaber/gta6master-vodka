@@ -19,12 +19,12 @@ They are in `build/ui/after` (and `build/ui/before`); `index.html` shows them al
 
 | File | Content |
 | --- | --- |
-| `player-en.png` | The page as it opens, at its real size |
-| `player-en.part1.png`, ... | The whole page, cut into readable slices |
-| `player-en.issues1.png`, ... | The same slices with the issues outlined in red |
-| `player-en.before-after1.png`, ... | Old on the left, new on the right |
+| `player.png` | The page as it opens, at its real size |
+| `player.part1.png`, ... | The whole page, cut into readable slices |
+| `player.issues1.png`, ... | The same slices with the issues outlined in red |
+| `player.before-after1.png`, ... | Old on the left, new on the right |
 
-Options: `-Langs en,de,fr` or `-Langs all`, `-Scales 1,1.5,2`, `-States live,loading` (`loading` is the menu before the game is ready), `-Click "Category"` (clicks the control with that label first, to see an open list), `-Search "paint"` (text for the search page). Pages are the ten categories (`favorites`, `player`, `vehicle`, `weapons`, `ingamecheats`, `teleport`, `world`, `progress`, `scripts`, `settings`) plus `search` and `recent`; `teleport` and `progress` were `map` and `attributes`, and Session and Logs now live on `settings`.
+Options: `-Scales 1,1.5,2`, `-States live,loading` (`loading` is the menu before the game is ready), `-Click "Category"` (clicks the control with that label first, to see an open list), `-Search "paint"` (text for the search page). Pages are the ten categories (`favorites`, `player`, `vehicle`, `weapons`, `ingamecheats`, `teleport`, `world`, `progress`, `scripts`, `settings`) plus `search` and `recent`; `teleport` and `progress` were `map` and `attributes`, and Session and Logs now live on `settings`.
 
 ## What the checks find
 
@@ -32,7 +32,7 @@ Issues fail `-Check` and the `ui_layout_has_no_new_issues` test, unless they are
 
 | Rule | Meaning |
 | --- | --- |
-| `clipped` | Cut off at the right edge, often only in a longer language |
+| `clipped` | Cut off at the right edge |
 | `label-cut-off`, `combo-text-cut-off`, `table-header-cut-off` | The text does not fit its control or column |
 | `overlap` | Two items are drawn on top of each other |
 | `duplicate-id` | Two controls share an ImGui id, so one does not react |

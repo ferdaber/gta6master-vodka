@@ -1,7 +1,5 @@
 # Lua scripting
 
-English | [简体中文](lua-scripting.zh-CN.md)
-
 Reference for the `gta6master` Lua API. Back to the [README](../README.md).
 
 Place Lua 5.4 source files in `%LOCALAPPDATA%\gta6master\scripts`, then select **Reload scripts** on the **Scripts** tab. Each `.lua` file can register one or more tabs. Script errors appear in the log and disable the affected script.

@@ -53,13 +53,13 @@ std::string narrow(std::wstring_view text) {
     return result;
 }
 
-// Combining accents (é -> e + U+0301 after decomposition) and Arabic vowel marks.
+// Combining accents (é -> e + U+0301 after decomposition).
 bool is_mark(wchar_t c) {
-    return (c >= 0x0300 && c <= 0x036F) || (c >= 0x064B && c <= 0x065F) || c == 0x0670;
+    return c >= 0x0300 && c <= 0x036F;
 }
 
 bool is_space(wchar_t c) {
-    return std::iswspace(c) || c == 0x00A0 || c == 0x3000;
+    return std::iswspace(c) || c == 0x00A0;
 }
 
 double now() {
@@ -80,12 +80,12 @@ namespace menu_search {
 std::string normalize(std::string_view text) {
     std::wstring wide = widen(text);
     if (wide.empty()) return {};
-    // Decompose accented letters and fold full-width forms.
-    const int folded_size = FoldStringW(MAP_COMPOSITE | MAP_FOLDCZONE, wide.c_str(),
+    // Decompose accented letters.
+    const int folded_size = FoldStringW(MAP_COMPOSITE, wide.c_str(),
         static_cast<int>(wide.size()), nullptr, 0);
     if (folded_size > 0) {
         std::wstring folded(static_cast<std::size_t>(folded_size), L'\0');
-        if (FoldStringW(MAP_COMPOSITE | MAP_FOLDCZONE, wide.c_str(), static_cast<int>(wide.size()),
+        if (FoldStringW(MAP_COMPOSITE, wide.c_str(), static_cast<int>(wide.size()),
                 folded.data(), folded_size) > 0)
             wide.swap(folded);
     }

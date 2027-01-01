@@ -13,7 +13,7 @@ struct ImGuiContext;
 // widget a result points at.
 namespace menu_search {
 
-// Lower case, accents and Arabic vowel marks removed, white space collapsed. UTF-8 in and out.
+// Lower case, accents removed, white space collapsed. UTF-8 in and out.
 [[nodiscard]] std::string normalize(std::string_view text);
 // The normalized words of a query.
 [[nodiscard]] std::vector<std::string> terms(std::string_view query);

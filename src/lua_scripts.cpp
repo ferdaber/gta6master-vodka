@@ -1056,7 +1056,7 @@ bool weather_hash(lua_State* state, int index, std::uint32_t& hash) {
         return true;
     }
     for (const auto type : world->weather_types) {
-        if (same_name(i18n::utf8(i18n::Language::English, world_features::weather_name(type)), name)) {
+        if (same_name(i18n::utf8(world_features::weather_name(type)), name)) {
             hash = type;
             return true;
         }
@@ -1421,7 +1421,7 @@ std::optional<std::size_t> vehicle_argument(ActionArgs& args) {
     if (lua_type(args.state(), index) == LUA_TSTRING && (name.empty() || same_name(name, "current"))) return 0;
     for (std::size_t i = 1; i < vehicle_spawn::preset_count() && !name.empty(); ++i) {
         if (same_name(vehicle_spawn::preset_internal_name(i), name) ||
-            same_name(vehicle_spawn::preset_name(i, i18n::Language::English), name)) return i;
+            same_name(vehicle_spawn::preset_name(i), name)) return i;
     }
     args.fail("model must be a vehicle name from catalog(\"vehicles\"), or \"current\"");
     return std::nullopt;
@@ -2331,9 +2331,9 @@ static void gap(float unscaled) {
 }
 
 // The manager page. The caller holds g_scripts_mutex.
-static void draw_manager_locked(i18n::Language language) {
+static void draw_manager_locked() {
     using i18n::Text;
-    const auto text = [language](Text key) { return i18n::utf8(language, key); };
+    const auto text = [](Text key) { return i18n::utf8(key); };
     if (!g_initialized) {
         ImGui::TextDisabled("%s", text(Text::LuaUnavailable));
         return;
@@ -2367,13 +2367,13 @@ static bool begin_script_page() {
 // The Scripts tab: the manager, plus a nested tab bar when scripts registered tabs. Each sub-tab
 // scrolls in its own child, so the bar stays put. While indexing for search only the manager is
 // drawn: script tab callbacks never run then.
-void draw_scripts_page(i18n::Language language, bool indexing, bool select_manager, float tab_padding_x) {
+void draw_scripts_page(bool indexing, bool select_manager, float tab_padding_x) {
     std::lock_guard lock(g_scripts_mutex);
     const bool has_tabs = std::any_of(g_scripts.begin(), g_scripts.end(), [](const auto& script) {
         return script->enabled && script->error.empty() && script->state && !script->tabs.empty();
     });
     if (indexing || !g_initialized || !has_tabs) {
-        draw_manager_locked(language);
+        draw_manager_locked();
         return;
     }
     ImGui::PushStyleVarX(ImGuiStyleVar_FramePadding, tab_padding_x);
@@ -2381,11 +2381,11 @@ void draw_scripts_page(i18n::Language language, bool indexing, bool select_manag
     ImGui::PopStyleVar();
     if (!bar) return;
     ImGui::PushStyleVarX(ImGuiStyleVar_FramePadding, tab_padding_x);
-    const bool manager_open = ImGui::BeginTabItem(i18n::utf8(language, i18n::Text::ScriptsTab), nullptr,
+    const bool manager_open = ImGui::BeginTabItem(i18n::utf8(i18n::Text::ScriptsTab), nullptr,
         select_manager ? ImGuiTabItemFlags_SetSelected : 0);
     ImGui::PopStyleVar();
     if (manager_open) {
-        if (begin_script_page()) draw_manager_locked(language);
+        if (begin_script_page()) draw_manager_locked();
         ImGui::EndChild();
         ImGui::EndTabItem();
     }

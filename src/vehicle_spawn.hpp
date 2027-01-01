@@ -22,7 +22,7 @@ bool engine_condition(native_invoker::Entity vehicle, float& current, float& max
 bool busy() noexcept;
 std::size_t preset_count();
 // Index 0 copies the occupied model; indices 1..N use the embedded catalog.
-const char* preset_name(std::size_t index, i18n::Language language);
+const char* preset_name(std::size_t index);
 const char* preset_internal_name(std::size_t index);
 std::size_t preset_category(std::size_t index) noexcept;
 bool preset_matches(std::size_t index, std::string_view search);

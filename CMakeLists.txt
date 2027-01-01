@@ -69,7 +69,6 @@ add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 add_compile_options($<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
 
 add_library(gta6master_i18n STATIC src/i18n.cpp)
-target_link_libraries(gta6master_i18n PRIVATE advapi32)
 
 add_library(gta6master_module SHARED src/app.cpp src/native_invoker.cpp src/game_features.cpp src/logger.cpp src/lua_scripts.cpp
     src/process_memory.cpp src/saved_locations.cpp src/world_features.cpp src/trainer_features.cpp src/player_progress.cpp
@@ -88,7 +87,7 @@ target_include_directories(gta6master_module PRIVATE "${imgui_SOURCE_DIR}")
 target_compile_definitions(gta6master_module PRIVATE IMGUI_ENABLE_TEST_ENGINE
     # The menu feeds ImGui its own merged pad (XInput plus the game's GameInput pad, src/app.cpp).
     IMGUI_IMPL_WIN32_DISABLE_GAMEPAD)
-target_link_libraries(gta6master_module PRIVATE d3d11 dxgi dwmapi minhook lua54 gta6master_i18n)
+target_link_libraries(gta6master_module PRIVATE d3d11 dxgi dwmapi advapi32 minhook lua54 gta6master_i18n)
 
 add_library(gta6master_loader SHARED src/loader.cpp)
 set_target_properties(gta6master_loader PROPERTIES OUTPUT_NAME gta6master-loader)
