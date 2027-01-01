@@ -18,7 +18,8 @@
 //   3. a clear lane spot is used like any other, instead of being swapped for a clear spot of another
 //      type. The game itself moves a lane spot to the side of the road;
 //   4. a car that was already close moves without the camera pan that hides it. The pan stays when the
-//      player is in the ordered car, because it is what takes the player out before the car moves.
+//      player is in the ordered car, because it is what takes the player out before the car moves;
+//   5. the camera no longer turns toward such a car after the delivery.
 // All are patches of the delivery script's bytecode in memory; nothing goes into the save.
 //
 // Background: re-kit/reports/scooter-bros-dropoff-placement.md. The script is
@@ -31,7 +32,7 @@ using scooter_bros::kProgramHash;
 using scooter_bros::kServiceTypeHash;
 
 inline constexpr std::uint32_t kCodeSize = 0x0044C5CFu;  // 0e8e47d1 in build 1.0.2.1
-inline constexpr std::size_t kSiteCount = 6;
+inline constexpr std::size_t kSiteCount = 7;
 inline constexpr std::size_t kMaxWindow = 118;
 inline constexpr std::size_t kMaxPatch = 90;
 
@@ -109,6 +110,14 @@ inline constexpr std::array<Site, kSiteCount> kSites{{
       0xE6, 0x7A, 0x08, 0x3E, 0x5D, 0x85, 0xB1, 0xB3, 0x85, 0xD7, 0xC3, 0x99, 0xC1, 0x20, 0xA6, 0xC0, 0x69, 0x19,
       0x93, 0x1F, 0xCD, 0x05, 0x40, 0x37, 0x22, 0xC1, 0x1A, 0x7A, 0x08, 0x40, 0x0F, 0x15, 0xC4, 0xDD, 0x0B, 0xDD,
       0x0B, 0x1A, 0x90, 0x1F, 0xCD, 0xA5, 0xEF, 0xFC, 0x22, 0x02, 0xB5, 0xD7, 0x32, 0xF5, 0x88, 0xA9, 0x8D, 0xE6}},
+    // f_3941c7 (reset after a delivery): the start of the block that turns the camera toward a car that
+    // was already close ("push.bit 12; stloc") becomes a br past that block. Without the pan the turn
+    // is a visible snap.
+    {"camera turn", 0x394862u, 33, 0x39486Au, 6,
+     {0x1F, 0xCD, 0x65, 0xCD, 0xEF, 0x22, 0x55, 0xD0, 0x27, 0x58, 0x39, 0x7B, 0xE1, 0xED, 0x89, 0x82, 0x65, 0xDC,
+      0x32, 0xED, 0xA0, 0xC4, 0xDC, 0x32, 0xED, 0xE5, 0xD3, 0xE3, 0x21, 0x49, 0x94, 0xA7, 0xB6},
+     {0x27, 0x58, 0x39, 0x7B, 0xE1, 0xED},
+     {0x2C, 0x95, 0xCE, 0x94, 0xA7, 0xB6}},
 }};
 
 [[nodiscard]] constexpr std::size_t patch_index(const Site& site) noexcept {

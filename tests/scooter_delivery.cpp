@@ -98,7 +98,8 @@ int main() {
     static_assert(kRequestFlags == 0x68 && kSpot == 0x78 && kSpotType == 0x88 && kHeading == 0xEC && kAttempt == 0xF8 &&
                   kSearchCenter == 0x138);
     static_assert(patch_index(kSites[0]) == 17 && patch_index(kSites[1]) == 20 && patch_index(kSites[2]) == 15 &&
-                  patch_index(kSites[3]) == 17 && patch_index(kSites[4]) == 22 && patch_index(kSites[5]) == 21);
+                  patch_index(kSites[3]) == 17 && patch_index(kSites[4]) == 22 && patch_index(kSites[5]) == 21 &&
+                  patch_index(kSites[6]) == 8);
     for (const auto& site : kSites) CHECK(classify_site(site, site.window) == SiteState::Original);
     // Script operands are encoded by position: both weights become the same 1.0f.
     CHECK(kSites[0].patched == kSites[2].patched);
