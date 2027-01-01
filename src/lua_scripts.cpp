@@ -10,6 +10,7 @@
 #include "mission_save.hpp"
 #include "ride_skip.hpp"
 #include "scooter_bros.hpp"
+#include "scooter_delivery.hpp"
 #include "saved_locations.hpp"
 #include "trainer_features.hpp"
 #include "ui_style.hpp"
@@ -1216,6 +1217,8 @@ constexpr TrainerOption kTrainerOptions[]{
         [](bool value) { return fitness_features::set_toggle(fitness_features::Toggle::DisableCardioCooldown, value); }},
     {"auto_skip_journey", ride_skip::available, ride_skip::enabled, ride_skip::set_enabled},
     {"scooter_bros_credits", scooter_bros::available, scooter_bros::enabled, scooter_bros::set_enabled},
+    {"better_scooter_delivery", scooter_delivery::available, scooter_delivery::enabled,
+        scooter_delivery::set_enabled},
     {"save_during_missions", mission_save::available, mission_save::enabled, mission_save::set_enabled},
     {"lock_lucia_profile", player_progress::criminal_record_available, [] { return player_progress::criminal_lock_enabled(0); },
         [](bool value) { return player_progress::set_criminal_lock(0, value); }},
