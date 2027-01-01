@@ -72,7 +72,7 @@ add_library(gta6master_i18n STATIC src/i18n.cpp)
 
 add_library(gta6master_module SHARED src/app.cpp src/native_invoker.cpp src/game_features.cpp src/logger.cpp src/lua_scripts.cpp
     src/process_memory.cpp src/saved_locations.cpp src/world_features.cpp src/trainer_features.cpp src/player_progress.cpp
-    src/vehicle_spawn.cpp src/vehicle_paint.cpp src/fitness_features.cpp src/cheat_features.cpp src/builtin_cheats.cpp src/ride_skip.cpp src/scooter_bros.cpp src/scooter_delivery.cpp src/watercraft.cpp src/bret_script.cpp src/bret_payment.cpp src/bret_pickup.cpp src/bret_lucia.cpp src/mission_save.cpp src/tool_unlocks.cpp src/pns_unlocks.cpp src/loadout_anywhere.cpp src/script_heap.cpp src/script_call.cpp src/script_code.cpp src/game_speed_hook.cpp src/fault_guard.cpp src/host_input.cpp src/pad_filter.cpp
+    src/vehicle_spawn.cpp src/fitness_features.cpp src/cheat_features.cpp src/builtin_cheats.cpp src/ride_skip.cpp src/scooter_bros.cpp src/scooter_delivery.cpp src/watercraft.cpp src/bret_script.cpp src/bret_payment.cpp src/bret_pickup.cpp src/bret_lucia.cpp src/mission_save.cpp src/tool_unlocks.cpp src/pns_unlocks.cpp src/loadout_anywhere.cpp src/script_heap.cpp src/script_call.cpp src/script_code.cpp src/game_speed_hook.cpp src/fault_guard.cpp src/host_input.cpp src/pad_filter.cpp
     src/menu_search.cpp src/hotkeys.cpp
     "${imgui_SOURCE_DIR}/imgui.cpp"
     "${imgui_SOURCE_DIR}/imgui_draw.cpp"
@@ -174,6 +174,9 @@ if(BUILD_TESTING)
     add_executable(gta6master_cash_deposit_test tests/cash_deposit.cpp)
     target_include_directories(gta6master_cash_deposit_test PRIVATE src)
     add_test(NAME cash_deposit_logic COMMAND gta6master_cash_deposit_test)
+    add_executable(gta6master_money_limits_test tests/money_limits.cpp)
+    target_include_directories(gta6master_money_limits_test PRIVATE src)
+    add_test(NAME money_limits_raise_and_restore COMMAND gta6master_money_limits_test)
     add_executable(gta6master_tool_unlocks_test tests/tool_unlocks.cpp)
     target_include_directories(gta6master_tool_unlocks_test PRIVATE src)
     add_test(NAME tool_unlocks_logic COMMAND gta6master_tool_unlocks_test)
@@ -189,6 +192,9 @@ if(BUILD_TESTING)
     add_executable(gta6master_saved_locations_test tests/saved_locations.cpp src/saved_locations.cpp)
     target_include_directories(gta6master_saved_locations_test PRIVATE src)
     add_test(NAME saved_locations_reorder COMMAND gta6master_saved_locations_test)
+    add_executable(gta6master_teleport_landing_test tests/teleport_landing.cpp)
+    target_include_directories(gta6master_teleport_landing_test PRIVATE src)
+    add_test(NAME teleport_landing_logic COMMAND gta6master_teleport_landing_test)
     add_executable(gta6master_favorites_test tests/favorites.cpp)
     target_include_directories(gta6master_favorites_test PRIVATE src)
     add_test(NAME favorites_order_and_startup COMMAND gta6master_favorites_test)
@@ -197,7 +203,7 @@ if(BUILD_TESTING)
     add_executable(gta6master_ui_preview tests/ui/preview.cpp tests/ui/search_hooks.cpp tests/ui/fake_runtime.cpp
         src/game_features.cpp src/logger.cpp src/lua_scripts.cpp src/process_memory.cpp src/saved_locations.cpp
         src/world_features.cpp src/trainer_features.cpp src/player_progress.cpp src/vehicle_spawn.cpp
-        src/vehicle_paint.cpp src/fitness_features.cpp src/cheat_features.cpp src/builtin_cheats.cpp src/ride_skip.cpp src/scooter_bros.cpp src/scooter_delivery.cpp src/watercraft.cpp src/bret_script.cpp src/bret_payment.cpp src/bret_pickup.cpp src/bret_lucia.cpp src/mission_save.cpp src/tool_unlocks.cpp src/pns_unlocks.cpp src/loadout_anywhere.cpp src/script_heap.cpp src/script_call.cpp src/script_code.cpp
+        src/fitness_features.cpp src/cheat_features.cpp src/builtin_cheats.cpp src/ride_skip.cpp src/scooter_bros.cpp src/scooter_delivery.cpp src/watercraft.cpp src/bret_script.cpp src/bret_payment.cpp src/bret_pickup.cpp src/bret_lucia.cpp src/mission_save.cpp src/tool_unlocks.cpp src/pns_unlocks.cpp src/loadout_anywhere.cpp src/script_heap.cpp src/script_call.cpp src/script_code.cpp
         src/game_speed_hook.cpp src/fault_guard.cpp src/host_input.cpp src/hotkeys.cpp src/pad_filter.cpp
         "${imgui_SOURCE_DIR}/imgui.cpp"
         "${imgui_SOURCE_DIR}/imgui_draw.cpp"

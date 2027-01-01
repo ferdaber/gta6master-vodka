@@ -120,22 +120,12 @@ const char* LookupLabelWithoutReference(uint32_t label, bool empty_on_missing);
 
 CSV 中 `technical_name_image_rva` 是对应字符串在 Scarlett 映像中的 RVA，不是文件偏移，也不是函数入口。327 条表项并未在游戏中逐一请求或生成。
 
-## 接入菜单的实现顺序
+## 菜单使用的目录：vehicles.tsv
 
-1. 以 327 条 PS5 候选为基础，加入 24 类筛选和文本搜索；保留“复制当前载具车型”。这些分类先明确来自 PS5 表。
-2. 进入剧情后读取 Scarlett 模型目录，把新发现的 key 与候选表按 uint64 合并、去重；目录外的新车型暂按已确认的物理 VehicleType 分组或放入“其他”，不套用年份字段。
-3. 分批调用模型有效性/载具类型查询，并用 `0x18E48FD30685E9FA` 取得显示标签，经 `0x010FBF80(label, false)` 解析文字。没有 archetype 时可使用已就绪目录的 payload `+0xB0`，再回退到 41 个备用名称或 30 个内部名。
-4. 界面只读取已复制的列表快照，显示当前可用条目数；刷新和切换游戏语言时重新解析名称。没有可读名称的记录保留后备标识，避免静默丢失车型。
-5. 点击生成仍走现有单次请求、模型加载和超时流程。模型通过两项查询，只能说明能解析且为载具，不能保证可驾驶、适合当前地形或能用普通刷车路径创建。挂车、列车等独立分组，未核对的类型不自动上车。
+用户提供的 `vehicles.tsv` 包含 `model/mm3_lo64/label/display` 四列，共 329 个非重复模型。离线计算确认全部模型 key 与小写内部名的 MurmurHash3 x64 128、seed 0、h1 一致；其中包含以上 PS5 表全部 327 个 key，另外两个是 `annihilator`、`jetmax`。325 条有显示名称，4 条（`annihilator`、`bus2_dmg`、`bus2_frag`、`jetmax`）用内部名回退。
 
-现有刷车代码保持原样，此次成果为目录解析依据和离线候选数据。尚未完成 Scarlett 运行时目录数量、全部本地化名称和逐车型生成效果的验证。
+原始表保存在 [data/vehicles.tsv](../data/vehicles.tsv)，由 [tools/import_vehicle_catalog.py](../tools/import_vehicle_catalog.py) 生成 [src/vehicle_catalog.inc](../src/vehicle_catalog.inc)。导入器按完整 key 合并 PS5 分类、拒绝重复/无效字段并按显示名称排序；另外两个车型暂归入“其他”，不推测平台目录分类。普通 C++/CI 构建直接使用已提交的生成文件，不依赖 Python 或用户下载目录；修改数据后需重新运行导入器并编译 DLL。
 
-## 后续：接入用户提供的 vehicles.tsv
+菜单提供 329 个候选、24 类加“其他”和名称/内部名搜索，不读取上文的运行时目录。不同条目以稳定索引区分，重名不互相覆盖；筛选不重置已选模型，界面另显示已选车型。刷车按 uint64 key 进行，流程见[车辆生成分析](vehicle-spawn-scarlett.md)。
 
-用户后续提供的 `vehicles.tsv` 包含 `model/mm3_lo64/label/display` 四列，共 329 个非重复模型。离线计算确认全部模型 key 与小写内部名的 MurmurHash3 x64 128、seed 0、h1 一致；其中包含以上 PS5 表全部 327 个 key，另外两个是 `annihilator`、`jetmax`。325 条有显示名称，4 条（`annihilator`、`bus2_dmg`、`bus2_frag`、`jetmax`）用内部名回退。
-
-本次接入将原始表保存到 [data/vehicles.tsv](../data/vehicles.tsv)，运行 [tools/import_vehicle_catalog.py](../tools/import_vehicle_catalog.py) 生成 [src/vehicle_catalog.inc](../src/vehicle_catalog.inc)。导入器按完整 key 合并 PS5 分类、拒绝重复/无效字段并按显示名称排序；另外两个车型暂归入“其他”，不推测平台目录分类。普通 C++/CI 构建直接使用已提交的生成文件，不依赖 Python 或用户下载目录；修改数据后需重新运行导入器并编译 DLL。
-
-菜单已从四个预设扩展为 329 个候选、24 类加“其他”、名称/内部名搜索，以及独立的“复制当前载具车型”。不同条目以稳定索引区分，重名不互相覆盖；筛选不重置已选模型，界面另显示已选车型。刷车仍按 uint64 key 调用既有有效性检查、模型加载和单次请求流程，未添加未经核对的运行时目录函数调用。
-
-`label` 保留在 TSV 中用于溯源，本次显示名称直接来自 `display`，不将标签字符串当模型名或模型编号。车型名称随原始表，菜单控件和分类随修改器语言切换。此次目录接入不代表 329 个模型均已在游戏内验证，尤其挂车、列车仍有独立生成流程的限制。
+`label` 保留在 TSV 中用于溯源，显示名称直接来自 `display`，不将标签字符串当模型名或模型编号。车型名称随原始表。收录在目录中不代表 329 个模型均已在游戏内验证，尤其挂车、列车仍有独立生成流程的限制。

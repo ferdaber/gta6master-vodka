@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <cstring>
 
-// Change loadout anywhere (Player tab): patches of the LIVE BYTECODE of the script program
+// Change loadout anywhere (Gameplay tab, "Loadout"): patches of the LIVE BYTECODE of the script program
 // gamemodes (947d998bd81f7ac1_17ca1d94), in named patch sets that are switched independently.
 // Spec: re-kit/reports/loadout-swap-anywhere.md, "RESULT".
 //

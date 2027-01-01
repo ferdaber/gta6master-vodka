@@ -8,7 +8,6 @@
 #include "trainer_features.hpp"
 #include "player_progress.hpp"
 #include "vehicle_spawn.hpp"
-#include "vehicle_paint.hpp"
 #include "fitness_features.hpp"
 #include "builtin_cheats.hpp"
 #include "carried.hpp"
@@ -299,7 +298,6 @@ constexpr Text weapon_categories[]{
     Text::WeaponCategoryExplosives, Text::WeaponCategorySpecial, Text::WeaponCategoryMelee,
     Text::WeaponCategorySports, Text::WeaponCategoryEquipment,
 };
-constexpr int weapon_explosive_category = 9;
 // ImGui drag-and-drop payload type for reordering saved locations (at most 32 characters).
 constexpr char kLocationDragPayload[] = "gta6master.saved_location";
 // hotkeys.hpp spells the virtual-key codes out so it builds without Windows.h.
@@ -312,8 +310,8 @@ constexpr Text hotkey_labels[]{Text::MenuHotkeyPrimary, Text::MenuHotkeySecondar
     Text::GameSpeedHotkey, Text::ClearWantedHotkey, Text::BringSecondCharacterHotkey,
     Text::CopyCoordinatesHotkey, Text::GoToCoordinatesHotkey, Text::ReloadTrainerHotkey};
 static_assert(std::size(hotkey_labels) == hotkeys::kActionCount);
-// Issue #9: noclip lives in the Kerosene mod; the Player tab links to it.
-constexpr const char* kKeroseneUrl = "https://github.com/ACDevkit/Kerosene";
+// How far ahead of the player the partner, trailers and trains are placed, in meters.
+constexpr float kAheadDistance = 6.0f;
 
 // "$1,234,567"
 std::string dollars(std::int64_t amount) {
@@ -390,14 +388,11 @@ std::vector<std::wstring> worktree_folders(const std::wstring& root) {
 // On/off options that can be starred as favorites and switched on at startup.
 // The id is persisted in the registry; never rename an existing id.
 enum class Option {
-    GodMode, KeepVitals, DisableSpecialAbility, OneShotKill, TeleportGun, AutoWalk, DrunkEffect,
-    FirstPerson, InfiniteFocus, FastRun, NoGravity, EntityNoGravity, NoRagdoll, Invisible,
-    InfiniteBreath, AutoHeal, NoDamage, FreezePosition, NoCollision, OnlyPlayerDamage,
-    InfiniteStamina, NeverWanted, DisableWantedSystem, EveryoneIgnore, PoliceIgnore,
-    AutoRepair, InfiniteFuel, AutoUpright, VehicleNoGravity, VehicleInvisible, BulletproofTyres,
-    VehicleInvincible, Nitro, InfiniteAmmoAllWeapons, KeepWeaponsOnDeath, AutoRefillAmmo,
-    InfiniteAmmoClip, InfiniteAmmo, AutoWaypoint, FollowSystemClock, ClockPause, RandomPedsFlee,
-    NoRandomPolice, NoRandomTrains, NoRandomBoats, PauseGame, Blackout, GameSpeed,
+    GodMode, KeepVitals, DrunkEffect, FirstPerson, InfiniteFocus, Invisible, InfiniteStamina,
+    NeverWanted, EveryoneIgnore, PoliceIgnore,
+    AutoRepair, InfiniteFuel, AutoUpright, VehicleInvisible, BulletproofTyres, VehicleInvincible, Nitro,
+    InfiniteAmmoClip, InfiniteAmmo, AutoWaypoint, ClockPause,
+    NoRandomPolice, NoRandomTrains, NoRandomBoats, PauseGame, GameSpeed,
     DisableStrengthDecay, DisableCardioDecay, DisableHunger, DisableTiredness,
     DisableStrengthCooldown, DisableCardioCooldown,
     CheatsKeepSavingAndProgress, CheatsUnlockBeforeStoryEnd, CheatsUnlockAll,
@@ -412,6 +407,7 @@ enum class Option {
     LoadoutAnywhere, LoadoutOutfits,
     LockLuciaProfile, LockJasonProfile, LockRelationship,
     SaveDuringMissions,
+    NoMoneyLimit,
     Count
 };
 
@@ -460,17 +456,6 @@ constexpr OptionSpec option_specs[]{
         [](bool value) { return value == gf::invincibility_enabled() || gf::toggle_invincibility(); }},
     {Option::KeepVitals, "keep_vitals", Text::KeepVitalsFull, [] { return gf::keep_vitals_available(); },
         [] { return gf::keep_vitals_enabled(); }, [](bool value) { return gf::set_keep_vitals_enabled(value); }},
-    {Option::DisableSpecialAbility, "disable_special_ability", Text::DisableSpecialAbility,
-        [] { return gf::special_ability_disable_available(); }, [] { return gf::special_ability_disabled(); },
-        [](bool value) { return gf::set_special_ability_disabled(value); }},
-    {Option::OneShotKill, "one_shot_kill", Text::OneShotKill,
-        [] { return gf::shooting_modifiers_available() || gf::one_shot_kill_enabled(); },
-        [] { return gf::one_shot_kill_enabled(); }, [](bool value) { return gf::set_one_shot_kill_enabled(value); }},
-    {Option::TeleportGun, "teleport_gun", Text::TeleportGun,
-        [] { return gf::shooting_modifiers_available() || gf::teleport_gun_enabled(); },
-        [] { return gf::teleport_gun_enabled(); }, [](bool value) { return gf::set_teleport_gun_enabled(value); }},
-    {Option::AutoWalk, "auto_walk", Text::AutoWalk, [] { return gf::auto_walk_available(); },
-        [] { return gf::auto_walk_enabled(); }, [](bool value) { return gf::set_auto_walk_enabled(value); }},
     {Option::DrunkEffect, "drunk_effect", Text::DrunkEffect, [] { return gf::drunk_effect_available(); },
         [] { return gf::drunk_effect_enabled(); }, [](bool value) { return gf::set_drunk_effect_enabled(value); }},
     {Option::FirstPerson, "first_person", Text::FirstPersonCamera, [] { return gf::first_person_available(); },
@@ -478,29 +463,13 @@ constexpr OptionSpec option_specs[]{
     {Option::InfiniteFocus, "infinite_focus", Text::InfiniteFocus,
         [] { return gf::infinite_focus_available(); }, [] { return gf::infinite_focus_enabled(); },
         [](bool value) { return gf::set_infinite_focus_enabled(value); }},
-    {Option::FastRun, "fast_run", Text::FastRun,
-        [] { return gf::move_rate_available() && !gf::fast_run_pending(); },
-        [] { return gf::fast_run_enabled(); }, [](bool value) { return gf::set_fast_run_enabled(value); }},
-    {Option::NoGravity, "no_gravity", Text::NoGravity,
-        [] { return gf::no_gravity_available() && !gf::no_gravity_pending(); },
-        [] { return gf::no_gravity_enabled(); }, [](bool value) { return gf::set_no_gravity_enabled(value); }},
-    TRAINER_TOGGLE(Option::EntityNoGravity, "entity_no_gravity", Text::EntityNoGravity, Toggle::EntityGravity),
-    TRAINER_TOGGLE(Option::NoRagdoll, "no_ragdoll", Text::NoRagdoll, Toggle::NoRagdoll),
     TRAINER_TOGGLE(Option::Invisible, "invisible", Text::Invisible, Toggle::Invisible),
-    TRAINER_TOGGLE(Option::InfiniteBreath, "infinite_breath", Text::InfiniteBreath, Toggle::InfiniteBreath),
-    TRAINER_TOGGLE(Option::AutoHeal, "auto_heal", Text::AutoHeal, Toggle::AutoHeal),
-    TRAINER_TOGGLE(Option::NoDamage, "no_damage", Text::NoDamage, Toggle::NoDamage),
-    TRAINER_TOGGLE(Option::FreezePosition, "freeze_position", Text::FreezePosition, Toggle::FreezePosition),
-    TRAINER_TOGGLE(Option::NoCollision, "no_collision", Text::NoCollision, Toggle::NoCollision),
-    TRAINER_TOGGLE(Option::OnlyPlayerDamage, "only_player_damage", Text::OnlyPlayerDamage, Toggle::OnlyPlayerDamage),
     {Option::InfiniteStamina, "infinite_stamina", Text::InfiniteStamina, [] { return gf::stamina_available(); },
         [] { return gf::infinite_stamina_enabled(); }, [](bool value) { return gf::set_infinite_stamina(value); }},
     {Option::NeverWanted, "never_wanted", Text::EnableNeverWanted,
         [] { return gf::never_wanted_available() && !gf::never_wanted_pending(); },
         [] { return gf::never_wanted_enabled(); },
         [](bool value) { return value == gf::never_wanted_enabled() || gf::toggle_never_wanted(); }},
-    POLICY_TOGGLE(Option::DisableWantedSystem, "disable_wanted_system", Text::DisableWantedSystem,
-        PlayerPolicy::DisableWanted),
     POLICY_TOGGLE(Option::EveryoneIgnore, "everyone_ignore", Text::EveryoneIgnorePlayer, PlayerPolicy::EveryoneIgnore),
     POLICY_TOGGLE(Option::PoliceIgnore, "police_ignore", Text::PoliceIgnorePlayer, PlayerPolicy::PoliceIgnore),
     TRAINER_TOGGLE(Option::AutoRepair, "auto_repair", Text::AutoRepair, Toggle::AutoRepair),
@@ -512,23 +481,11 @@ constexpr OptionSpec option_specs[]{
         [] { return gf::vehicle_controls_available() &&
             (gf::auto_upright_available() || gf::auto_upright_enabled()); },
         [] { return gf::auto_upright_enabled(); }, [](bool value) { return gf::set_auto_upright_enabled(value); }},
-    {Option::VehicleNoGravity, "vehicle_no_gravity", Text::VehicleNoGravity,
-        [] { return gf::vehicle_no_gravity_available() && !gf::vehicle_no_gravity_pending(); },
-        [] { return gf::vehicle_no_gravity_enabled(); },
-        [](bool value) { return gf::set_vehicle_no_gravity_enabled(value); }},
     TRAINER_TOGGLE(Option::VehicleInvisible, "vehicle_invisible", Text::VehicleInvisible, Toggle::VehicleInvisible),
     TRAINER_TOGGLE(Option::BulletproofTyres, "bulletproof_tyres", Text::BulletproofTyres, Toggle::BulletproofTyres),
     TRAINER_TOGGLE(Option::VehicleInvincible, "vehicle_invincible", Text::VehicleInvincibility,
         Toggle::VehicleInvincible),
     TRAINER_TOGGLE(Option::Nitro, "nitro", Text::Nitro, Toggle::Nitro),
-    {Option::InfiniteAmmoAllWeapons, "infinite_ammo_all", Text::InfiniteAmmoAllWeapons,
-        [] { return gf::all_weapons_ammo_available(); }, [] { return gf::all_weapons_ammo_enabled(); },
-        [](bool value) { return gf::set_all_weapons_ammo_enabled(value); }},
-    {Option::KeepWeaponsOnDeath, "keep_weapons_on_death", Text::KeepWeaponsOnDeath,
-        [] { return gf::keep_weapons_on_death_available(); }, [] { return gf::keep_weapons_on_death_enabled(); },
-        [](bool value) { return gf::set_keep_weapons_on_death_enabled(value); }},
-    {Option::AutoRefillAmmo, "auto_refill_ammo", Text::AutoRefillAmmo, [] { return gf::auto_refill_available(); },
-        [] { return gf::auto_refill_enabled(); }, [](bool value) { return gf::set_auto_refill_enabled(value); }},
     {Option::InfiniteAmmoClip, "infinite_ammo_clip", Text::InfiniteAmmoClip,
         [] { return gf::infinite_ammo_available(); }, [] { return gf::infinite_ammo_enabled(); },
         [](bool value) { return gf::set_infinite_ammo(value); }},
@@ -538,19 +495,13 @@ constexpr OptionSpec option_specs[]{
     {Option::AutoWaypoint, "auto_waypoint", Text::AutoWaypoint,
         [] { return gf::waypoint_teleport_available() || gf::auto_waypoint_enabled(); },
         [] { return gf::auto_waypoint_enabled(); }, [](bool value) { return gf::set_auto_waypoint_enabled(value); }},
-    {Option::FollowSystemClock, "follow_system_clock", Text::FollowSystemClock, [] { return wf::clock_available(); },
-        [] { return wf::clock_sync_enabled(); }, [](bool value) { return wf::set_clock_sync_enabled(value); }},
     {Option::ClockPause, "clock_pause", Text::ClockPause, [] { return wf::clock_pause_available(); },
         [] { return wf::clock_pause_enabled(); }, [](bool value) { return wf::set_clock_paused(value); }},
-    {Option::RandomPedsFlee, "random_peds_flee", Text::RandomPedsFlee, [] { return gf::random_peds_flee_available(); },
-        [] { return gf::random_peds_flee_enabled(); }, [](bool value) { return gf::set_random_peds_flee_enabled(value); }},
     RANDOM_WORLD_TOGGLE(Option::NoRandomPolice, "no_random_police", Text::NoRandomPolice, RandomWorldFeature::Police),
     RANDOM_WORLD_TOGGLE(Option::NoRandomTrains, "no_random_trains", Text::NoRandomTrains, RandomWorldFeature::Trains),
     RANDOM_WORLD_TOGGLE(Option::NoRandomBoats, "no_random_boats", Text::NoRandomBoats, RandomWorldFeature::Boats),
     {Option::PauseGame, "pause_game", Text::PauseGame, [] { return wf::game_pause_available(); },
         [] { return wf::game_paused(); }, [](bool value) { return wf::set_game_paused(value); }},
-    {Option::Blackout, "blackout", Text::Blackout, [] { return wf::far_lights_available(); },
-        [] { return wf::far_lights_disabled(); }, [](bool value) { return wf::set_far_lights_disabled(value); }},
     {Option::GameSpeed, "game_speed", Text::GameSpeedEnabled, [] { return wf::time_scale_available(); },
         [] { return wf::time_scale_enabled(); }, [](bool value) { return wf::set_time_scale_enabled(value); }},
     {Option::DisableStrengthDecay, "disable_strength_decay", Text::FitnessDisableStrengthDecay,
@@ -654,6 +605,10 @@ constexpr OptionSpec option_specs[]{
     {Option::SaveDuringMissions, "save_during_missions", Text::SaveDuringMissions,
         [] { return mission_save::available(); }, [] { return mission_save::enabled(); },
         [](bool value) { return mission_save::set_enabled(value); }},
+    {Option::NoMoneyLimit, "no_money_limit", Text::NoMoneyLimit,
+        [] { return player_progress::no_money_limit_available() || player_progress::no_money_limit_enabled(); },
+        [] { return player_progress::no_money_limit_enabled(); },
+        [](bool value) { return player_progress::set_no_money_limit(value); }},
 };
 
 #undef TRAINER_TOGGLE
@@ -685,18 +640,20 @@ constexpr builtin_cheats::SlotCheat slot_cheat_of_option(Option option) {
     }
 }
 
-// Menu tabs in display order. Search results and jumps refer to tabs by this value.
 // Menu categories in display order (the sidebar rows). Search results and jumps refer to them by this value;
 // nothing persisted stores it.
-enum class MenuTab { Favorites, Player, Vehicle, Weapons, InGameCheats, Teleport, World, Progress, Scripts, Settings, Count };
+enum class MenuTab { Favorites, Player, Vehicle, Weapons, InGameCheats, Teleport, World, Gameplay, Progress, Settings,
+    Scripts, Log, Count };
 
 constexpr Text menu_tab_labels[]{Text::FavoritesTab, Text::PlayerTab, Text::VehicleTab, Text::WeaponsTab,
-    Text::InGameCheatsTab, Text::MapTab, Text::WorldTab, Text::AttributesTab, Text::ScriptsTab, Text::SettingsTab};
+    Text::InGameCheatsTab, Text::MapTab, Text::WorldTab, Text::GameplayTab, Text::AttributesTab, Text::SettingsTab,
+    Text::ScriptsTab, Text::LogTab};
 static_assert(std::size(menu_tab_labels) == static_cast<std::size_t>(MenuTab::Count));
 
-// Tabs the search indexes, in result order. Favorites comes last so options keep their own tab.
+// Tabs the search indexes, in result order: all but the log. Favorites comes last so options keep their own tab.
 constexpr MenuTab searchable_tabs[]{MenuTab::Player, MenuTab::Vehicle, MenuTab::Weapons, MenuTab::InGameCheats,
-    MenuTab::Teleport, MenuTab::World, MenuTab::Progress, MenuTab::Scripts, MenuTab::Settings, MenuTab::Favorites};
+    MenuTab::Teleport, MenuTab::World, MenuTab::Gameplay, MenuTab::Progress, MenuTab::Settings, MenuTab::Scripts,
+    MenuTab::Favorites};
 
 constexpr std::size_t recent_search_limit = 8;
 
@@ -886,8 +843,6 @@ LRESULT CALLBACK menu_proc(HWND window, UINT message, WPARAM wparam, LPARAM lpar
         return 0;
     }
 #endif
-    if (message == WM_NCHITTEST && GetPropW(window, L"gta6master.speedometer.overlay"))
-        return HTTRANSPARENT;
     if (message == WM_NCHITTEST) {
         const LRESULT hit = DefWindowProcW(window, message, wparam, lparam);
         if (hit != HTCLIENT) return hit;
@@ -971,8 +926,6 @@ public:
         ComPtr<ID3D11Texture2D> buffer;
         if (FAILED(swap_chain_->GetBuffer(0, IID_PPV_ARGS(&buffer))) ||
             FAILED(device_->CreateRenderTargetView(buffer.Get(), nullptr, &target_))) return false;
-        buffer_width_ = width_;
-        buffer_height_ = height_;
         ComPtr<IDXGIFactory> factory;
         if (SUCCEEDED(swap_chain_->GetParent(IID_PPV_ARGS(&factory)))) {
             factory->MakeWindowAssociation(window_, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
@@ -1112,6 +1065,7 @@ public:
             if (!fitness_features::apply_hook_request()) game_features::report_status(Text::FitnessMultiplierFailed);
             // Built-in Cheats unlock hook also belongs to this thread.
             cheat_features::apply_hook_request();
+            player_progress::sync_money_limit();
             apply_autostart();
             poll_loader_message();
             poll_coordinate_copy();
@@ -1139,16 +1093,7 @@ public:
             const bool escape_pressed = escape && !previous_escape;
             previous_escape = escape;
 
-            if (IsWindowVisible(window_) && overlay_active_) {
-                if (menu_pressed && foreground == game) {
-                    if (pause_game_before_menu(game)) previous_escape = true;
-                    open(game);
-                } else if (IsIconic(game) || foreground != game) {
-                    ShowWindow(window_, SW_HIDE);
-                } else if (FAILED(draw())) {
-                    break;
-                }
-            } else if (IsWindowVisible(window_)) {
+            if (IsWindowVisible(window_)) {
 #if defined(GTA6MASTER_TESTING)
                 const bool test_override = test_visibility_override.load();
 #else
@@ -1171,10 +1116,7 @@ public:
                     break;
                 }
             } else if (foreground == game && !IsIconic(game)) {
-                if (overlay_enabled_ && overlay_active_) {
-                    show_speedometer_overlay(game);
-                    if (FAILED(draw())) break;
-                } else if (menu_pressed) {
+                if (menu_pressed) {
                     if (pause_game_before_menu(game)) previous_escape = true;
                     open(game);
                 } else {
@@ -1184,11 +1126,10 @@ public:
                 }
             }
             // The game reads a neutral pad while the menu has focus (pad_filter).
-            pad_filter::set_blocked(IsWindowVisible(window_) && !overlay_active_ &&
-                GetForegroundWindow() == window_);
+            pad_filter::set_blocked(IsWindowVisible(window_) && GetForegroundWindow() == window_);
         }
-        InterlockedExchange(&menu_open, IsWindowVisible(window_) && !overlay_active_);
-        close(game, false);
+        InterlockedExchange(&menu_open, IsWindowVisible(window_) != FALSE);
+        close(game);
         pad_filter::set_blocked(false);
     }
 
@@ -1226,8 +1167,8 @@ private:
             game_features::clear_wanted_level();
             break;
         case HotkeyAction::BringSecondCharacter:
-            gta6master_log::write("Bring second character hotkey pressed.");
-            game_features::bring_secondary_player(spawn_distance_);
+            gta6master_log::write("Teleport partner here hotkey pressed.");
+            game_features::bring_secondary_player(kAheadDistance);
             break;
         case HotkeyAction::CopyCoordinates:
             if (!game_features::coordinate_teleport_available()) {
@@ -1409,19 +1350,9 @@ private:
     static const char* text(Text key) { return i18n::utf8(key); }
 
     void load_preferences() {
+        auto_pause_ = auto_pause_enabled();
         DWORD value{};
         DWORD size = sizeof(value);
-        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", L"VehicleSpeedUnit",
-                RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS && value <= 1)
-            speed_unit_ = static_cast<int>(value);
-        value = 0;
-        size = sizeof(value);
-        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", L"VehicleSpeedometerOverlay",
-                RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS)
-            overlay_enabled_ = value != 0;
-        auto_pause_ = auto_pause_enabled();
-        value = 0;
-        size = sizeof(value);
         if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", L"TeleportDisableWaterAvoidance",
                 RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS)
             water_avoidance_disabled_ = value != 0;
@@ -1471,7 +1402,6 @@ private:
         load_favorites();
         load_recent_searches();
         load_vehicle_lists();
-        load_paint_preferences();
         load_hotkeys();
     }
 
@@ -1508,9 +1438,9 @@ private:
 
     // A new installation (no Favorites value yet) starts with these favorites. Autostart stays
     // off by default, so they are only listed, not switched on.
-    static constexpr const char* default_favorites[]{"auto_repair", "infinite_ammo_all", "infinite_ammo_clip",
-        "infinite_ammo", "never_wanted", "nitro", "vehicle_invincible", "bulletproof_tyres", "infinite_fuel",
-        "game_speed", "no_random_police", "fast_run", "keep_vitals", "auto_waypoint", "god_mode"};
+    static constexpr const char* default_favorites[]{"auto_repair", "infinite_ammo_clip", "infinite_ammo",
+        "never_wanted", "nitro", "vehicle_invincible", "bulletproof_tyres", "infinite_fuel", "game_speed",
+        "no_random_police", "keep_vitals", "auto_waypoint", "god_mode"};
 
     void load_favorites() {
         favorites_.clear();
@@ -1697,7 +1627,6 @@ private:
     //   button_grid({...}, columns)       action buttons of one width in columns, fewer when they do not fit
     //   option_grid({cell(...), ...})     on/off options in two columns when they fit, else one
     //   value_slot(); Slider...; value_button(full_label, ...)   a value with its Set button
-    //   onoff_pairs({...})                On/Off button pairs, two pairs per row when they fit
     //   help(text) / hint(text)           dimmed note under a control / "(?)" with a tooltip
 
     float px(float unscaled) const { return unscaled * dpi_scale_; }
@@ -1897,15 +1826,6 @@ private:
         return clicked;
     }
 
-    // Whether a plain checkbox fits on the row of a slider with this label. Rows that belong together
-    // ask for all of them, so they are all laid out the same way.
-    bool check_fits_beside(const char* value_label, const char* check_label) const {
-        const auto& style = ImGui::GetStyle();
-        return ImGui::CalcItemWidth() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(value_label, nullptr, true).x +
-            style.ItemSpacing.x + ImGui::GetFrameHeight() + style.ItemInnerSpacing.x +
-            ImGui::CalcTextSize(check_label, nullptr, true).x <= ImGui::GetContentRegionAvail().x;
-    }
-
     // One cell of an option grid: a registered option (star + box) or a plain checkbox drawn by `draw`.
     struct GridCell {
         float width{};
@@ -1975,37 +1895,6 @@ private:
         });
     }
 
-    // Pairs of On/Off buttons for states the game does not let us read back. Every On button is as wide as
-    // the widest, likewise Off, so the pairs line up; two pairs share a row when both fit.
-    struct OnOffPair {
-        Text on;
-        Text off;
-        bool available;
-        std::function<void(bool)> set;
-    };
-
-    void onoff_pairs(const std::vector<OnOffPair>& pairs) {
-        const auto& style = ImGui::GetStyle();
-        float on_width = 0.0f, off_width = 0.0f;
-        for (const auto& pair : pairs) {
-            on_width = std::max(on_width, button_width(text(pair.on)));
-            off_width = std::max(off_width, button_width(text(pair.off)));
-        }
-        const float pair_width = on_width + style.ItemSpacing.x + off_width;
-        const float between = px(ui_style::kSpaceL);
-        const bool two = pair_width * 2.0f + between <= ImGui::GetContentRegionAvail().x;
-        for (std::size_t i = 0; i < pairs.size(); ++i) {
-            if (two && i % 2 == 1) ImGui::SameLine(0.0f, between);
-            ImGui::PushID(static_cast<int>(i));
-            ImGui::BeginDisabled(!pairs[i].available);
-            if (ImGui::Button(text(pairs[i].on), ImVec2(on_width, 0.0f))) pairs[i].set(true);
-            ImGui::SameLine();
-            if (ImGui::Button(text(pairs[i].off), ImVec2(off_width, 0.0f))) pairs[i].set(false);
-            ImGui::EndDisabled();
-            ImGui::PopID();
-        }
-    }
-
     // A row of a list pane: the highlight is rounded and as wide as the pane's content, the text is inset
     // from it, and a longer name gets an ellipsis. `right_text` (dimmed, right aligned) is drawn only when
     // both fit; it shares the name's centre line.
@@ -2053,6 +1942,14 @@ private:
         if (!native_invoker::ready()) {
             autostart_ready_since_ = 0;
             return;
+        }
+        // Loading a save cuts its money to the game's limits, so this one can't wait for a player. It only sets a flag
+        // and needs no action queue.
+        if (const auto limit = std::find_if(autostart_pending_.begin(), autostart_pending_.end(),
+                [](const AutostartEntry& entry) { return entry.option == Option::NoMoneyLimit; });
+            limit != autostart_pending_.end() && option_spec(Option::NoMoneyLimit).set(true)) {
+            gta6master_log::write("Favorites auto-start turned on no_money_limit.");
+            autostart_pending_.erase(limit);
         }
         // The trainer is ready long before Story Mode is loaded. Without a player the options fail or
         // stay queued, so the delay and the time limit start once there is one.
@@ -2110,13 +2007,9 @@ private:
     void open(HWND game) {
         trainer_features::set_menu_window(window_);
         close_requested_ = false;
-        const bool was_open = IsWindowVisible(window_) && !overlay_active_;
-        overlay_active_ = false;
-        RemovePropW(window_, L"gta6master.speedometer.overlay");
+        const bool was_open = IsWindowVisible(window_) != FALSE;
         auto_pause_ = auto_pause_enabled(); // It may have been changed in the registry.
-        set_window_interactive(true);
         set_gamepad_navigation(controller_shortcut_);
-        if (!resize_window(width_, height_)) return;
         RECT bounds{};
         if (!GetWindowRect(game, &bounds)) return;
         MONITORINFO monitor{sizeof(MONITORINFO)};
@@ -2132,8 +2025,6 @@ private:
         draw();
     }
 
-    // Gamepad navigation only while the menu is open: the speedometer overlay is drawn by the
-    // same ImGui context while the player drives with the controller.
     void set_gamepad_navigation(bool enabled) {
         if (!context_) return;
         auto& io = ImGui::GetIO();
@@ -2141,67 +2032,24 @@ private:
         else io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
     }
 
-    void close(HWND game, bool allow_overlay = true) {
-        set_gamepad_navigation(false);
-        const bool was_open = IsWindowVisible(window_) && !overlay_active_;
+    void close(HWND game) {
+        const bool was_open = IsWindowVisible(window_) != FALSE;
         if (was_open) lua_scripts::emit_event("menu.close");
         const bool had_focus = GetForegroundWindow() == window_;
         // Closed with Esc: wait (briefly) for the key to be released before the game gets focus
         // back, so the game does not read it as a press of its own.
         if (was_open && had_focus)
             for (int i = 0; i < 50 && key_down(VK_ESCAPE); ++i) Sleep(10);
-        if (allow_overlay && overlay_enabled_ && IsWindow(game) && !IsIconic(game)) {
-            show_speedometer_overlay(game);
-            if (had_focus) SetForegroundWindow(game);
-        } else {
-            overlay_active_ = false;
-            if (had_focus && IsWindow(game)) SetForegroundWindow(game);
-            ShowWindow(window_, SW_HIDE);
-        }
+        if (had_focus && IsWindow(game)) SetForegroundWindow(game);
+        ShowWindow(window_, SW_HIDE);
         if (was_open) resume_game_after_menu(game);
     }
 
-    // Menu and overlay opacity (Settings tab, HKCU\Software\gta6master\MenuOpacity, percent).
+    // Menu opacity (Settings tab, HKCU\Software\gta6master\MenuOpacity, percent).
     static constexpr int kMinOpacity = 40;
     void apply_opacity() {
         const int percent = std::clamp(menu_opacity_, kMinOpacity, 100);
         SetLayeredWindowAttributes(window_, 0, static_cast<BYTE>(percent * 255 / 100), LWA_ALPHA);
-    }
-
-    void set_window_interactive(bool interactive) {
-        auto extended_style = static_cast<LONG_PTR>(GetWindowLongPtrW(window_, GWL_EXSTYLE));
-        if (interactive) extended_style &= ~static_cast<LONG_PTR>(WS_EX_NOACTIVATE);
-        else extended_style |= WS_EX_NOACTIVATE;
-        SetWindowLongPtrW(window_, GWL_EXSTYLE, extended_style);
-    }
-
-    bool resize_window(int width, int height) {
-        if (width == buffer_width_ && height == buffer_height_) return true;
-        target_.Reset();
-        device_context_->OMSetRenderTargets(0, nullptr, nullptr);
-        if (FAILED(swap_chain_->ResizeBuffers(0, static_cast<UINT>(width), static_cast<UINT>(height),
-                DXGI_FORMAT_UNKNOWN, 0))) return false;
-        ComPtr<ID3D11Texture2D> buffer;
-        if (FAILED(swap_chain_->GetBuffer(0, IID_PPV_ARGS(&buffer))) ||
-            FAILED(device_->CreateRenderTargetView(buffer.Get(), nullptr, &target_))) return false;
-        buffer_width_ = width;
-        buffer_height_ = height;
-        return true;
-    }
-
-    void show_speedometer_overlay(HWND game) {
-        RECT bounds{};
-        if (!GetWindowRect(game, &bounds)) return;
-        const int overlay_width = static_cast<int>(320 * dpi_scale_);
-        const int overlay_height = static_cast<int>(82 * dpi_scale_);
-        if (!resize_window(overlay_width, overlay_height)) return;
-        overlay_active_ = true;
-        SetPropW(window_, L"gta6master.speedometer.overlay", reinterpret_cast<HANDLE>(1));
-        set_window_interactive(false);
-        const int x = bounds.left + (bounds.right - bounds.left - overlay_width) / 2;
-        const int y = bounds.bottom - overlay_height - static_cast<int>(36 * dpi_scale_);
-        SetWindowPos(window_, HWND_TOPMOST, x, y, overlay_width, overlay_height,
-            SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
 
     void draw_weapons_get() {
@@ -2237,20 +2085,13 @@ private:
             if (!found) ImGui::TextDisabled("%s", text(Text::WeaponNoMatches));
             ImGui::EndCombo();
         }
-        const int maximum_ammo = selected_weapon_ && selected_weapon_->category == weapon_explosive_category ? 99 : 999;
-        weapon_ammo_amount_ = std::clamp(weapon_ammo_amount_, 1, maximum_ammo);
-        ImGui::SliderInt(text(Text::WeaponAmmoAmount), &weapon_ammo_amount_, 1, maximum_ammo);
-        // One button for the chosen weapon and amount: the full labels, directly under them.
         flow_begin();
         if (flow_button(text(Text::AcquireWeapon), selected_weapon_ && game_features::weapon_acquisition_available() &&
                 !game_features::weapon_acquisition_pending()) && selected_weapon_)
-            game_features::acquire_weapon(selected_weapon_->key,
-                static_cast<std::uint32_t>(weapon_ammo_amount_));
+            game_features::acquire_weapon(selected_weapon_->key);
         if (flow_button(text(Text::EquipWeapon), selected_weapon_ && game_features::weapon_equip_available() &&
                 !game_features::weapon_acquisition_pending()) && selected_weapon_)
             game_features::equip_weapon(selected_weapon_->key);
-        group_gap();
-        option_grid({cell(Option::KeepWeaponsOnDeath)});
     }
 
     void draw_teleport_waypoint() {
@@ -2276,12 +2117,6 @@ private:
                 trainer_features::set_street_finding_disabled(on);
                 save_preference(L"TeleportDisableStreetFinding", on ? 1u : 0u);
             }, true, text(Text::TeleportDisableStreetFindingTooltip))});
-    }
-
-    void draw_teleport_rides() {
-        section(text(Text::TeleportRidesSection));
-        option_grid({cell(Option::AutoSkipJourney)});
-        help(text(Text::AutoSkipJourneyHint));
     }
 
     void draw_teleport_saved() {
@@ -2358,18 +2193,6 @@ private:
             game_features::save_current_location(location_name_);
     }
 
-    void draw_teleport_nudge() {
-        section(text(Text::TeleportNudgeSection));
-        ImGui::SliderFloat(text(Text::TeleportStep), &teleport_step_, 1.0f, 500.0f, "%.0f m");
-        flow_begin();
-        if (flow_button(text(Text::TeleportForward), game_features::position_step_available(game_features::PositionStep::Forward)))
-            game_features::step_current_target(game_features::PositionStep::Forward, teleport_step_);
-        if (flow_button(text(Text::TeleportUp), game_features::position_step_available(game_features::PositionStep::Up)))
-            game_features::step_current_target(game_features::PositionStep::Up, teleport_step_);
-        if (flow_button(text(Text::TeleportDown), game_features::position_step_available(game_features::PositionStep::Down)))
-            game_features::step_current_target(game_features::PositionStep::Down, teleport_step_);
-    }
-
     void draw_teleport_coordinates() {
         section(text(Text::TeleportCoordinatesHeadingSection));
         ImGui::SliderFloat(text(Text::CoordinateX), &coordinate_x_, -20000.0f, 20000.0f, "%.1f");
@@ -2395,9 +2218,7 @@ private:
             next_location_load_ = now + 1000;
         }
         draw_teleport_waypoint();
-        draw_teleport_rides();
         draw_teleport_saved();
-        draw_teleport_nudge();
         draw_teleport_coordinates();
     }
 
@@ -2429,11 +2250,7 @@ private:
         if (flow_button(text(Text::ClockMinusHour), clock_ready) && state && state->hour >= 0)
             world_features::set_clock((state->hour + 23) % 24, state->minute);
         group_gap();
-        bool hold_clock = world_features::clock_hold_enabled();
-        option_grid({cell(Option::FollowSystemClock), cell(Option::ClockPause),
-            check_cell(text(Text::ClockHold), &hold_clock, [this](bool on) {
-                world_features::set_clock_hold(on, clock_hour_, clock_minute_);
-            }, clock_ready)});
+        option_grid({cell(Option::ClockPause)});
         group_gap();
         ImGui::SliderInt(text(Text::ClockHour), &clock_hour_, 0, 23);
         ImGui::SliderInt(text(Text::ClockMinute), &clock_minute_, 0, 59);
@@ -2499,31 +2316,15 @@ private:
         section(text(Text::WorldWeatherOnlySection));
         const bool weather_known = state && !state->weather_types.empty();
         if (weather_known) {
-            if (std::find(state->weather_types.begin(), state->weather_types.end(), selected_weather_) == state->weather_types.end()) {
+            if (std::find(state->weather_types.begin(), state->weather_types.end(), selected_weather_) == state->weather_types.end())
                 selected_weather_ = state->weather_types.front();
-                if (world_features::weather_hold_enabled())
-                    world_features::set_weather_hold_enabled(true, selected_weather_);
-            }
         } else {
             ImGui::TextWrapped("%s", text(Text::WeatherUnavailable));
             group_gap();
         }
         flow_begin();
-        if (flow_button(text(Text::RestoreWeather), world_features::weather_available()))
-            world_features::restore_weather();
-        if (flow_button(text(Text::RandomWeather), world_features::random_weather_available()))
-            world_features::set_random_weather();
-        if (flow_button(text(Text::ClearWeatherOverride), world_features::clear_weather_override_available()))
+        if (flow_button(text(Text::ResetWeather), world_features::clear_weather_override_available()))
             world_features::clear_weather_override();
-        group_gap();
-        bool hold_weather = world_features::weather_hold_enabled();
-        std::vector<GridCell> options;
-        if (weather_known)
-            options.push_back(check_cell(text(Text::HoldWeather), &hold_weather, [this](bool on) {
-                world_features::set_weather_hold_enabled(on, selected_weather_);
-            }, world_features::weather_hold_available()));
-        options.push_back(cell(Option::Blackout));
-        option_grid(options);
         group_gap();
         if (weather_known) {
             const auto label = [&](std::uint32_t hash) {
@@ -2536,11 +2337,7 @@ private:
             value_slot();
             if (ImGui::BeginCombo(text(Text::WeatherType), label(selected_weather_).c_str())) {
                 for (const auto hash : state->weather_types) {
-                    if (ImGui::Selectable(label(hash).c_str(), selected_weather_ == hash)) {
-                        selected_weather_ = hash;
-                        if (world_features::weather_hold_enabled())
-                            world_features::set_weather_hold_enabled(true, selected_weather_);
-                    }
+                    if (ImGui::Selectable(label(hash).c_str(), selected_weather_ == hash)) selected_weather_ = hash;
                 }
                 ImGui::EndCombo();
             }
@@ -2556,77 +2353,8 @@ private:
     }
 
     void draw_world_traffic() {
-        section(text(Text::WorldTrafficPeopleSection));
-        const bool beside = check_fits_beside(text(Text::TrafficDensity), text(Text::ApplyTrafficDensity)) &&
-            check_fits_beside(text(Text::PedestrianDensity), text(Text::ApplyPedestrianDensity));
-        ImGui::SliderFloat(text(Text::TrafficDensity), &traffic_density_, 0.0f, 3.0f, "%.1f");
-        world_features::set_world_density_multiplier(world_features::WorldDensity::Traffic, traffic_density_);
-        bool traffic_density_enabled = world_features::world_density_enabled(world_features::WorldDensity::Traffic);
-        ImGui::BeginDisabled(!world_features::world_density_available(world_features::WorldDensity::Traffic));
-        if (beside) ImGui::SameLine();
-        if (ui_style::checkbox(text(Text::ApplyTrafficDensity), &traffic_density_enabled))
-            world_features::set_world_density_enabled(world_features::WorldDensity::Traffic, traffic_density_enabled);
-        ImGui::EndDisabled();
-        ImGui::SliderFloat(text(Text::PedestrianDensity), &pedestrian_density_, 0.0f, 3.0f, "%.1f");
-        world_features::set_world_density_multiplier(world_features::WorldDensity::Pedestrians, pedestrian_density_);
-        bool pedestrian_density_enabled = world_features::world_density_enabled(world_features::WorldDensity::Pedestrians);
-        ImGui::BeginDisabled(!world_features::world_density_available(world_features::WorldDensity::Pedestrians));
-        if (beside) ImGui::SameLine();
-        if (ui_style::checkbox(text(Text::ApplyPedestrianDensity), &pedestrian_density_enabled))
-            world_features::set_world_density_enabled(world_features::WorldDensity::Pedestrians, pedestrian_density_enabled);
-        ImGui::EndDisabled();
-        bool ambient_density_enabled = world_features::world_density_enabled(world_features::WorldDensity::AmbientPedestrians);
-        ImGui::BeginDisabled(!world_features::world_density_available(world_features::WorldDensity::AmbientPedestrians));
-        if (ui_style::checkbox(text(Text::ApplyAmbientDensity), &ambient_density_enabled))
-            world_features::set_world_density_enabled(world_features::WorldDensity::AmbientPedestrians, ambient_density_enabled);
-        ImGui::EndDisabled();
-        group_gap();
-        std::vector<GridCell> options;
-        options.push_back(cell(Option::RandomPedsFlee));
-        for (const auto option : {Option::NoRandomPolice, Option::NoRandomTrains, Option::NoRandomBoats})
-            options.push_back(cell(option));
-        option_grid(options);
-    }
-
-    void draw_world_area() {
-        section(text(Text::WorldNearbyAreaSection));
-        ImGui::SliderFloat(text(Text::WorldAreaRadius), &world_area_radius_, 5.0f, 300.0f, "%.0f m");
-        flow_begin();
-        if (flow_button(text(Text::ClearWorldArea), game_features::world_clear_area_available()))
-            game_features::clear_area_around_player(world_area_radius_);
-        if (flow_button(text(Text::StopFiresInArea), game_features::stop_fires_available()))
-            game_features::stop_fires_around_player(world_area_radius_);
-        if (flow_button(text(Text::RepairNearbyVehicles), game_features::repair_nearby_vehicles_available()))
-            game_features::repair_nearby_vehicles(world_area_radius_);
-        if (flow_button(text(Text::LaunchNearbyVehicles), game_features::launch_nearby_vehicles_available()))
-            game_features::launch_nearby_vehicles(world_area_radius_);
-        if (flow_button(text(Text::ExplodeNearbyVehicles), game_features::explode_nearby_vehicles_available(), true))
-            game_features::explode_nearby_vehicles(world_area_radius_);
-        group_gap();
-        ImGui::SliderInt(text(Text::ExplosionType), &world_explosion_type_, 0, 80);
-        flow_begin();
-        if (flow_button(text(Text::ExplosionAhead), game_features::create_explosion_ahead_available(), true))
-            game_features::create_explosion_ahead(world_explosion_type_);
-    }
-
-    void draw_world_effects() {
-        section(text(Text::EffectsSection));
-        flow_begin();
-        if (flow_button(text(Text::ClearScreenEffects), game_features::clear_screen_effects_available()))
-            game_features::clear_screen_effects();
-        if (flow_button(text(Text::SkipRadioStation), game_features::skip_radio_station_available()))
-            game_features::skip_radio_station();
-        group_gap();
-        value_slot();
-        ImGui::SliderFloat(text(Text::CameraShakeAmplitude), &camera_shake_amplitude_, 0.0f, 5.0f, "%.2f");
-        if (value_button(text(Text::ApplyCameraShake), game_features::set_camera_shake_available()))
-            game_features::set_camera_shake(camera_shake_amplitude_);
-        if (flow_button(text(Text::StopCameraShake), game_features::stop_camera_shaking_available()))
-            game_features::stop_camera_shaking();
-        value_slot();
-        ImGui::SliderFloat(text(Text::TimecycleStrength), &timecycle_strength_, 0.0f, 2.0f, "%.2f");
-        if (value_button(text(Text::ApplyTimecycleStrength), game_features::set_timecycle_strength_available()))
-            game_features::set_timecycle_strength(timecycle_strength_);
+        section(text(Text::WorldTrafficSection));
+        option_grid({cell(Option::NoRandomPolice), cell(Option::NoRandomTrains), cell(Option::NoRandomBoats)});
     }
 
     void draw_world_tab() {
@@ -2640,12 +2368,10 @@ private:
         draw_world_speed();
         draw_world_weather(state);
         draw_world_traffic();
-        draw_world_area();
-        draw_world_effects();
     }
 
-    void draw_player_health() {
-        section(text(Text::PlayerHealthProtectionSection));
+    void draw_player_vitals() {
+        section(text(Text::PlayerVitalsSection));
         if (const auto health = game_features::player_health()) {
             readout(text(Text::PlayerHealth), health->current, health->maximum);
             if (health->stamina && health->maximum_stamina) {
@@ -2654,95 +2380,51 @@ private:
         }
         readouts_end();
         flow_begin();
-        if (flow_button(text(Text::RestoreHealth), game_features::health_available())) game_features::restore_health();
-        if (flow_button(text(Text::RestoreAllVitals), game_features::vitals_available())) game_features::restore_vitals();
-        if (flow_button(text(Text::RefillArmour), trainer_features::armour_available())) trainer_features::refill_armour();
-        if (flow_button(text(Text::RestoreStamina), game_features::stamina_available())) game_features::restore_stamina();
+        if (flow_button(text(Text::RestoreAll), game_features::restore_all_available())) game_features::restore_all();
         if (flow_button(text(Text::PlayerExtinguish), game_features::extinguish_player_available()))
             game_features::extinguish_player();
+        if (flow_button(text(Text::PlayerSuicide), game_features::suicide_player_available(), true))
+            game_features::suicide_player();
         group_gap();
-        option_grid({cell(Option::GodMode), cell(Option::KeepVitals), cell(Option::AutoHeal),
-            cell(Option::NoDamage, Text::NoDamageHelp), cell(Option::OnlyPlayerDamage),
-            cell(Option::InfiniteStamina, Text::InfiniteStaminaHelp)});
-    }
-
-    void draw_player_wanted() {
-        section(text(Text::PlayerWantedSection));
-        // Clicking star N sets the level to N; clicking the highest lit star again lowers it by one, so 0
-        // can be reached too.
-        const auto star_value = [](int star, std::optional<int> level) {
-            return level && *level == star ? star - 1 : star;
-        };
-        const auto level = game_features::player_wanted_level();
-        if (const int star = star_row(text(Text::WantedLevel), level, game_features::wanted_level_available()))
-            game_features::set_wanted_level(star_value(star, level));
-        const auto maximum = game_features::player_max_wanted_level();
-        if (const int star = star_row(text(Text::MaxWantedLevel), maximum, game_features::wanted_level_available()))
-            game_features::set_max_wanted_level(star_value(star, maximum));
-        help(text(Text::WantedStarsHelp));
-        group_gap();
-        flow_begin();
-        if (flow_button(text(Text::ClearWantedLevel), game_features::wanted_level_available()))
-            game_features::clear_wanted_level();
-        group_gap();
-        option_grid({cell(Option::NeverWanted), cell(Option::DisableWantedSystem), cell(Option::EveryoneIgnore),
-            cell(Option::PoliceIgnore)});
-    }
-
-    // A row of six wanted stars in the item width, with its label after it like a slider's.
-    int star_row(const char* label, std::optional<int> level, bool enabled) {
-        const float x0 = ImGui::GetCursorPosX();
-        const int clicked = wanted_stars(label, level, 6, enabled);
-        ImGui::SameLine(0.0f, 0.0f);
-        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), x0 + ImGui::CalcItemWidth()) +
-            ImGui::GetStyle().ItemInnerSpacing.x);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label, ImGui::FindRenderedTextEnd(label));
-        return clicked;
-    }
-
-    void draw_player_movement() {
-        section(text(Text::PlayerMovementSection));
-        flow_begin();
-        if (flow_button(text(Text::LaunchUpward), game_features::launch_upward_available())) game_features::launch_upward();
-        if (flow_button(text(Text::PlayerJump), game_features::jump_player_available())) game_features::jump_player();
-        if (flow_button(text(Text::GetUnstuck), game_features::get_unstuck_available())) game_features::get_unstuck();
-        help(text(Text::GetUnstuckHelp));
-        group_gap();
-        option_grid({cell(Option::FastRun), cell(Option::NoGravity), cell(Option::EntityNoGravity),
-            cell(Option::FreezePosition), cell(Option::NoCollision), cell(Option::NoRagdoll),
-            cell(Option::InfiniteBreath), cell(Option::AutoWalk)});
-        // Issue #9: moving the character every frame from outside a game script crashed the game in
-        // the vodka runner, so noclip was removed; Kerosene's runs inside a script thread.
-        help(text(Text::NoclipKerosene));
-        ImGui::TextLinkOpenURL(kKeroseneUrl);
-        group_gap();
-        if (ImGui::SliderFloat(text(Text::MoveRate), &move_rate_, 0.2f, 5.0f, "%.1fx"))
-            game_features::set_move_rate_multiplier(move_rate_);
-    }
-
-    void draw_player_loadout() {
-        section(text(Text::PlayerLoadoutSection));
-        option_grid({cell(Option::LoadoutAnywhere, Text::LoadoutAnywhereHelp),
-            cell(Option::LoadoutOutfits, Text::LoadoutOutfitsHelp)});
-    }
-
-    void draw_player_abilities() {
-        section(text(Text::PlayerAbilitiesAppearanceSection));
-        flow_begin();
-        if (flow_button(text(Text::ActivateSpecialAbility), game_features::special_ability_activate_available()))
-            game_features::activate_special_ability();
-        if (flow_button(text(Text::CleanPlayer), game_features::player_clean_available())) game_features::clean_player();
-        group_gap();
-        // Infinite focus is last: its note belongs right under it.
-        option_grid({cell(Option::DisableSpecialAbility), cell(Option::DrunkEffect), cell(Option::FirstPerson),
-            cell(Option::Invisible), cell(Option::InfiniteFocus)});
-        const bool focus_available = game_features::infinite_focus_available();
-        if (focus_available) help(text(Text::InfiniteFocusHelp));
+        // Unlimited focus is last: its note belongs right under it.
+        option_grid({cell(Option::GodMode), cell(Option::KeepVitals),
+            cell(Option::InfiniteStamina, Text::InfiniteStaminaHelp), cell(Option::InfiniteFocus)});
+        if (game_features::infinite_focus_available()) help(text(Text::InfiniteFocusHelp));
         else {
             gap(ui_style::kSpaceXS);
             ImGui::TextWrapped("%s", text(Text::InfiniteFocusUnavailable));
         }
+        group_gap();
+        value_slot();
+        ImGui::SliderInt(text(Text::PlayerMaxHealth), &player_max_health_, 100, 10000);
+        if (value_button(text(Text::ApplyPlayerMaxHealth), game_features::set_player_max_health_available()))
+            game_features::set_player_max_health(player_max_health_);
+        value_slot();
+        ImGui::SliderFloat(text(Text::HealthRechargeMultiplier), &health_recharge_multiplier_, 0.0f, 20.0f, "%.1fx");
+        if (value_button(text(Text::ApplyHealthRechargeMultiplier), game_features::set_health_recharge_multiplier_available()))
+            game_features::set_health_recharge_multiplier(health_recharge_multiplier_);
+        group_gap();
+        ImGui::SliderFloat(text(Text::StaminaDepletion), &stamina_depletion_, 0.0f, 5.0f, "%.2fx");
+        ImGui::SliderFloat(text(Text::StaminaRecharge), &stamina_recharge_, 0.0f, 5.0f, "%.2fx");
+        // Applies both sliders: full label, directly below them.
+        flow_begin();
+        if (flow_button(text(Text::ApplyStaminaModifiers), game_features::stamina_modifiers_available()))
+            game_features::set_stamina_modifiers(stamina_depletion_, stamina_recharge_);
+        if (flow_button(text(Text::RestoreStaminaModifiers), game_features::stamina_modifiers_available()))
+            game_features::reset_stamina_modifiers();
+        group_gap();
+        ImGui::SliderFloat(text(Text::FocusDepletion), &focus_depletion_, 0.0f, 5.0f, "%.2fx");
+        flow_begin();
+        if (flow_button(text(Text::ApplyFocusDepletion), game_features::focus_depletion_available()))
+            game_features::set_focus_depletion(focus_depletion_);
+        if (flow_button(text(Text::RestoreFocusDepletion), game_features::focus_depletion_available()))
+            game_features::reset_focus_depletion();
+        help(text(Text::FocusDepletionHelp));
+    }
+
+    void draw_player_abilities() {
+        section(text(Text::PlayerAbilitiesAppearanceSection));
+        option_grid({cell(Option::DrunkEffect), cell(Option::FirstPerson), cell(Option::Invisible)});
         group_gap();
         value_slot();
         ImGui::SliderInt(text(Text::PlayerOpacity), &player_opacity_, 0, 255);
@@ -2754,114 +2436,26 @@ private:
         ImGui::EndDisabled();
     }
 
-    void draw_player_people() {
-        section(text(Text::PlayerPeopleSection));
-        if (trainer_features::ped_spawn_off()) {
-            ImGui::TextWrapped("%s", text(Text::PedSpawnOff));
-            group_gap();
-        }
+    void draw_player_partner() {
+        section(text(Text::PlayerPartnerSection));
         flow_begin();
         if (flow_button(text(Text::BringSecondaryPlayer), game_features::secondary_player_available()))
-            game_features::bring_secondary_player(spawn_distance_);
+            game_features::bring_secondary_player(kAheadDistance);
         if (flow_button(text(Text::TeleportToSecondaryPlayer), game_features::secondary_player_available()))
             game_features::teleport_to_secondary_player();
-        if (flow_button(text(Text::PedCloneCurrent), trainer_features::spawn_player_clone_available() &&
-                !trainer_features::ped_spawn_pending() && !trainer_features::ped_spawn_blocked()))
-            trainer_features::spawn_player_clone();
-        group_gap();
-        if (trainer_features::ped_spawn_blocked()) {
-            ImGui::TextWrapped("%s", text(Text::PedSpawnFaulted));
-            group_gap();
-        }
-        ImGui::InputText(text(Text::PedModelName), ped_model_name_, sizeof(ped_model_name_));
-        note_text_field();
-        if (value_button(text(Text::PedSpawnButton), trainer_features::ped_spawn_available() &&
-                !trainer_features::ped_spawn_pending() && !trainer_features::ped_spawn_blocked() &&
-                ped_model_name_[0] != '\0', false))
-            trainer_features::spawn_ped(ped_model_name_);
-        ImGui::AlignTextToFramePadding();
-        ImGui::Text(text(Text::PedSpawnCount),
-            static_cast<unsigned>(trainer_features::spawned_ped_count()));
+    }
+
+    // Whom the attribute ranks, criminal profile and fitness below it are for.
+    void draw_player_character() {
+        section(text(Text::PlayerCharacterSection));
+        ImGui::RadioButton(text(Text::CharacterLucia), &progress_character_, 0);
         ImGui::SameLine();
-        ImGui::BeginDisabled(!trainer_features::ped_spawn_available() ||
-            (!trainer_features::ped_spawn_pending() && trainer_features::spawned_ped_count() == 0));
-        if (ui_style::danger_button(text(Text::PedSpawnCleanup)))
-            trainer_features::delete_spawned_peds();
-        ImGui::EndDisabled();
-        hint(text(Text::PedSpawnHelp));
+        ImGui::RadioButton(text(Text::CharacterJason), &progress_character_, 1);
+        help(text(Text::PlayerCharacterHelp));
     }
 
-    void draw_player_tuning() {
-        section(text(Text::PlayerTuningSection));
-        ImGui::SliderInt(text(Text::VitalIndex), &player_vital_index_, 0, 5);
-        ImGui::SliderFloat(text(Text::VitalFraction), &player_vital_fraction_, 0.0f, 1.0f, "%.2f");
-        // Applies both sliders: full label, directly below them.
-        flow_begin();
-        if (flow_button(text(Text::ApplyVital), game_features::set_player_vital_available()))
-            game_features::set_player_vital(player_vital_index_, player_vital_fraction_);
-        group_gap();
-        value_slot();
-        ImGui::SliderInt(text(Text::PlayerMaxHealth), &player_max_health_, 100, 10000);
-        if (value_button(text(Text::ApplyPlayerMaxHealth), game_features::set_player_max_health_available()))
-            game_features::set_player_max_health(player_max_health_);
-        value_slot();
-        ImGui::SliderFloat(text(Text::HealthRechargeMultiplier), &health_recharge_multiplier_, 0.0f, 20.0f, "%.1fx");
-        if (value_button(text(Text::ApplyHealthRechargeMultiplier), game_features::set_health_recharge_multiplier_available()))
-            game_features::set_health_recharge_multiplier(health_recharge_multiplier_);
-    }
-
-    void draw_player_stamina() {
-        section(text(Text::StaminaModifiers));
-        ImGui::SliderFloat(text(Text::StaminaDepletion), &stamina_depletion_, 0.0f, 5.0f, "%.2fx");
-        ImGui::SliderFloat(text(Text::StaminaRecharge), &stamina_recharge_, 0.0f, 5.0f, "%.2fx");
-        // Applies both sliders: full label, directly below them.
-        flow_begin();
-        if (flow_button(text(Text::ApplyStaminaModifiers), game_features::stamina_modifiers_available())) {
-            game_features::set_stamina_modifiers(stamina_depletion_, stamina_recharge_);
-        }
-        if (flow_button(text(Text::RestoreStaminaModifiers), game_features::stamina_modifiers_available()))
-            game_features::reset_stamina_modifiers();
-    }
-
-    void draw_player_focus() {
-        section(text(Text::FocusModifiers));
-        ImGui::SliderFloat(text(Text::FocusDepletion), &focus_depletion_, 0.0f, 5.0f, "%.2fx");
-        flow_begin();
-        if (flow_button(text(Text::ApplyFocusDepletion), game_features::focus_depletion_available()))
-            game_features::set_focus_depletion(focus_depletion_);
-        if (flow_button(text(Text::RestoreFocusDepletion), game_features::focus_depletion_available()))
-            game_features::reset_focus_depletion();
-        help(text(Text::FocusDepletionHelp));
-    }
-
-    void draw_player_danger() {
-        section(text(Text::PlayerDangerSection));
-        flow_begin();
-        if (flow_button(text(Text::PlayerSuicide), game_features::suicide_player_available(), true))
-            game_features::suicide_player();
-    }
-
-    void draw_player_tab() {
-        const auto now = GetTickCount64();
-        if (now >= next_health_refresh_) {
-            game_features::refresh_player_health();
-            game_features::refresh_player_wanted_level();
-            next_health_refresh_ = now + 500;
-        }
-        draw_player_health();
-        draw_player_wanted();
-        draw_player_movement();
-        draw_player_loadout();
-        draw_player_abilities();
-        draw_player_people();
-        draw_player_tuning();
-        draw_player_stamina();
-        draw_player_focus();
-        draw_player_danger();
-    }
-
-    void draw_progress_attributes() {
-        section(text(Text::ProgressAttributesSection));
+    void draw_player_attributes() {
+        section(text(Text::PlayerAttributesSection));
         const Text labels[]{Text::AttributeHealth, Text::AttributeStamina, Text::AttributeMelee, Text::AttributeFocus};
         for (int i = 0; i < 4; ++i)
             ImGui::SliderInt(text(labels[i]), &attribute_ranks_[progress_character_][i], 0, 100);
@@ -2871,9 +2465,9 @@ private:
             player_progress::set_attributes(progress_character_, attribute_ranks_[progress_character_]);
     }
 
-    // Criminal profile of the character picked at the top of the page: what the game has now, a profile
+    // Criminal profile of the character picked above: what the game has now, a profile
     // list that applies at once, the exact score and the lock (from Kerosene's src/criminal.cpp).
-    void draw_progress_criminal() {
+    void draw_player_criminal() {
         section(text(Text::CriminalProfileSection));
         const int character = progress_character_;
         const bool available = player_progress::criminal_record_available();
@@ -2915,7 +2509,7 @@ private:
         option_grid({cell(character == 0 ? Option::LockLuciaProfile : Option::LockJasonProfile)});
     }
 
-    void draw_progress_fitness() {
+    void draw_player_fitness() {
         section(text(Text::FitnessSection));
         const auto snap = fitness_features::character_snapshot(progress_character_);
         std::string_view char_name = text(progress_character_ == 0 ? Text::CharacterLucia : Text::CharacterJason);
@@ -3047,8 +2641,8 @@ private:
             cell(Option::DisableStrengthCooldown), cell(Option::DisableCardioCooldown)});
     }
 
-    void draw_progress_relationship() {
-        section(text(Text::ProgressRelationshipSection));
+    void draw_player_relationship() {
+        section(text(Text::PlayerRelationshipSection));
         const float relation = player_progress::relationship_now();
         const int low = player_progress::relationship_low(), high = player_progress::relationship_high();
         if (!std::isfinite(relation)) readout_dim("%s", text(Text::RelationshipNowUnknown));
@@ -3092,19 +2686,14 @@ private:
         }
     }
 
-    void draw_progress_cash() {
-        section(text(Text::PlayerEconomySection));
-        option_grid({cell(Option::ScooterBrosCredits),
-            cell(Option::BetterScooterDelivery, Text::BetterScooterDeliveryHint),
-            cell(Option::ScooterBoats, Text::ScooterBoatsHint)});
-        help(text(Text::ScooterBrosCreditsHelp));
-        group_gap();
-        option_grid({cell(Option::BretPickupCooldown, Text::BretPickupCooldownHint),
-            cell(Option::BretPickupLucia, Text::BretPickupLuciaHint)});
+    void draw_player_money() {
+        section(text(Text::PlayerMoneySection));
+        option_grid({cell(Option::NoMoneyLimit, Text::NoMoneyLimitHelp)});
+        help(text(Text::NoMoneyLimitWarning));
         group_gap();
         ImGui::InputScalar(text(Text::CashAmount), ImGuiDataType_S64, &cash_amount_);
         if (value_button(text(Text::AddCash), player_progress::cash_transactions_available() &&
-                !player_progress::cash_busy() && cash_amount_ > 0 && cash_amount_ <= 10000000, false))
+                !player_progress::cash_busy() && cash_amount_ > 0 && cash_amount_ <= player_progress::cash_limit(), false))
             player_progress::add_cash(cash_amount_);
         // BuckMe, the bank account (from Kerosene's src/wallet.cpp): booked as a real deposit.
         group_gap();
@@ -3119,19 +2708,111 @@ private:
         if (value_button(text(Text::AddBank), bank_ready, false)) player_progress::add_bank(bank_amount_);
         if (value_button(text(Text::SetBank), bank_ready, false)) player_progress::set_bank(bank_amount_);
         hint(text(Text::BankHelp));
+        group_gap();
         flow_begin();
         if (flow_button(text(Text::DepositAllCash), player_progress::deposit_all_available() && !player_progress::cash_busy()))
             player_progress::deposit_all_cash();
         hint(text(Text::DepositAllHelp));
     }
 
+    void draw_player_tab() {
+        const auto now = GetTickCount64();
+        if (now >= next_health_refresh_) {
+            game_features::refresh_player_health();
+            next_health_refresh_ = now + 500;
+        }
+        draw_player_vitals();
+        draw_player_abilities();
+        draw_player_partner();
+        draw_player_character();
+        draw_player_attributes();
+        draw_player_criminal();
+        draw_player_fitness();
+        draw_player_relationship();
+        draw_player_money();
+    }
+
+    void draw_gameplay_wanted() {
+        section(text(Text::GameplayWantedSection));
+        // Clicking star N sets the level to N; clicking the highest lit star again lowers it by one, so 0
+        // can be reached too.
+        const auto star_value = [](int star, std::optional<int> level) {
+            return level && *level == star ? star - 1 : star;
+        };
+        const auto level = game_features::player_wanted_level();
+        if (const int star = star_row(text(Text::WantedLevel), level, game_features::wanted_level_available()))
+            game_features::set_wanted_level(star_value(star, level));
+        const auto maximum = game_features::player_max_wanted_level();
+        if (const int star = star_row(text(Text::MaxWantedLevel), maximum, game_features::wanted_level_available()))
+            game_features::set_max_wanted_level(star_value(star, maximum));
+        help(text(Text::WantedStarsHelp));
+        group_gap();
+        flow_begin();
+        if (flow_button(text(Text::ClearWantedLevel), game_features::wanted_level_available()))
+            game_features::clear_wanted_level();
+        group_gap();
+        option_grid({cell(Option::NeverWanted), cell(Option::EveryoneIgnore), cell(Option::PoliceIgnore)});
+    }
+
+    // A row of six wanted stars in the item width, with its label after it like a slider's.
+    int star_row(const char* label, std::optional<int> level, bool enabled) {
+        const float x0 = ImGui::GetCursorPosX();
+        const int clicked = wanted_stars(label, level, 6, enabled);
+        ImGui::SameLine(0.0f, 0.0f);
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), x0 + ImGui::CalcItemWidth()) +
+            ImGui::GetStyle().ItemInnerSpacing.x);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(label, ImGui::FindRenderedTextEnd(label));
+        return clicked;
+    }
+
+    void draw_gameplay_loadout() {
+        section(text(Text::GameplayLoadoutSection));
+        option_grid({cell(Option::LoadoutAnywhere, Text::LoadoutAnywhereHelp),
+            cell(Option::LoadoutOutfits, Text::LoadoutOutfitsHelp)});
+    }
+
+    void draw_gameplay_rides() {
+        section(text(Text::GameplayRidesSection));
+        option_grid({cell(Option::AutoSkipJourney)});
+        help(text(Text::AutoSkipJourneyHint));
+    }
+
+    void draw_gameplay_scooter() {
+        section(text(Text::GameplayScooterSection));
+        option_grid({cell(Option::ScooterBrosCredits),
+            cell(Option::BetterScooterDelivery, Text::BetterScooterDeliveryHint),
+            cell(Option::ScooterBoats, Text::ScooterBoatsHint)});
+        help(text(Text::ScooterBrosCreditsHelp));
+    }
+
+    void draw_gameplay_hunting() {
+        section(text(Text::GameplayHuntingSection));
+        option_grid({cell(Option::BretPickupCooldown, Text::BretPickupCooldownHint),
+            cell(Option::BretPickupLucia, Text::BretPickupLuciaHint)});
+    }
+
     // Saving: both switches that keep the game's own saving available. "Keep saving & progress with
     // cheats" is the same option as on the In-Game Cheats page.
-    void draw_progress_saving() {
+    void draw_gameplay_saving() {
         section(text(Text::SavingSection));
         option_grid({cell(Option::SaveDuringMissions, Text::SaveDuringMissionsHint),
             cell(Option::CheatsKeepSavingAndProgress)});
         help(text(Text::SaveDuringMissionsHelp));
+    }
+
+    void draw_gameplay_tab() {
+        const auto now = GetTickCount64();
+        if (now >= next_wanted_refresh_) {
+            game_features::refresh_player_wanted_level();
+            next_wanted_refresh_ = now + 500;
+        }
+        draw_gameplay_wanted();
+        draw_gameplay_loadout();
+        draw_gameplay_rides();
+        draw_gameplay_scooter();
+        draw_gameplay_hunting();
+        draw_gameplay_saving();
     }
 
     // Tools: the three one-time unlocks of the current character. Each row is a button, its hint and the
@@ -3201,24 +2882,13 @@ private:
     }
 
     void draw_progress_tab() {
-        help(text(Text::ProgressHelp));
-        gap(ui_style::kSpaceM);
-        ImGui::RadioButton(text(Text::CharacterLucia), &progress_character_, 0);
-        ImGui::SameLine();
-        ImGui::RadioButton(text(Text::CharacterJason), &progress_character_, 1);
-        draw_progress_attributes();
-        draw_progress_criminal();
-        draw_progress_fitness();
-        draw_progress_relationship();
-        draw_progress_cash();
-        draw_progress_saving();
         draw_progress_tools();
         draw_progress_pns();
     }
 
     // Vehicle browser: Favorites, Recent, All and the catalog's classes on the left, the matching
     // vehicles on the right. Favorites and recent spawns are stored as model keys, so they survive
-    // catalog changes; a key missing from the catalog shows as hex until the runtime scan finds it.
+    // catalog changes; a key missing from the catalog shows as hex.
     struct SpawnRow {
         std::uint64_t model{};
         std::size_t preset{};
@@ -3239,26 +2909,7 @@ private:
 
     bool favorites_tab_visible() const { return !favorites_.empty() || !vehicle_favorites_.empty(); }
 
-    // The game's own cheat spawn placement is on and can be used right now.
-    bool spawn_by_game() const { return spawn_game_placement_ && vehicle_spawn::game_placement_available(); }
-
-    // The spawn options, shared by the Vehicle and Favorites pages. The game's placement always seats
-    // the player, which also leaves the vehicle unlocked, so "enter" and "unlocked" then show as on and
-    // cannot be changed.
-    std::vector<GridCell> spawn_option_cells(bool can_spawn) {
-        const bool by_game = spawn_by_game();
-        spawn_seated_by_game_ = true;
-        return {check_cell(text(Text::SpawnGamePlacement), &spawn_game_placement_,
-                [this](bool on) { save_preference(L"SpawnGamePlacement", on ? 1u : 0u); },
-                can_spawn && vehicle_spawn::game_placement_available(), text(Text::SpawnGamePlacementTooltip)),
-            check_cell(text(Text::EnterSpawnedVehicle), by_game ? &spawn_seated_by_game_ : &spawn_enter_vehicle_,
-                nullptr, can_spawn && !by_game && vehicle_spawn::seat_available()),
-            check_cell(text(Text::SpawnUnlocked), by_game ? &spawn_seated_by_game_ : &spawn_unlocked_, nullptr,
-                can_spawn && !by_game && vehicle_spawn::unlocked_spawn_available())};
-    }
-
-    // Favorites tab: one button per favorite vehicle, wrapped to the page width. Spawns with the
-    // Vehicle tab's placement, distance, enter and unlocked settings.
+    // Favorites tab: a list of the favorite vehicles and a Spawn button, together as wide as the other controls.
     void draw_favorite_vehicles() {
         section(text(Text::FavoriteVehiclesSection));
         if (vehicle_favorites_.empty()) {
@@ -3268,36 +2919,27 @@ private:
         std::vector<SpawnRow> rows;
         for (const auto model : vehicle_favorites_) rows.push_back({model, vehicle_spawn::find_preset(model)});
         sort_by_name(rows);
-        const bool can_spawn = vehicle_spawn::available() && !vehicle_spawn::busy() && !vehicle_spawn::unlock_pending();
+        if (!is_vehicle_favorite(favorite_vehicle_)) favorite_vehicle_ = rows.front().model;
         flow_begin();
-        for (std::size_t i = 0; i < rows.size(); ++i) {
-            const auto& row = rows[i];
-            const auto name = vehicle_name(row.model, row.preset);
-            ImGui::PushID(reinterpret_cast<const void*>(static_cast<std::uintptr_t>(row.model)));
-            if (flow_button(name.c_str(), can_spawn)) spawn_vehicle_model(row.model);
-            if (pad_favorite_pressed()) toggle_vehicle_favorite(row.model);
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip("%s\n%s", row.preset ? vehicle_spawn::preset_internal_name(row.preset) : name.c_str(),
-                    text(Text::FavoriteVehicleTooltip));
-            if (ImGui::BeginPopupContextItem("##favorite_vehicle_menu")) {
-                if (ImGui::MenuItem(text(Text::FavoriteRemove))) toggle_vehicle_favorite(row.model);
-                ImGui::EndPopup();
+        const float width = ImGui::CalcItemWidth() - ImGui::GetStyle().ItemSpacing.x - button_width(text(Text::SpawnVehicle));
+        flow_place(width);
+        ImGui::SetNextItemWidth(width);
+        const auto selected = vehicle_name(favorite_vehicle_, vehicle_spawn::find_preset(favorite_vehicle_));
+        if (ImGui::BeginCombo("##favorite_vehicle", selected.c_str())) {
+            for (const auto& row : rows) {
+                ImGui::PushID(reinterpret_cast<const void*>(static_cast<std::uintptr_t>(row.model)));
+                if (ImGui::Selectable(vehicle_name(row.model, row.preset).c_str(), row.model == favorite_vehicle_))
+                    favorite_vehicle_ = row.model;
+                if (row.model == favorite_vehicle_) ImGui::SetItemDefaultFocus();
+                ImGui::PopID();
             }
-            ImGui::PopID();
+            ImGui::EndCombo();
         }
-        group_gap();
-        option_grid(spawn_option_cells(can_spawn));
-        if (vehicle_spawn::busy()) {
-            flow_begin();
-            if (flow_button(text(Text::StopVehicleSpawn))) vehicle_spawn::cancel();
-        }
+        if (flow_button(text(Text::SpawnVehicle), vehicle_spawn::can_spawn(favorite_vehicle_))) spawn_vehicle_model(favorite_vehicle_);
     }
 
     void spawn_vehicle_model(std::uint64_t model) {
-        const bool by_game = spawn_by_game();
-        if (!vehicle_spawn::spawn_model(model, spawn_distance_, spawn_enter_vehicle_ && !by_game, spawn_unlocked_ && !by_game,
-                by_game)) return;
-        if (!model) return;
+        if (!vehicle_spawn::spawn_model(model)) return;
         recent_vehicles_.erase(std::remove(recent_vehicles_.begin(), recent_vehicles_.end(), model),
             recent_vehicles_.end());
         recent_vehicles_.insert(recent_vehicles_.begin(), model);
@@ -3363,119 +3005,6 @@ private:
         vehicle_favorites_ = load_model_list(L"VehicleFavorites", 512);
         recent_vehicles_ = load_model_list(L"RecentVehicles", recent_vehicle_limit);
         spawn_view_ = vehicle_favorites_.empty() ? spawn_view_all : spawn_view_favorites;
-    }
-
-    static vehicle_paint::Color paint_color(const float (&rgb)[3]) {
-        const auto byte = [](float v) { return static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
-        return {byte(rgb[0]), byte(rgb[1]), byte(rgb[2])};
-    }
-    static DWORD paint_dword(const float (&rgb)[3]) {
-        const auto c = paint_color(rgb);
-        return (DWORD{c.r} << 16) | (DWORD{c.g} << 8) | c.b;
-    }
-    static void set_paint(float (&rgb)[3], DWORD value) {
-        rgb[0] = static_cast<float>((value >> 16) & 0xFF) / 255.0f;
-        rgb[1] = static_cast<float>((value >> 8) & 0xFF) / 255.0f;
-        rgb[2] = static_cast<float>(value & 0xFF) / 255.0f;
-    }
-
-    void sync_spawn_paint() {
-        vehicle_paint::set_spawn_paint(paint_spawned_, paint_color(paint_primary_), paint_color(paint_secondary_),
-            paint_secondary_enabled_);
-    }
-
-    void save_paint_preferences() {
-        save_preference(L"PaintPrimary", paint_dword(paint_primary_));
-        save_preference(L"PaintSecondary", paint_dword(paint_secondary_));
-        save_preference(L"PaintSecondaryEnabled", paint_secondary_enabled_ ? 1u : 0u);
-        save_preference(L"PaintSpawnedVehicles", paint_spawned_ ? 1u : 0u);
-        sync_spawn_paint();
-    }
-
-    void load_paint_preferences() {
-        const auto load = [](const wchar_t* name) -> std::optional<DWORD> {
-            DWORD value{};
-            DWORD size = sizeof(value);
-            if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", name, RRF_RT_REG_DWORD, nullptr, &value,
-                    &size) != ERROR_SUCCESS)
-                return std::nullopt;
-            return value;
-        };
-        if (const auto value = load(L"PaintPrimary"); value && *value <= 0xFFFFFF) set_paint(paint_primary_, *value);
-        if (const auto value = load(L"PaintSecondary"); value && *value <= 0xFFFFFF) set_paint(paint_secondary_, *value);
-        if (const auto value = load(L"PaintSecondaryEnabled")) paint_secondary_enabled_ = *value != 0;
-        if (const auto value = load(L"PaintSpawnedVehicles")) paint_spawned_ = *value != 0;
-        if (const auto value = load(L"SpawnGamePlacement")) spawn_game_placement_ = *value != 0;
-        sync_spawn_paint();
-    }
-
-    void draw_vehicle_paint() {
-        struct Preset {
-            Text name;
-            DWORD rgb;
-        };
-        static constexpr Preset presets[]{
-            {Text::PaintPresetRed, 0xC81414}, {Text::PaintPresetOrange, 0xE6640A}, {Text::PaintPresetYellow, 0xF0C814},
-            {Text::PaintPresetLime, 0x78C81E}, {Text::PaintPresetGreen, 0x146E28}, {Text::PaintPresetTeal, 0x14A0A0},
-            {Text::PaintPresetBlue, 0x1E46C8}, {Text::PaintPresetNavy, 0x0F1E4B}, {Text::PaintPresetPurple, 0x6E28B4},
-            {Text::PaintPresetPink, 0xE65AA0}, {Text::PaintPresetWhite, 0xF0F0F0}, {Text::PaintPresetSilver, 0x9BA0A5},
-            {Text::PaintPresetBlack, 0x0C0C0E},
-        };
-        switch (vehicle_paint::catalog_state()) {
-        case vehicle_paint::CatalogState::Ready:
-            readout_dim(text(Text::PaintCatalogCount), static_cast<unsigned>(vehicle_paint::catalog_count()));
-            break;
-        case vehicle_paint::CatalogState::Loading: readout_dim("%s", text(Text::PaintCatalogLoading)); break;
-        case vehicle_paint::CatalogState::Failed: readout_dim("%s", text(Text::PaintCatalogFailed)); break;
-        default: readout_dim("%s", text(Text::PaintCatalogNotLoaded)); break;
-        }
-        readouts_end();
-        const ImGuiColorEditFlags edit_flags = ImGuiColorEditFlags_DisplayRGB | ImGuiColorEditFlags_InputRGB;
-        ImGui::ColorEdit3(text(Text::PaintPrimary), paint_primary_, edit_flags);
-        if (ImGui::IsItemDeactivatedAfterEdit()) save_paint_preferences();
-        ImGui::BeginDisabled(!paint_secondary_enabled_);
-        ImGui::ColorEdit3(text(Text::PaintSecondary), paint_secondary_, edit_flags);
-        if (ImGui::IsItemDeactivatedAfterEdit()) save_paint_preferences();
-        ImGui::EndDisabled();
-        if (ui_style::checkbox(text(Text::PaintSecondaryEnabled), &paint_secondary_enabled_)) save_paint_preferences();
-
-        const float swatch = ImGui::GetFrameHeight();
-        const float right_edge = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
-        for (std::size_t i = 0; i < std::size(presets); ++i) {
-            ImGui::PushID(static_cast<int>(i));
-            float rgb[3];
-            set_paint(rgb, presets[i].rgb);
-            if (ImGui::ColorButton("##paint_preset", ImVec4(rgb[0], rgb[1], rgb[2], 1.0f),
-                    ImGuiColorEditFlags_NoTooltip, ImVec2(swatch, swatch))) {
-                std::copy(std::begin(rgb), std::end(rgb), paint_primary_);
-                save_paint_preferences();
-            }
-            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
-                std::copy(std::begin(rgb), std::end(rgb), paint_secondary_);
-                paint_secondary_enabled_ = true;
-                save_paint_preferences();
-            }
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s (#%06lX)\n%s", text(presets[i].name), static_cast<unsigned long>(presets[i].rgb),
-                    text(Text::PaintPresetsTooltip));
-            ImGui::PopID();
-            const float next = ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + swatch;
-            if (i + 1 < std::size(presets) && next < right_edge) ImGui::SameLine();
-        }
-
-        const bool available = vehicle_paint::available();
-        gap(ui_style::kSpaceS);
-        flow_begin();
-        // queue_action reports its own refusal in the footer.
-        if (flow_button(text(Text::PaintApply), available && !game_features::queue_busy()))
-            vehicle_paint::paint_current(paint_color(paint_primary_), paint_color(paint_secondary_),
-                paint_secondary_enabled_);
-        if (flow_button(text(Text::PaintRestore), available && !game_features::queue_busy()))
-            vehicle_paint::restore_current();
-        hint(text(Text::PaintHelp));
-        group_gap();
-        option_grid({check_cell(text(Text::PaintSpawned), &paint_spawned_, [this](bool) { save_paint_preferences(); },
-            available)});
     }
 
     void draw_vehicle_browser() {
@@ -3615,43 +3144,12 @@ private:
             std::string(text(Text::SpawnNoneSelected));
         readout(text(Text::SpawnSelected), selected_name.c_str());
         readouts_end();
-        const bool spawn_ready = vehicle_spawn::available() && !vehicle_spawn::busy() && !vehicle_spawn::unlock_pending();
         flow_begin();
-        if (flow_button(text(spawn_by_game() ? Text::SpawnVehicleByGame : Text::SpawnVehicle), spawn_ready && spawn_model_))
-            spawn_vehicle_model(spawn_model_);
-        // Favorites are toggled with the star on each row of the list above.
-        if (flow_button(text(Text::SpawnCopyCurrent), spawn_ready)) spawn_vehicle_model(0);
-        if (vehicle_spawn::busy() && flow_button(text(Text::StopVehicleSpawn))) vehicle_spawn::cancel();
-        hint(text(Text::SpawnHelp));
-        group_gap();
-        option_grid(spawn_option_cells(spawn_ready));
-        group_gap();
-        ImGui::BeginDisabled(!spawn_ready || spawn_by_game());
-        ImGui::SliderFloat(text(Text::SpawnDistance), &spawn_distance_, 1.0f, 50.0f, "%.0f");
-        ImGui::EndDisabled();
-        help(text(Text::SpawnSpecialHelp));
-        group_gap();
-        if (vehicle_spawn::runtime_catalog_refresh_pending()) {
-            readout_dim("%s", text(Text::RuntimeVehicleCatalogPending));
-        } else {
-            readout_dim(text(Text::RuntimeVehicleCatalogCount),
-                static_cast<unsigned>(vehicle_spawn::runtime_catalog_count()));
-        }
-        readouts_end();
-        flow_begin();
-        if (flow_button(text(Text::RefreshRuntimeVehicleCatalog), vehicle_spawn::runtime_catalog_available() &&
-                !vehicle_spawn::runtime_catalog_refresh_pending() && !vehicle_spawn::busy()))
-            vehicle_spawn::refresh_runtime_catalog();
-        if (flow_button(text(Text::CollectNearbyVehicleModels), vehicle_spawn::collect_nearby_vehicle_models_available()))
-            vehicle_spawn::collect_nearby_vehicle_models();
+        if (flow_button(text(Text::SpawnVehicle), vehicle_spawn::can_spawn(spawn_model_))) spawn_vehicle_model(spawn_model_);
     }
 
     void draw_vehicle_current() {
         section(text(Text::VehicleStatusSection));
-        if (const auto speed_kmh = trainer_features::current_vehicle_speed_kmh()) {
-            const auto speed = speed_unit_ == 0 ? *speed_kmh * (1.0f / 1.609344f) : *speed_kmh;
-            readout(text(speed_unit_ == 0 ? Text::VehicleSpeedMph : Text::VehicleSpeedKmh), speed);
-        }
         if (const auto condition = trainer_features::current_vehicle_engine_condition())
             readout(text(Text::VehicleEngineCondition), condition->current, condition->maximum,
                 100.0f * condition->current / condition->maximum);
@@ -3668,117 +3166,13 @@ private:
                 [] { game_features::extinguish_current_vehicle(); }},
             {Text::MarkVehicleOwned, game_features::mark_vehicle_owned_available(),
                 [] { game_features::mark_current_vehicle_owned(); }},
-            {Text::UnlockCurrentVehicle, vehicle_spawn::unlocked_spawn_available() &&
-                    !vehicle_spawn::unlock_pending() && !vehicle_spawn::busy(),
-                [] { vehicle_spawn::unlock_current_vehicle(); }},
             {Text::RemoveTracker, trainer_features::tracker_available() && !trainer_features::tracker_pending(),
                 [] { trainer_features::remove_vehicle_tracker(); }},
-            {Text::WarpNearestVehicle, vehicle_spawn::warp_nearest_available() &&
-                    !vehicle_spawn::warp_nearest_pending() && !vehicle_spawn::busy(),
-                [] { vehicle_spawn::warp_into_nearest_vehicle(); }},
         }, 3);
-        // The last button shares its row, so a line under the grid would seem to explain all of them.
-        hint(text(Text::WarpNearestVehicleHelp));
         if (trainer_features::tracker_pending()) help(text(Text::TrackerPending));
         group_gap();
-        option_grid({cell(Option::AutoRepair), cell(Option::AutoUpright), cell(Option::InfiniteFuel)});
-    }
-
-    void draw_vehicle_protection() {
-        section(text(Text::VehicleProtectionEffectsSection));
-        option_grid({cell(Option::VehicleInvincible), cell(Option::BulletproofTyres), cell(Option::VehicleInvisible),
-            cell(Option::VehicleNoGravity)});
-    }
-
-    void draw_vehicle_spawn() {
-        section(text(Text::SpawnVehicleSection));
-        draw_vehicle_browser();
-    }
-
-    void draw_vehicle_paint_section() {
-        section(text(Text::PaintSection));
-        draw_vehicle_paint();
-    }
-
-    void draw_vehicle_performance() {
-        section(text(Text::VehiclePerformanceSection));
-        if (ImGui::SliderFloat(text(Text::VehicleBoostSpeed), &vehicle_boost_speed_, 5.0f, 150.0f, "%.0f m/s"))
-            game_features::set_vehicle_boost_speed(vehicle_boost_speed_);
-        flow_begin();
-        if (flow_button(text(Text::VehicleBoost), game_features::vehicle_boost_available())) game_features::boost_current_vehicle();
-        if (flow_button(text(Text::VehicleStop), game_features::vehicle_boost_available())) game_features::stop_current_vehicle();
-        if (flow_button(text(Text::LaunchVehicle), game_features::launch_vehicle_available())) game_features::launch_current_vehicle();
+        option_grid({cell(Option::AutoRepair), cell(Option::AutoUpright), cell(Option::InfiniteFuel), cell(Option::Nitro)});
         group_gap();
-        option_grid({cell(Option::Nitro)});
-        help(text(Text::NitroHelp));
-        group_gap();
-        ImGui::BeginDisabled(!game_features::set_vehicle_power_increase_available());
-        if (ImGui::SliderFloat(text(Text::VehiclePowerIncrease), &vehicle_power_increase_, 0.5f, 10.0f, "%.1f"))
-            game_features::set_vehicle_power_increase(vehicle_power_increase_);
-        ImGui::EndDisabled();
-        ImGui::BeginDisabled(!game_features::set_vehicle_max_speed_available());
-        if (ImGui::SliderFloat(text(Text::VehicleMaxSpeed), &vehicle_max_speed_, 5.0f, 300.0f, "%.0f m/s"))
-            game_features::set_vehicle_max_speed(vehicle_max_speed_);
-        ImGui::EndDisabled();
-        ImGui::BeginDisabled(!game_features::set_vehicle_steer_bias_available());
-        if (ImGui::SliderFloat(text(Text::VehicleSteerBias), &vehicle_steer_bias_, -1.0f, 1.0f, "%.1f"))
-            game_features::set_vehicle_steer_bias(vehicle_steer_bias_);
-        ImGui::EndDisabled();
-    }
-
-    void draw_vehicle_controls() {
-        section(text(Text::VehicleControlsSection));
-        // The game does not let us read these states back, so each one keeps an On and an Off button.
-        onoff_pairs({
-            {Text::EngineOn, Text::EngineOff, game_features::vehicle_controls_available(),
-                [](bool on) { game_features::set_vehicle_engine(on); }},
-            {Text::HandbrakeOn, Text::HandbrakeOff, game_features::vehicle_handbrake_available(),
-                [](bool on) { game_features::set_vehicle_handbrake(on); }},
-            {Text::BurnoutOn, Text::BurnoutOff, game_features::vehicle_burnout_available(),
-                [](bool on) { game_features::set_vehicle_burnout(on); }},
-            {Text::AlarmOn, Text::AlarmOff, game_features::vehicle_alarm_available(),
-                [](bool on) { game_features::set_vehicle_alarm(on); }},
-            {Text::SeatbeltOn, Text::SeatbeltOff, game_features::vehicle_seatbelt_available(),
-                [](bool on) { game_features::set_vehicle_seatbelt(on); }},
-            {Text::HazardsOn, Text::HazardsOff, game_features::vehicle_hazards_available(),
-                [](bool on) { game_features::set_vehicle_hazards(on); }},
-            {Text::InteriorLightOn, Text::InteriorLightOff, game_features::vehicle_interior_light_available(),
-                [](bool on) { game_features::set_vehicle_interior_light(on); }},
-            {Text::OpenVehicleDoors, Text::CloseVehicleDoors, game_features::vehicle_doors_available(),
-                [](bool on) { if (on) game_features::open_vehicle_doors(); else game_features::close_vehicle_doors(); }},
-        });
-        group_gap();
-        option_grid({check_cell(text(Text::VehicleFullbeam), &vehicle_fullbeam_,
-            [](bool on) { game_features::set_vehicle_fullbeam(on); }, game_features::set_vehicle_fullbeam_available())});
-        group_gap();
-        value_slot();
-        if (ImGui::BeginCombo(text(Text::VehicleLights), text(vehicle_light_mode_keys_[vehicle_light_mode_]))) {
-            for (int mode = 0; mode < static_cast<int>(std::size(vehicle_light_mode_keys_)); ++mode) {
-                if (ImGui::Selectable(text(vehicle_light_mode_keys_[mode]), vehicle_light_mode_ == mode))
-                    vehicle_light_mode_ = mode;
-            }
-            ImGui::EndCombo();
-        }
-        if (value_button(text(Text::ApplyVehicleLights), game_features::vehicle_lights_available()))
-            game_features::set_vehicle_lights(vehicle_light_mode_);
-        value_slot();
-        if (ImGui::BeginCombo(text(Text::VehicleDoorLock), text(vehicle_door_lock_keys_[vehicle_door_lock_]))) {
-            for (int status = 0; status < static_cast<int>(std::size(vehicle_door_lock_keys_)); ++status) {
-                if (ImGui::Selectable(text(vehicle_door_lock_keys_[status]), vehicle_door_lock_ == status))
-                    vehicle_door_lock_ = status;
-            }
-            ImGui::EndCombo();
-        }
-        if (value_button(text(Text::ApplyVehicleDoorLock), game_features::set_vehicle_door_lock_available()))
-            game_features::set_vehicle_door_lock(vehicle_door_lock_);
-        ImGui::SliderInt(text(Text::VehicleExtraId), &vehicle_extra_id_, 0, 14);
-        if (value_button(text(Text::ToggleVehicleExtra), game_features::vehicle_extra_available(), false))
-            game_features::toggle_vehicle_extra(vehicle_extra_id_);
-    }
-
-    void draw_vehicle_damage() {
-        section(text(Text::VehicleDamageSection));
-        const bool controls = game_features::vehicle_controls_available();
         flow_begin();
         if (flow_button(text(Text::EmptyVehicleFuel), controls && game_features::vehicle_fuel_value_available()))
             game_features::set_current_vehicle_fuel_value(0.0f);
@@ -3793,93 +3187,30 @@ private:
             game_features::explode_current_vehicle();
     }
 
+    void draw_vehicle_protection() {
+        section(text(Text::VehicleProtectionEffectsSection));
+        option_grid({cell(Option::VehicleInvincible), cell(Option::BulletproofTyres), cell(Option::VehicleInvisible)});
+    }
+
+    void draw_vehicle_spawn() {
+        section(text(Text::SpawnVehicleSection));
+        draw_vehicle_browser();
+    }
+
     void draw_vehicle_tab() {
         draw_vehicle_current();
         draw_vehicle_protection();
         draw_vehicle_spawn();
-        draw_vehicle_paint_section();
-        draw_vehicle_performance();
-        draw_vehicle_controls();
-        draw_vehicle_damage();
     }
 
     void draw_weapons_ammo() {
         section(text(Text::WeaponRefillSection));
-        flow_begin();
-        if (flow_button(text(Text::RefillCurrentWeapon), game_features::ammo_refill_available()))
-            game_features::refill_current_weapon();
-        if (flow_button(text(Text::FillBestWeaponClip), game_features::fill_best_weapon_clip_available()))
-            game_features::fill_best_weapon_clip();
-        group_gap();
-        option_grid({cell(Option::InfiniteAmmoAllWeapons), cell(Option::AutoRefillAmmo),
-            cell(Option::InfiniteAmmoClip), cell(Option::InfiniteAmmo)});
-    }
-
-    void draw_weapons_collections() {
-        section(text(Text::WeaponCollectionsSection));
-        const auto ammo_type_count = game_features::ammo_type_count();
-        const auto ammo_type_label = game_features::ammo_type_name(ammo_type_index_);
-        if (ImGui::BeginCombo(text(Text::AmmoType), ammo_type_label.empty() ? "" : ammo_type_label.data())) {
-            for (std::size_t index = 0; index < ammo_type_count; ++index) {
-                const auto label = game_features::ammo_type_name(index);
-                if (ImGui::Selectable(label.data(), ammo_type_index_ == index)) ammo_type_index_ = index;
-            }
-            ImGui::EndCombo();
-        }
-        ImGui::SliderInt(text(Text::AmmoTypeAmount), &ammo_type_amount_, 0, 9999);
-        // The button applies the type and the amount: full label, directly below them.
-        flow_begin();
-        if (flow_button(text(Text::SetAmmoByType), game_features::set_ammo_by_type_available()))
-            game_features::set_ammo_by_type(ammo_type_index_, ammo_type_amount_);
-        group_gap();
-        const auto collection_count = game_features::weapon_collection_count();
-        const auto collection_label = game_features::weapon_collection_name(weapon_collection_index_);
-        if (ImGui::BeginCombo(text(Text::WeaponCollection), collection_label.empty() ? "" : collection_label.data())) {
-            for (std::size_t index = 0; index < collection_count; ++index) {
-                const auto label = game_features::weapon_collection_name(index);
-                if (ImGui::Selectable(label.data(), weapon_collection_index_ == index))
-                    weapon_collection_index_ = index;
-            }
-            ImGui::EndCombo();
-        }
-        if (value_button(text(Text::GiveWeaponCollection), game_features::give_weapon_collection_available(), false))
-            game_features::give_weapon_collection(weapon_collection_index_);
-        if (flow_button(text(Text::GiveLargestWeaponCollection), game_features::weapon_collection_scan_available() &&
-                !game_features::weapon_collection_scan_pending()))
-            game_features::give_largest_weapon_collection();
-        if (game_features::weapon_collection_scan_pending()) {
-            gap(ui_style::kSpaceXS);
-            ImGui::TextWrapped("%s", text(Text::WeaponCollectionScanning));
-        }
-    }
-
-    void draw_weapons_combat() {
-        section(text(Text::WeaponModifiersSection));
-        option_grid({cell(Option::OneShotKill), cell(Option::TeleportGun)});
-        group_gap();
-        ImGui::BeginDisabled(!game_features::player_accuracy_available());
-        if (ImGui::SliderInt(text(Text::PlayerAccuracy), &player_accuracy_, 0, 100))
-            game_features::set_player_accuracy(player_accuracy_);
-        ImGui::EndDisabled();
-    }
-
-    void draw_weapons_remove() {
-        section(text(Text::WeaponRemoveSection));
-        flow_begin();
-        if (flow_button(text(Text::HideCarriedWeapons), game_features::hide_carried_weapons_available()))
-            game_features::hide_carried_weapons();
-        if (flow_button(text(Text::DropCurrentWeapon), game_features::weapon_drop_available(), true))
-            game_features::drop_current_weapon();
-        if (flow_button(text(Text::RemoveAllAmmo), game_features::remove_all_ammo_available(), true))
-            game_features::remove_all_ammo();
+        option_grid({cell(Option::InfiniteAmmoClip), cell(Option::InfiniteAmmo)});
     }
 
     void draw_weapons_tab() {
         draw_weapons_ammo();
         draw_weapons_get();
-        draw_weapons_collections();
-        draw_weapons_combat();
-        draw_weapons_remove();
     }
 
     // A button for a one-shot in-game cheat, in the current flow. Disabled while the feature is unavailable
@@ -4000,7 +3331,7 @@ private:
                                     : Text::CheatSlotHintOne));
     }
 
-    // The button-combo options. Keep saving is also in the Progress page's Saving section.
+    // The button-combo options. Keep saving is also in the Gameplay page's Saving section.
     void draw_cheats_combo() {
         section(text(Text::CheatSecCombo));
         option_grid({cell(Option::CheatsKeepSavingAndProgress), cell(Option::CheatsUnlockBeforeStoryEnd),
@@ -4214,23 +3545,9 @@ private:
 
     void draw_settings_display() {
         section(text(Text::SettingsDisplaySection));
-        option_grid({check_cell(text(Text::VehicleSpeedometerOverlay), &overlay_enabled_, [this](bool on) {
-            save_preference(L"VehicleSpeedometerOverlay", on ? 1u : 0u);
-        }), check_cell(text(Text::PauseGameBeforeMenu), &auto_pause_, [this](bool on) {
+        option_grid({check_cell(text(Text::PauseGameBeforeMenu), &auto_pause_, [this](bool on) {
             save_preference(L"AutoPauseGame", on ? 1u : 0u);
         })});
-        if (ImGui::BeginCombo(text(Text::VehicleSpeedUnit),
-                text(speed_unit_ == 0 ? Text::Mph : Text::Kmh))) {
-            if (ImGui::Selectable(text(Text::Mph), speed_unit_ == 0)) {
-                speed_unit_ = 0;
-                save_preference(L"VehicleSpeedUnit", 0);
-            }
-            if (ImGui::Selectable(text(Text::Kmh), speed_unit_ == 1)) {
-                speed_unit_ = 1;
-                save_preference(L"VehicleSpeedUnit", 1);
-            }
-            ImGui::EndCombo();
-        }
         if (ImGui::SliderInt(text(Text::MenuOpacity), &menu_opacity_, kMinOpacity, 100, "%d%%",
                 ImGuiSliderFlags_AlwaysClamp)) apply_opacity();
         if (ImGui::IsItemDeactivatedAfterEdit())
@@ -4252,16 +3569,11 @@ private:
         readout_open_ = false;
     }
 
-    void draw_settings_log() {
-        section(text(Text::SettingsLogSection));
-        // The log is not searchable: keep it out of the search index, and skip copying it.
-        if (search_indexing_) return;
+    void draw_log_tab() {
         const auto lines = gta6master_log::recent();
-        // Fills the rest of the page, but never gets too short to read; then the page scrolls.
         const float pad = px(ui_style::kSpaceS);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
-        begin_child("Log output", ImVec2(0.0f, std::max(ImGui::GetContentRegionAvail().y, 220.0f * dpi_scale_)),
-            ImGuiChildFlags_Borders);
+        begin_child("Log output", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
         for (const auto& line : lines) {
             ImGui::TextWrapped("%s", line.c_str());
         }
@@ -4277,7 +3589,6 @@ private:
         draw_settings_hotkeys();
         draw_settings_display();
         draw_settings_about();
-        draw_settings_log();
     }
 
     // Call right after an InputText: the footer's hints treat a focused text field apart from
@@ -4453,9 +3764,11 @@ private:
         case MenuTab::InGameCheats: draw_in_game_cheats_tab(); break;
         case MenuTab::Teleport: draw_teleport_tab(); break;
         case MenuTab::World: draw_world_tab(); break;
+        case MenuTab::Gameplay: draw_gameplay_tab(); break;
         case MenuTab::Progress: draw_progress_tab(); break;
-        case MenuTab::Scripts: draw_scripts_tab(); break;
         case MenuTab::Settings: draw_settings_tab(); break;
+        case MenuTab::Scripts: draw_scripts_tab(); break;
+        case MenuTab::Log: draw_log_tab(); break;
         case MenuTab::Count: break;
         }
     }
@@ -4779,32 +4092,6 @@ private:
         ImGui::NewFrame();
         pad_favorite_focused = false;
         text_field_focused_ = false;
-        if (overlay_active_) {
-            ImGui::SetNextWindowPos(ImVec2(0, 0));
-            ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
-            constexpr auto overlay_flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-                ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs;
-            begin_window("gta6master-speedometer", nullptr, overlay_flags);
-            if (const auto speed_kmh = trainer_features::current_vehicle_speed_kmh()) {
-                const auto speed = speed_unit_ == 0 ? *speed_kmh * (1.0f / 1.609344f) : *speed_kmh;
-                ImGui::Text(text(speed_unit_ == 0 ? Text::VehicleSpeedMph : Text::VehicleSpeedKmh), speed);
-            } else {
-                ImGui::TextDisabled("%s", text(Text::SpeedometerNoVehicle));
-            }
-            if (const auto condition = trainer_features::current_vehicle_engine_condition()) {
-                const auto percent = std::min(100, static_cast<int>(
-                    condition->current * 100.0f / condition->maximum + 0.5f));
-                ImGui::SameLine();
-                ImGui::Text(text(Text::VehicleEnginePercent), percent);
-            }
-            ImGui::End();
-            ImGui::Render();
-            constexpr float overlay_background[] = {0.071f, 0.078f, 0.094f, 1.0f};
-            device_context_->OMSetRenderTargets(1, target_.GetAddressOf(), nullptr);
-            device_context_->ClearRenderTargetView(target_.Get(), overlay_background);
-            ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-            return swap_chain_->Present(0, 0);
-        }
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
         constexpr auto flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
@@ -4965,15 +4252,13 @@ private:
     ULONGLONG autostart_ready_since_{};
     bool autostart_player_seen_{};
     ULONGLONG next_autostart_{};
-    bool overlay_enabled_{};
     bool auto_pause_{};
     bool water_avoidance_disabled_{};
     bool street_finding_disabled_{};
-    bool overlay_active_{};
-    int player_accuracy_{100};
     std::int64_t cash_amount_{999999};
     std::int64_t bank_amount_{1000000};
     ULONGLONG next_health_refresh_{};
+    ULONGLONG next_wanted_refresh_{};
     ULONGLONG next_world_refresh_{};
     ULONGLONG next_location_load_{};
     std::vector<saved_locations::Location> locations_;
@@ -4987,8 +4272,6 @@ private:
         Text::ClockPresetNoon, Text::ClockPresetAfternoon, Text::ClockPresetDusk, Text::ClockPresetMidnight};
     float wind_direction_{};
     float clock_speed_{1.0f};
-    float world_area_radius_{30.0f};
-    float teleport_step_{5.0f};
     float coordinate_x_{};
     float coordinate_y_{};
     float coordinate_z_{50.0f};
@@ -4998,11 +4281,6 @@ private:
     int gravity_level_{};
     static constexpr Text gravity_level_keys_[]{Text::GravityNormal, Text::GravityLow,
         Text::GravityVeryLow, Text::GravityNone};
-    float camera_shake_amplitude_{};
-    float timecycle_strength_{1.0f};
-    int world_explosion_type_{};
-    float traffic_density_{1.0f};
-    float pedestrian_density_{1.0f};
     float stamina_depletion_{1.0f};
     float focus_depletion_{1.0f};
     int progress_character_{};
@@ -5018,25 +4296,11 @@ private:
     int spawn_view_{spawn_view_all};
     std::uint64_t spawn_model_{}; // 0: nothing selected.
     std::vector<std::uint64_t> vehicle_favorites_;
+    std::uint64_t favorite_vehicle_{}; // Chosen on the Favorites page.
     std::vector<std::uint64_t> recent_vehicles_;
     bool search_indexing_{};
     ULONGLONG hotkey_conflict_until_{}; // GetTickCount64 deadline of the hotkey conflict message.
-    float paint_primary_[3]{0.78f, 0.08f, 0.08f};
-    float paint_secondary_[3]{0.05f, 0.05f, 0.055f};
-    bool paint_secondary_enabled_{};
-    bool paint_spawned_{};
     char spawn_search_[128]{};
-    char ped_model_name_[64]{};
-    float spawn_distance_{6.0f};
-    float vehicle_boost_speed_{40.0f};
-    float vehicle_power_increase_{1.0f};
-    float vehicle_max_speed_{80.0f};
-    float vehicle_steer_bias_{};
-    bool spawn_enter_vehicle_{true};  // Spawn options start on: the usual way to use a spawn.
-    bool spawn_unlocked_{true};
-    bool spawn_game_placement_{};
-    bool spawn_seated_by_game_{true}; // What the greyed-out "enter" and "unlocked" boxes show with the game's placement.
-    int speed_unit_{1};
     hotkeys::Bindings hotkeys_{hotkeys::resolve({})};
     bool close_requested_{}; // Set by the X button in draw(), handled by run().
     bool paused_by_menu_{};  // The menu sent Esc to pause the game when it opened.
@@ -5047,35 +4311,18 @@ private:
     Controller controller_;
     const WeaponPreset* selected_weapon_{};
     int weapon_category_{-1};
-    int weapon_ammo_amount_{30};
-    std::size_t ammo_type_index_{};
-    int ammo_type_amount_{250};
-    std::size_t weapon_collection_index_{1};
     ImGuiTextFilter weapon_filter_;
     float stamina_recharge_{1.0f};
-    float move_rate_{1.5f};
     float player_sweat_{};
     int player_max_health_{200};
     float health_recharge_multiplier_{1.0f};
     int player_opacity_{255};
-    int player_vital_index_{};
-    float player_vital_fraction_{1.0f};
-    int vehicle_extra_id_{};
-    int vehicle_light_mode_{};
-    int vehicle_door_lock_{};
-    bool vehicle_fullbeam_{};
-    static constexpr Text vehicle_light_mode_keys_[]{Text::VehicleLightsNormal, Text::VehicleLightsOff,
-        Text::VehicleLightsOn, Text::VehicleLightsOnThree};
-    static constexpr Text vehicle_door_lock_keys_[]{Text::VehicleDoorLockNone, Text::VehicleDoorLockUnlocked,
-        Text::VehicleDoorLockLocked, Text::VehicleDoorLockPlayer, Text::VehicleDoorLockPlayerInside};
     std::uint32_t selected_weather_{};
     bool class_registered_{};
     bool win32_ready_{};
     bool dx11_ready_{};
     int width_{};
     int height_{};
-    int buffer_width_{};
-    int buffer_height_{};
     float dpi_scale_{};
     ImGuiContext* context_{};
     ComPtr<IDXGISwapChain> swap_chain_;
@@ -5120,6 +4367,7 @@ Exit run_menu(HINSTANCE instance, HWND game, HANDLE stop, Session& session,
     const bool host_input_restored = host_input::uninstall();
     const bool pad_filter_restored = pad_filter::uninstall();
     lua_scripts::shutdown();
+    player_progress::release_money_limit();
     if (runtime_thread.joinable()) runtime_thread.join();
     // With the game still there this is a reload, and the loader waits 30 s for it.
     const bool cleaned = game_features::shutdown(IsWindow(game) ? 20000 : 3000);
@@ -5137,7 +4385,8 @@ Exit run_menu(HINSTANCE instance, HWND game, HANDLE stop, Session& session,
 void log_carried_latches() {
     static constexpr const char* names[]{"script calls", "person spawning", "Pay 'n' Spray unlocks",
         "code writes of the built-in cheats", "code writes of Scooter delivery", "the Drunk companion list",
-        "BuckMe", "No Bret pickup cooldown", "Bret's early payment", "code writes of Bret pickups as Lucia"};
+        "BuckMe", "No Bret pickup cooldown", "Bret's early payment", "code writes of Bret pickups as Lucia",
+        "scene loading before a teleport"};
     static_assert(std::size(names) == static_cast<std::size_t>(Carried::Count));
     std::string off;
     for (std::size_t i = 0; i < std::size(names); ++i)

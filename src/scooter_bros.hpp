@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-// Scooter Bros Premium with unlimited daily credits (Progress tab). Scooter Bros is the phone app
+// Scooter Bros Premium with unlimited daily credits (Gameplay tab). Scooter Bros is the phone app
 // that delivers, repairs and recovers owned vehicles. Premium (a one-time in-app purchase) gives 3
 // free service credits a day, 5 with GTA+; a request for a vehicle with heat or an impounded one
 // uses up all of the day's credits.

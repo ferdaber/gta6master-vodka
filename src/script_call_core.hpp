@@ -486,8 +486,8 @@ inline Outcome run(const Engine& e, std::uintptr_t context, const Request& req) 
 // A scope for a callback that needs the story domain and the VM lock, and optionally a borrowed script
 // thread. Natives that allocate script objects (0xABF64623D443A26C and others reach the heap at
 // TLS+0x1470 through RVA 0x0068F130, which is null in our UpdateAll hook) need only the domain;
-// Natives that register with the running script (CREATE_PED, DELETE_ENTITY read the active thread's
-// script id through RVA 0x04F61F00) also need `context`: a script thread is borrowed from that
+// Natives that register with the running script (DELETE_ENTITY reads the active thread's
+// script id through RVA 0x04F61F00, PAUSE_CLOCK an object of that thread) also need `context`: a script thread is borrowed from that
 // context with enter and given back with exit around the body, nothing is called through it.
 //
 // Order: TLS check, set_domain, heap check, VM lock, [enter], body, [exit], unlock, restore_domain,

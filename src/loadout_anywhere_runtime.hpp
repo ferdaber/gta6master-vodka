@@ -1,6 +1,6 @@
 #pragma once
 
-// Runtime side of the Loadout switches (Player tab) and of Boats in Scooter Bros (Progress tab). The
+// Runtime side of the Loadout switches and of Boats in Scooter Bros (both on the Gameplay tab). The
 // bytecode patches and their checks are pure logic in loadout_anywhere.hpp; this part runs them on the game script thread
 // inside script_call::invoke_scope (story domain + VM lock) and keeps each switch's state. Each
 // switch owns one patch set and never touches the other's sites; the desired states are linked

@@ -989,9 +989,6 @@ struct TrainerOption {
     bool (*available)();
     bool (*enabled)();
     bool (*set)(bool);
-    // Switches that take values when turned on (clock and weather hold): reads them from the
-    // Lua arguments starting at `first`, switches on, and returns nullptr or an error.
-    const char* (*enable_with)(lua_State* state, int first) = nullptr;
 };
 
 // Case-insensitive (ASCII) name comparison for catalogue lookups.
@@ -1008,26 +1005,6 @@ bool same_name(std::string_view a, std::string_view b) noexcept {
 std::optional<world_features::WorldState> world_state() {
     world_features::refresh();
     return world_features::state();
-}
-
-const char* hold_clock(lua_State* state, int first) {
-    int hour{}, minute{};
-    if (lua_isnoneornil(state, first)) {
-        const auto world = world_state();
-        if (!world || world->hour < 0 || world->minute < 0)
-            return "the game clock has not been read yet; pass an hour and minute or retry";
-        hour = world->hour;
-        minute = world->minute;
-    } else {
-        if (!lua_isinteger(state, first) || !lua_isinteger(state, first + 1))
-            return "hold_clock expects an hour (0-23) and a minute (0-59)";
-        const auto h = lua_tointeger(state, first), m = lua_tointeger(state, first + 1);
-        if (h < 0 || h > 23 || m < 0 || m > 59) return "hold_clock expects an hour (0-23) and a minute (0-59)";
-        hour = static_cast<int>(h);
-        minute = static_cast<int>(m);
-    }
-    return world_features::set_clock_hold(true, hour, minute) ? nullptr :
-        "trainer option request was rejected; another action may be pending";
 }
 
 // A weather type by hash (integer or "0x..." text), by the game's type name ("am_clear", as
@@ -1066,13 +1043,6 @@ bool weather_hash(lua_State* state, int index, std::uint32_t& hash) {
     return false;
 }
 
-const char* hold_weather(lua_State* state, int first) {
-    std::uint32_t hash{};
-    if (!weather_hash(state, first, hash))
-        return "hold_weather expects a weather hash or the name of a loaded weather type (see weather_types)";
-    return world_features::set_weather_hold_enabled(true, hash) ? nullptr : "trainer option is unavailable";
-}
-
 template<trainer_features::Toggle Feature>
 constexpr TrainerOption trainer_toggle(const char* name) {
     return {name,
@@ -1097,21 +1067,9 @@ constexpr TrainerOption random_world(const char* name) {
         [](bool value) { return world_features::set_random_world_feature_enabled(Feature, value); }};
 }
 
-template<world_features::WorldDensity Density>
-constexpr TrainerOption world_density(const char* name) {
-    return {name,
-        [] { return world_features::world_density_available(Density); },
-        [] { return world_features::world_density_enabled(Density); },
-        [](bool value) {
-            world_features::set_world_density_enabled(Density, value);
-            return true;
-        }};
-}
-
 using trainer_features::Toggle;
 using game_features::PlayerPolicy;
 using world_features::RandomWorldFeature;
-using world_features::WorldDensity;
 
 constexpr TrainerOption kTrainerOptions[]{
     // Player
@@ -1121,35 +1079,14 @@ constexpr TrainerOption kTrainerOptions[]{
         game_features::set_infinite_stamina},
     {"keep_vitals", game_features::keep_vitals_available, game_features::keep_vitals_enabled,
         game_features::set_keep_vitals_enabled},
-    {"disable_special_ability", game_features::special_ability_disable_available,
-        game_features::special_ability_disabled, game_features::set_special_ability_disabled},
-    {"one_shot_kill", game_features::shooting_modifiers_available, game_features::one_shot_kill_enabled,
-        game_features::set_one_shot_kill_enabled},
-    {"teleport_gun", game_features::shooting_modifiers_available, game_features::teleport_gun_enabled,
-        game_features::set_teleport_gun_enabled},
-    {"auto_walk", game_features::auto_walk_available, game_features::auto_walk_enabled,
-        game_features::set_auto_walk_enabled},
     {"drunk_effect", game_features::drunk_effect_available, game_features::drunk_effect_enabled,
         game_features::set_drunk_effect_enabled},
     {"first_person", game_features::first_person_available, game_features::first_person_enabled,
         game_features::set_first_person_enabled},
-    {"fast_run", game_features::move_rate_available, game_features::fast_run_enabled,
-        game_features::set_fast_run_enabled},
-    {"no_gravity", game_features::no_gravity_available, game_features::no_gravity_enabled,
-        game_features::set_no_gravity_enabled},
-    trainer_toggle<Toggle::EntityGravity>("entity_no_gravity"),
-    trainer_toggle<Toggle::NoRagdoll>("no_ragdoll"),
     trainer_toggle<Toggle::Invisible>("invisible"),
-    trainer_toggle<Toggle::InfiniteBreath>("infinite_breath"),
-    trainer_toggle<Toggle::AutoHeal>("auto_heal"),
-    trainer_toggle<Toggle::NoDamage>("no_damage"),
-    trainer_toggle<Toggle::FreezePosition>("freeze_position"),
-    trainer_toggle<Toggle::NoCollision>("no_collision"),
-    trainer_toggle<Toggle::OnlyPlayerDamage>("only_player_damage"),
     // Wanted level
     {"never_wanted", game_features::never_wanted_available, game_features::never_wanted_enabled,
         [](bool) { return game_features::toggle_never_wanted(); }},
-    player_policy<PlayerPolicy::DisableWanted>("disable_wanted"),
     player_policy<PlayerPolicy::EveryoneIgnore>("everyone_ignore"),
     player_policy<PlayerPolicy::PoliceIgnore>("police_ignore"),
     // Teleport
@@ -1165,40 +1102,21 @@ constexpr TrainerOption kTrainerOptions[]{
         game_features::set_infinite_fuel_enabled},
     {"auto_upright", game_features::auto_upright_available, game_features::auto_upright_enabled,
         game_features::set_auto_upright_enabled},
-    {"vehicle_no_gravity", game_features::vehicle_no_gravity_available,
-        game_features::vehicle_no_gravity_enabled, game_features::set_vehicle_no_gravity_enabled},
     // Weapons
-    {"keep_weapons_on_death", game_features::keep_weapons_on_death_available,
-        game_features::keep_weapons_on_death_enabled, game_features::set_keep_weapons_on_death_enabled},
-    {"auto_refill_ammo", game_features::auto_refill_available, game_features::auto_refill_enabled,
-        game_features::set_auto_refill_enabled},
     {"infinite_ammo_clip", game_features::infinite_ammo_available, game_features::infinite_ammo_enabled,
         game_features::set_infinite_ammo},
     {"infinite_ammo", game_features::reference_infinite_ammo_available,
         game_features::reference_infinite_ammo_enabled, game_features::set_reference_infinite_ammo_enabled},
     // World
-    {"follow_system_clock", world_features::clock_sync_available, world_features::clock_sync_enabled,
-        world_features::set_clock_sync_enabled},
     {"pause_clock", world_features::clock_pause_available, world_features::clock_pause_enabled,
         world_features::set_clock_paused},
     {"pause_game", world_features::game_pause_available, world_features::game_paused,
         world_features::set_game_paused},
-    {"blackout", world_features::far_lights_available, world_features::far_lights_disabled,
-        world_features::set_far_lights_disabled},
-    {"random_peds_flee", game_features::random_peds_flee_available, game_features::random_peds_flee_enabled,
-        game_features::set_random_peds_flee_enabled},
     {"game_speed", world_features::time_scale_available, world_features::time_scale_enabled,
         world_features::set_time_scale_enabled},
-    world_density<WorldDensity::Traffic>("traffic_density"),
-    world_density<WorldDensity::Pedestrians>("pedestrian_density"),
-    world_density<WorldDensity::AmbientPedestrians>("ambient_density"),
     random_world<RandomWorldFeature::Police>("random_police"),
     random_world<RandomWorldFeature::Trains>("random_trains"),
     random_world<RandomWorldFeature::Boats>("random_boats"),
-    {"hold_clock", world_features::clock_available, world_features::clock_hold_enabled,
-        [](bool value) { return world_features::set_clock_hold(value, 0, 0); }, hold_clock},
-    {"hold_weather", world_features::weather_hold_available, world_features::weather_hold_enabled,
-        [](bool value) { return world_features::set_weather_hold_enabled(value, 0); }, hold_weather},
     {"infinite_focus", game_features::infinite_focus_available, game_features::infinite_focus_enabled,
         game_features::set_infinite_focus_enabled},
     {"disable_strength_decay", fitness_features::toggles_available,
@@ -1235,6 +1153,8 @@ constexpr TrainerOption kTrainerOptions[]{
         [](bool value) { return player_progress::set_criminal_lock(1, value); }},
     {"lock_relationship", player_progress::relationship_available, player_progress::relationship_lock_enabled,
         player_progress::set_relationship_lock},
+    {"no_money_limit", player_progress::no_money_limit_available, player_progress::no_money_limit_enabled,
+        player_progress::set_no_money_limit},
 };
 
 const TrainerOption* find_trainer_option(lua_State* state, int index) {
@@ -1274,22 +1194,15 @@ int api_trainer_set(lua_State* state) {
     if (!option) return api_error(state, "unknown trainer option");
     if (!lua_isboolean(state, 2)) return api_error(state, "set expects an option name and a boolean");
     const bool value = lua_toboolean(state, 2) != 0;
-    const bool has_values = !lua_isnoneornil(state, 3);
+    if (!lua_isnoneornil(state, 3)) return api_error(state, "set takes only an option name and a boolean");
     // Skip requests that would not change anything, so scripts can reassert a state on
-    // every tick without occupying the single shared player-action slot. New values for a
-    // hold (another time or weather) are always applied.
-    if (option->enabled() == value && !(value && has_values)) {
+    // every tick without occupying the single shared player-action slot.
+    if (option->enabled() == value) {
         lua_pushboolean(state, true);
         return 1;
     }
     // Like the menu, allow switching an option off even when its handlers are unavailable.
     if (value && !option->available()) return api_error(state, "trainer option is unavailable");
-    if (value && option->enable_with) {
-        if (const char* error = option->enable_with(state, 3)) return api_error(state, error);
-        lua_pushboolean(state, true);
-        return 1;
-    }
-    if (has_values) return api_error(state, "this trainer option takes no values");
     if (!option->set(value)) {
         return api_error(state, "trainer option request was rejected; another action may be pending");
     }
@@ -1358,16 +1271,6 @@ public:
         }
         return static_cast<int>(value);
     }
-    bool boolean(const char* name, std::optional<bool> fallback = {}) {
-        const int index = take();
-        if (failed()) return false;
-        if (lua_isnoneornil(state_, index) && fallback) return *fallback;
-        if (!lua_isboolean(state_, index)) {
-            fail(std::string(name) + " must be true or false");
-            return false;
-        }
-        return lua_toboolean(state_, index) != 0;
-    }
     std::string text(const char* name) {
         const int index = take();
         if (failed()) return {};
@@ -1390,7 +1293,6 @@ struct WeaponEntry {
 constexpr WeaponEntry kWeapons[]{
 #include "weapon_catalog.inc"
 };
-constexpr int kExplosiveCategory = 9;  // The menu caps explosive ammo at 99.
 
 const WeaponEntry* weapon_argument(ActionArgs& args) {
     const int index = args.take();
@@ -1405,30 +1307,16 @@ const WeaponEntry* weapon_argument(ActionArgs& args) {
     return nullptr;
 }
 
-// An entry of a named game catalogue (ammo types, weapon collections) by name.
-std::optional<std::size_t> catalogue_argument(ActionArgs& args, const char* what, std::size_t count,
-                                              std::string_view (*name_of)(std::size_t)) {
-    const int index = args.take();
-    if (args.failed()) return std::nullopt;
-    const auto name = lua_string_view(args.state(), index);
-    for (std::size_t i = 0; i < count && !name.empty(); ++i) if (same_name(name_of(i), name)) return i;
-    args.fail(std::string(what));
-    return std::nullopt;
-}
-
-// A vehicle model by internal or English display name; omitted, "" or "current": the model the
-// player is in, as the menu's first entry.
+// A vehicle model by internal or English display name.
 std::optional<std::size_t> vehicle_argument(ActionArgs& args) {
     const int index = args.take();
     if (args.failed()) return std::nullopt;
-    if (lua_isnoneornil(args.state(), index)) return 0;
     const auto name = lua_string_view(args.state(), index);
-    if (lua_type(args.state(), index) == LUA_TSTRING && (name.empty() || same_name(name, "current"))) return 0;
     for (std::size_t i = 1; i < vehicle_spawn::preset_count() && !name.empty(); ++i) {
         if (same_name(vehicle_spawn::preset_internal_name(i), name) ||
             same_name(vehicle_spawn::preset_name(i), name)) return i;
     }
-    args.fail("model must be a vehicle name from catalog(\"vehicles\"), or \"current\"");
+    args.fail("model must be a vehicle name from catalog(\"vehicles\")");
     return std::nullopt;
 }
 
@@ -1460,12 +1348,10 @@ struct TrainerAction {
     const char* arguments;     // shown by action_args(); "" when it takes none
     bool (*available)();
     bool (*run)(ActionArgs&);  // false: the trainer refused the request
+    int max_arguments{};       // more are refused; 0: surplus arguments are ignored
 };
 
 bool always() noexcept { return true; }
-
-using game_features::PositionStep;
-using world_features::WorldDensity;
 
 #define GF game_features
 #define WF world_features
@@ -1482,15 +1368,6 @@ constexpr TrainerAction kTrainerActions[]{
         GF::undo_last_teleport()),
     SIMPLE("cancel_teleport", TF::teleport_busy, TF::cancel_teleport()),
     SIMPLE("clear_waypoint", GF::clear_waypoint_available, GF::clear_waypoint()),
-    {"teleport_forward", "[metres 1-500, default 5]", [] { return GF::position_step_available(PositionStep::Forward); },
-        [](ActionArgs& a) { const auto d = a.real("metres", 1, 500, 5);
-            return !a.failed() && GF::step_current_target(PositionStep::Forward, d); }},
-    {"teleport_up", "[metres 1-500, default 5]", [] { return GF::position_step_available(PositionStep::Up); },
-        [](ActionArgs& a) { const auto d = a.real("metres", 1, 500, 5);
-            return !a.failed() && GF::step_current_target(PositionStep::Up, d); }},
-    {"teleport_down", "[metres 1-500, default 5]", [] { return GF::position_step_available(PositionStep::Down); },
-        [](ActionArgs& a) { const auto d = a.real("metres", 1, 500, 5);
-            return !a.failed() && GF::step_current_target(PositionStep::Down, d); }},
     {"teleport_to", "x, y, z", GF::coordinate_teleport_available, [](ActionArgs& a) {
         const auto x = a.real("x", -20000, 20000), y = a.real("y", -20000, 20000), z = a.real("z", -500, 5000);
         return !a.failed() && GF::teleport_current_target(x, y, z); }},
@@ -1514,32 +1391,12 @@ constexpr TrainerAction kTrainerActions[]{
         return !a.failed() && GF::remove_saved_location(std::move(name)); }},
 
     // Weapons
-    {"acquire_weapon", "weapon (name or key), [ammo 1-999 (explosives 1-99), default 30]",
+    {"acquire_weapon", "weapon (name or key)",
         [] { return GF::weapon_acquisition_available() && !GF::weapon_acquisition_pending(); },
-        [](ActionArgs& a) {
-            const auto* weapon = weapon_argument(a);
-            const int ammo = a.integer("ammo", 1, weapon && weapon->category == kExplosiveCategory ? 99 : 999, 30);
-            return !a.failed() && GF::acquire_weapon(weapon->key, static_cast<std::uint32_t>(ammo)); }},
+        [](ActionArgs& a) { const auto* weapon = weapon_argument(a); return !a.failed() && GF::acquire_weapon(weapon->key); }, 1},
     {"equip_weapon", "weapon (name or key)",
         [] { return GF::weapon_equip_available() && !GF::weapon_acquisition_pending(); },
         [](ActionArgs& a) { const auto* weapon = weapon_argument(a); return !a.failed() && GF::equip_weapon(weapon->key); }},
-    {"set_ammo_by_type", "ammo type (name), amount 0-9999", GF::set_ammo_by_type_available, [](ActionArgs& a) {
-        const auto type = catalogue_argument(a, "ammo type must be a name from catalog(\"ammo_types\")",
-            GF::ammo_type_count(), GF::ammo_type_name);
-        const int amount = a.integer("amount", 0, 9999);
-        return !a.failed() && GF::set_ammo_by_type(*type, amount); }},
-    {"give_weapon_collection", "collection (name)", GF::give_weapon_collection_available, [](ActionArgs& a) {
-        const auto collection = catalogue_argument(a, "collection must be a name from catalog(\"weapon_collections\")",
-            GF::weapon_collection_count(), GF::weapon_collection_name);
-        return !a.failed() && GF::give_weapon_collection(*collection); }},
-    SIMPLE("give_largest_weapon_collection",
-        [] { return GF::weapon_collection_scan_available() && !GF::weapon_collection_scan_pending(); },
-        GF::give_largest_weapon_collection()),
-    SIMPLE("refill_current_weapon", GF::ammo_refill_available, GF::refill_current_weapon()),
-    SIMPLE("fill_best_weapon_clip", GF::fill_best_weapon_clip_available, GF::fill_best_weapon_clip()),
-    SIMPLE("drop_current_weapon", GF::weapon_drop_available, GF::drop_current_weapon()),
-    SIMPLE("remove_all_ammo", GF::remove_all_ammo_available, GF::remove_all_ammo()),
-    SIMPLE("hide_carried_weapons", GF::hide_carried_weapons_available, GF::hide_carried_weapons()),
 
     // World: clock, weather and effects
     {"set_clock", "hour 0-23, minute 0-59", WF::clock_available, [](ActionArgs& a) {
@@ -1564,84 +1421,28 @@ constexpr TrainerAction kTrainerActions[]{
             WF::set_time_scale_target(static_cast<float>(scale));
             return WF::set_time_scale_enabled(true); }},
     SIMPLE("restore_time_scale", WF::time_scale_available, WF::set_time_scale_enabled(false)),
-    {"set_traffic_density", "multiplier 0-3 (used while traffic_density is on)",
-        [] { return WF::world_density_available(WorldDensity::Traffic); }, [](ActionArgs& a) {
-            const auto value = a.real("multiplier", 0, 3);
-            if (!a.failed()) WF::set_world_density_multiplier(WorldDensity::Traffic, value);
-            return !a.failed(); }},
-    {"set_pedestrian_density", "multiplier 0-3 (used while pedestrian_density is on)",
-        [] { return WF::world_density_available(WorldDensity::Pedestrians); }, [](ActionArgs& a) {
-            const auto value = a.real("multiplier", 0, 3);
-            if (!a.failed()) WF::set_world_density_multiplier(WorldDensity::Pedestrians, value);
-            return !a.failed(); }},
     {"set_weather", "weather (name from catalog(\"weather\"), or hash)", WF::weather_available, [](ActionArgs& a) {
         std::uint32_t hash{};
         if (!weather_hash(a.state(), a.take(), hash)) a.fail("weather must be a name from catalog(\"weather\"), or a hash");
         return !a.failed() && WF::set_weather(hash); }},
-    SIMPLE("restore_weather", WF::weather_available, WF::restore_weather()),
-    SIMPLE("random_weather", WF::random_weather_available, WF::set_random_weather()),
     SIMPLE("clear_weather_override", WF::clear_weather_override_available, WF::clear_weather_override()),
     {"set_wind_direction", "radians 0-6.28", WF::wind_direction_available, [](ActionArgs& a) {
         const auto direction = a.real("radians", 0, 6.28); return !a.failed() && WF::set_wind_direction(direction); }},
     {"set_gravity_level", "level: 0 normal, 1 low, 2 very low, 3 none", WF::gravity_level_available,
         [](ActionArgs& a) { const int level = a.integer("level", 0, 3); return !a.failed() && WF::set_gravity_level(level); }},
-    {"clear_area", "[radius 5-300, default 30]", GF::world_clear_area_available, [](ActionArgs& a) {
-        const auto r = a.real("radius", 5, 300, 30); return !a.failed() && GF::clear_area_around_player(r); }},
-    {"stop_fires", "[radius 5-300, default 30]", GF::stop_fires_available, [](ActionArgs& a) {
-        const auto r = a.real("radius", 5, 300, 30); return !a.failed() && GF::stop_fires_around_player(r); }},
-    {"repair_nearby_vehicles", "[radius 5-300, default 30]", GF::repair_nearby_vehicles_available, [](ActionArgs& a) {
-        const auto r = a.real("radius", 5, 300, 30); return !a.failed() && GF::repair_nearby_vehicles(r); }},
-    {"launch_nearby_vehicles", "[radius 5-300, default 30]", GF::launch_nearby_vehicles_available, [](ActionArgs& a) {
-        const auto r = a.real("radius", 5, 300, 30); return !a.failed() && GF::launch_nearby_vehicles(r); }},
-    {"explode_nearby_vehicles", "[radius 5-300, default 30]", GF::explode_nearby_vehicles_available, [](ActionArgs& a) {
-        const auto r = a.real("radius", 5, 300, 30); return !a.failed() && GF::explode_nearby_vehicles(r); }},
-    {"set_camera_shake", "amplitude 0-5", GF::set_camera_shake_available, [](ActionArgs& a) {
-        const auto amplitude = a.real("amplitude", 0, 5); return !a.failed() && GF::set_camera_shake(amplitude); }},
-    SIMPLE("stop_camera_shake", GF::stop_camera_shaking_available, GF::stop_camera_shaking()),
-    {"set_timecycle_strength", "strength 0-2", GF::set_timecycle_strength_available, [](ActionArgs& a) {
-        const auto strength = a.real("strength", 0, 2); return !a.failed() && GF::set_timecycle_strength(strength); }},
-    SIMPLE("clear_screen_effects", GF::clear_screen_effects_available, GF::clear_screen_effects()),
-    SIMPLE("skip_radio_station", GF::skip_radio_station_available, GF::skip_radio_station()),
-    {"explosion_ahead", "[type 0-80, default 0]", GF::create_explosion_ahead_available, [](ActionArgs& a) {
-        const int type = a.integer("type", 0, 80, 0); return !a.failed() && GF::create_explosion_ahead(type); }},
 
     // Player
-    SIMPLE("restore_health", GF::health_available, GF::restore_health()),
-    SIMPLE("restore_vitals", GF::vitals_available, GF::restore_vitals()),
-    {"set_vital", "index 0-5, fraction 0-1", GF::set_player_vital_available, [](ActionArgs& a) {
-        const int index = a.integer("index", 0, 5);
-        const auto fraction = a.real("fraction", 0, 1);
-        return !a.failed() && GF::set_player_vital(index, fraction); }},
+    SIMPLE("restore_all", GF::restore_all_available, GF::restore_all()),
     {"set_max_health", "health 100-10000", GF::set_player_max_health_available, [](ActionArgs& a) {
         const int health = a.integer("health", 100, 10000); return !a.failed() && GF::set_player_max_health(health); }},
     {"set_health_recharge", "multiplier 0-20", GF::set_health_recharge_multiplier_available, [](ActionArgs& a) {
         const auto value = a.real("multiplier", 0, 20); return !a.failed() && GF::set_health_recharge_multiplier(value); }},
     {"set_opacity", "alpha 0-255", GF::set_player_opacity_available, [](ActionArgs& a) {
         const int alpha = a.integer("alpha", 0, 255); return !a.failed() && GF::set_player_opacity(alpha); }},
-    SIMPLE("clean_player", GF::player_clean_available, GF::clean_player()),
-    SIMPLE("activate_special_ability", GF::special_ability_activate_available, GF::activate_special_ability()),
-    SIMPLE("launch_upward", GF::launch_upward_available, GF::launch_upward()),
-    SIMPLE("jump", GF::jump_player_available, GF::jump_player()),
     SIMPLE("suicide", GF::suicide_player_available, GF::suicide_player()),
     SIMPLE("extinguish_player", GF::extinguish_player_available, GF::extinguish_player()),
-    {"set_accuracy", "accuracy 0-100", GF::player_accuracy_available, [](ActionArgs& a) {
-        const int accuracy = a.integer("accuracy", 0, 100); return !a.failed() && GF::set_player_accuracy(accuracy); }},
     {"set_sweat", "sweat 0-100", GF::player_sweat_available, [](ActionArgs& a) {
         const auto sweat = a.real("sweat", 0, 100); return !a.failed() && GF::set_player_sweat(sweat); }},
-    {"set_move_rate", "multiplier 0.2-5 (used while fast_run is on)", always, [](ActionArgs& a) {
-        const auto rate = a.real("multiplier", 0.2, 5);
-        if (!a.failed()) GF::set_move_rate_multiplier(rate);
-        return !a.failed(); }},
-    SIMPLE("refill_armour", TF::armour_available, TF::refill_armour()),
-    SIMPLE("clone_player", [] { return TF::spawn_player_clone_available() && !TF::ped_spawn_pending(); },
-        TF::spawn_player_clone()),
-    {"spawn_ped", "model key (hexadecimal)", [] { return TF::ped_spawn_available() && !TF::ped_spawn_pending(); },
-        [](ActionArgs& a) { const auto model = a.text("model key"); return !a.failed() && TF::spawn_ped(model); }},
-    SIMPLE("delete_spawned_peds",
-        [] { return TF::ped_spawn_available() && (TF::ped_spawn_pending() || TF::spawned_ped_count() != 0); },
-        TF::delete_spawned_peds()),
-    SIMPLE("restore_stamina", GF::stamina_available, GF::restore_stamina()),
-    SIMPLE("get_unstuck", GF::get_unstuck_available, GF::get_unstuck()),
     {"bring_secondary_player", "[distance 1-50, default 6]", GF::secondary_player_available, [](ActionArgs& a) {
         const auto distance = a.real("distance", 1, 50, 6); return !a.failed() && GF::bring_secondary_player(distance); }},
     SIMPLE("teleport_to_secondary_player", GF::secondary_player_available, GF::teleport_to_secondary_player()),
@@ -1660,8 +1461,9 @@ constexpr TrainerAction kTrainerActions[]{
         const int level = a.integer("level", 0, 5); return !a.failed() && GF::set_wanted_level(level); }},
     {"set_max_wanted_level", "level 0-6", GF::wanted_level_available, [](ActionArgs& a) {
         const int level = a.integer("level", 0, 6); return !a.failed() && GF::set_max_wanted_level(level); }},
-    {"add_cash", "amount 1-10000000", [] { return PP::cash_transactions_available() && !PP::cash_busy(); },
-        [](ActionArgs& a) { const auto amount = a.number("amount", 1, 10000000);
+    {"add_cash", "amount 1-10000000, or 1-999999999 while no_money_limit is on",
+        [] { return PP::cash_transactions_available() && !PP::cash_busy(); },
+        [](ActionArgs& a) { const auto amount = a.number("amount", 1, static_cast<double>(PP::cash_limit()));
             return !a.failed() && PP::add_cash(static_cast<std::int64_t>(amount)); }},
     {"add_bank", "amount 1-999999999", [] { return PP::bank_available() && !PP::cash_busy(); },
         [](ActionArgs& a) { const auto amount = a.number("amount", 1, 999999999);
@@ -1710,82 +1512,26 @@ constexpr TrainerAction kTrainerActions[]{
             return fitness_features::set_multiplier(skill, multiplier); }},
 
     // Vehicles
-    SIMPLE("refresh_vehicle_catalog",
-        [] { return VS::runtime_catalog_available() && !VS::runtime_catalog_refresh_pending() && !VS::busy(); },
-        VS::refresh_runtime_catalog()),
-    SIMPLE("collect_nearby_vehicle_models", VS::collect_nearby_vehicle_models_available,
-        VS::collect_nearby_vehicle_models()),
-    {"spawn_vehicle", "[model (name, default: the current model)], [distance 1-50, default 6], "
-        "[enter false], [unlocked false], [game placement false]",
-        [] { return VS::available() && !VS::busy() && !VS::unlock_pending(); }, [](ActionArgs& a) {
-            const auto preset = vehicle_argument(a);
-            const auto distance = a.real("distance", 1, 50, 6);
-            const bool enter = a.boolean("enter", false), unlocked = a.boolean("unlocked", false),
-                by_game = a.boolean("game placement", false);
-            if (enter && !VS::seat_available()) a.fail("entering the spawned vehicle is unavailable");
-            if (unlocked && !VS::unlocked_spawn_available()) a.fail("unlocked spawning is unavailable");
-            if (by_game && !VS::game_placement_available()) a.fail("the game's spawn placement is unavailable");
-            return !a.failed() && VS::spawn(*preset, distance, enter && !by_game, unlocked && !by_game, by_game); }},
-    SIMPLE("cancel_vehicle_spawn", VS::busy, VS::cancel()),
+    {"spawn_vehicle", "model (name)", [] { return VS::available() && !VS::busy(); }, [](ActionArgs& a) {
+        const auto preset = vehicle_argument(a);
+        if (a.failed()) return false;
+        const auto model = VS::preset_model(*preset);
+        if (!VS::can_spawn(model)) a.fail("the game's spawn placement is unavailable");
+        return !a.failed() && VS::spawn_model(model); }, 1},
     SIMPLE("repair_vehicle", GF::vehicle_repair_available, GF::repair_current_vehicle()),
     SIMPLE("burst_tyres", GF::burst_vehicle_tyres_available, GF::burst_current_vehicle_tyres()),
     SIMPLE("explode_vehicle", GF::explode_vehicle_available, GF::explode_current_vehicle()),
     SIMPLE("remove_tracker", [] { return TF::tracker_available() && !TF::tracker_pending(); },
         TF::remove_vehicle_tracker()),
-    SIMPLE("unlock_vehicle", [] { return VS::unlocked_spawn_available() && !VS::unlock_pending() && !VS::busy(); },
-        VS::unlock_current_vehicle()),
-    SIMPLE("warp_into_nearest_vehicle",
-        [] { return VS::warp_nearest_available() && !VS::warp_nearest_pending() && !VS::busy(); },
-        VS::warp_into_nearest_vehicle()),
-    {"boost_vehicle", "[speed 5-150 m/s, default: the last one set, 40 at first]", GF::vehicle_boost_available,
-        [](ActionArgs& a) {
-            if (!lua_isnoneornil(a.state(), 2)) {
-                const auto speed = a.real("speed", 5, 150);
-                if (!a.failed()) GF::set_vehicle_boost_speed(speed);
-            }
-            return !a.failed() && GF::boost_current_vehicle(); }},
-    SIMPLE("stop_vehicle", GF::vehicle_boost_available, GF::stop_current_vehicle()),
-    {"set_power_increase", "value 0.5-10", GF::set_vehicle_power_increase_available, [](ActionArgs& a) {
-        const auto value = a.real("value", 0.5, 10); return !a.failed() && GF::set_vehicle_power_increase(value); }},
-    {"set_max_speed", "speed 5-300 m/s", GF::set_vehicle_max_speed_available, [](ActionArgs& a) {
-        const auto speed = a.real("speed", 5, 300); return !a.failed() && GF::set_vehicle_max_speed(speed); }},
-    {"set_steer_bias", "bias -1 to 1", GF::set_vehicle_steer_bias_available, [](ActionArgs& a) {
-        const auto bias = a.real("bias", -1, 1); return !a.failed() && GF::set_vehicle_steer_bias(bias); }},
-    {"vehicle_engine", "on (true or false)", GF::vehicle_controls_available, [](ActionArgs& a) {
-        const bool on = a.boolean("on"); return !a.failed() && GF::set_vehicle_engine(on); }},
     SIMPLE("kill_engine", GF::kill_vehicle_engine_available, GF::kill_current_vehicle_engine()),
     SIMPLE("fill_fuel", GF::vehicle_fuel_value_available, GF::set_current_vehicle_fuel_value(1.0f)),
     SIMPLE("empty_fuel", GF::vehicle_fuel_value_available, GF::set_current_vehicle_fuel_value(0.0f)),
     SIMPLE("clean_vehicle", GF::vehicle_controls_available, GF::clean_current_vehicle()),
     SIMPLE("dirty_vehicle", GF::vehicle_controls_available, GF::dirty_current_vehicle()),
     SIMPLE("upright_vehicle", GF::vehicle_controls_available, GF::upright_current_vehicle()),
-    SIMPLE("launch_vehicle", GF::launch_vehicle_available, GF::launch_current_vehicle()),
     SIMPLE("mark_vehicle_owned", GF::mark_vehicle_owned_available, GF::mark_current_vehicle_owned()),
     SIMPLE("extinguish_vehicle", GF::extinguish_vehicle_available, GF::extinguish_current_vehicle()),
-    {"vehicle_handbrake", "on (true or false)", GF::vehicle_handbrake_available, [](ActionArgs& a) {
-        const bool on = a.boolean("on"); return !a.failed() && GF::set_vehicle_handbrake(on); }},
-    {"vehicle_burnout", "on (true or false)", GF::vehicle_burnout_available, [](ActionArgs& a) {
-        const bool on = a.boolean("on"); return !a.failed() && GF::set_vehicle_burnout(on); }},
-    {"vehicle_alarm", "on (true or false)", GF::vehicle_alarm_available, [](ActionArgs& a) {
-        const bool on = a.boolean("on"); return !a.failed() && GF::set_vehicle_alarm(on); }},
-    {"vehicle_seatbelt", "on (true or false)", GF::vehicle_seatbelt_available, [](ActionArgs& a) {
-        const bool on = a.boolean("on"); return !a.failed() && GF::set_vehicle_seatbelt(on); }},
-    {"vehicle_hazards", "on (true or false)", GF::vehicle_hazards_available, [](ActionArgs& a) {
-        const bool on = a.boolean("on"); return !a.failed() && GF::set_vehicle_hazards(on); }},
-    {"vehicle_interior_light", "on (true or false)", GF::vehicle_interior_light_available, [](ActionArgs& a) {
-        const bool on = a.boolean("on"); return !a.failed() && GF::set_vehicle_interior_light(on); }},
-    {"vehicle_fullbeam", "on (true or false)", GF::set_vehicle_fullbeam_available, [](ActionArgs& a) {
-        const bool on = a.boolean("on"); return !a.failed() && GF::set_vehicle_fullbeam(on); }},
-    {"set_vehicle_lights", "mode: 0 normal, 1 off, 2 on, 3 on (mode 3)", GF::vehicle_lights_available,
-        [](ActionArgs& a) { const int mode = a.integer("mode", 0, 3); return !a.failed() && GF::set_vehicle_lights(mode); }},
-    {"set_door_lock", "status: 0 none, 1 unlocked, 2 locked, 3 locked for the player, 4 player locked inside",
-        GF::set_vehicle_door_lock_available, [](ActionArgs& a) {
-            const int status = a.integer("status", 0, 4); return !a.failed() && GF::set_vehicle_door_lock(status); }},
-    SIMPLE("open_doors", GF::vehicle_doors_available, GF::open_vehicle_doors()),
-    SIMPLE("close_doors", GF::vehicle_doors_available, GF::close_vehicle_doors()),
     SIMPLE("break_doors", GF::break_vehicle_doors_available, GF::break_current_vehicle_doors()),
-    {"toggle_extra", "extra 0-14", GF::vehicle_extra_available, [](ActionArgs& a) {
-        const int extra = a.integer("extra", 0, 14); return !a.failed() && GF::toggle_vehicle_extra(extra); }},
 };
 
 #undef SIMPLE
@@ -1828,6 +1574,11 @@ int api_trainer_action_available(lua_State* state) {
 int api_trainer_run(lua_State* state) {
     const auto* action = find_trainer_action(state, 1);
     if (!action) return api_error(state, "unknown trainer action");
+    // Refused, not ignored: a script passing an amount or a distance expects it to apply.
+    if (action->max_arguments > 0 && lua_gettop(state) - 1 > action->max_arguments) {
+        const auto error = std::string(action->name) + " takes " + std::to_string(action->max_arguments) + " argument";
+        return api_error(state, error.c_str());
+    }
     if (!action->available()) return api_error(state, "trainer action is unavailable");
     ActionArgs args(state, 2);
     const bool accepted = action->run(args);
@@ -1837,19 +1588,12 @@ int api_trainer_run(lua_State* state) {
     return 1;
 }
 
-// Names scripts can pass to actions: catalog("weapons" | "ammo_types" | "weapon_collections" |
-// "vehicles" | "locations" | "weather").
+// Names scripts can pass to actions: catalog("weapons" | "vehicles" | "locations" | "weather").
 int api_trainer_catalog(lua_State* state) {
     const auto kind = lua_string_view(state, 1);
     std::vector<std::string> names;
     if (kind == "weapons") {
         for (const auto& weapon : kWeapons) names.emplace_back(weapon.name);
-    } else if (kind == "ammo_types") {
-        for (std::size_t i = 0; i < game_features::ammo_type_count(); ++i)
-            names.emplace_back(game_features::ammo_type_name(i));
-    } else if (kind == "weapon_collections") {
-        for (std::size_t i = 0; i < game_features::weapon_collection_count(); ++i)
-            names.emplace_back(game_features::weapon_collection_name(i));
     } else if (kind == "vehicles") {
         for (std::size_t i = 1; i < vehicle_spawn::preset_count(); ++i)
             names.emplace_back(vehicle_spawn::preset_internal_name(i));
@@ -1871,7 +1615,7 @@ int api_trainer_catalog(lua_State* state) {
             }
     } else {
         return api_error(state,
-            "catalog expects weapons, ammo_types, weapon_collections, vehicles, locations or weather");
+            "catalog expects weapons, vehicles, locations or weather");
     }
     lua_createtable(state, static_cast<int>(names.size()), 0);
     lua_Integer index = 0;

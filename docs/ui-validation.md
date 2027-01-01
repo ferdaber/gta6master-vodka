@@ -24,7 +24,7 @@ They are in `build/ui/after` (and `build/ui/before`); `index.html` shows them al
 | `player.issues1.png`, ... | The same slices with the issues outlined in red |
 | `player.before-after1.png`, ... | Old on the left, new on the right |
 
-Options: `-Scales 1,1.5,2`, `-States live,loading` (`loading` is the menu before the game is ready), `-Click "Category"` (clicks the control with that label first, to see an open list), `-Search "paint"` (text for the search page). Pages are the ten categories (`favorites`, `player`, `vehicle`, `weapons`, `ingamecheats`, `teleport`, `world`, `progress`, `scripts`, `settings`) plus `search` and `recent`; `teleport` and `progress` were `map` and `attributes`, and Session and Logs now live on `settings`.
+Options: `-Scales 1,1.5,2`, `-States live,loading` (`loading` is the menu before the game is ready), `-Click "Category"` (clicks the control with that label first, to see an open list), `-Search "fuel"` (text for the search page). Pages are the twelve categories (`favorites`, `player`, `vehicle`, `weapons`, `ingamecheats`, `teleport`, `world`, `gameplay`, `progress`, `settings`, `scripts`, `log`) plus `search` and `recent`.
 
 ## What the checks find
 
@@ -53,7 +53,7 @@ Fix new issues instead of accepting them. `-Check -Accept` rewrites the known li
 The checks cannot judge these. Answer each one from the images:
 
 - Is the most used control near the top, and is everything under the header it belongs to?
-- Do destructive buttons (kill, explode, destroy, delete) use the danger style and sit in the last section of their page?
+- Do destructive buttons (kill, explode, destroy, delete) use the danger style and come last in their row or group?
 - Do related controls share a row or sit together, instead of one button per line down the page?
 - Do sliders, inputs and combos line up and share one width?
 - Is each "set value" slider clearly tied to its Apply button?

@@ -4,51 +4,28 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
-#include <vector>
 
 namespace vehicle_spawn {
 bool available() noexcept;
-bool seat_available() noexcept;
-bool unlocked_spawn_available() noexcept;
-bool unlock_current_vehicle();
-bool unlock_pending() noexcept;
-bool warp_nearest_available() noexcept;
-bool warp_nearest_pending() noexcept;
-bool warp_into_nearest_vehicle();
-bool nearby_vehicle_enumeration_available() noexcept;
-bool nearby_vehicles(float x, float y, float z, float radius, bool skip_current,
-    std::vector<native_invoker::Entity>& result);
 bool engine_condition(native_invoker::Entity vehicle, float& current, float& maximum) noexcept;
 bool busy() noexcept;
-std::size_t preset_count();
-// Index 0 copies the occupied model; indices 1..N use the embedded catalog.
-const char* preset_name(std::size_t index);
-const char* preset_internal_name(std::size_t index);
+std::size_t preset_count() noexcept;
+// Indices 1..N are the embedded catalog; 0 means "not in the catalog".
+const char* preset_name(std::size_t index) noexcept;
+const char* preset_internal_name(std::size_t index) noexcept;
 std::size_t preset_category(std::size_t index) noexcept;
 bool preset_matches(std::size_t index, std::string_view search);
 // Model key of a preset; 0 for index 0 or an unknown index.
-std::uint64_t preset_model(std::size_t index);
-// Preset index of a model key, or 0 when it is not in the catalog (yet).
-std::size_t find_preset(std::uint64_t model);
+std::uint64_t preset_model(std::size_t index) noexcept;
+// Preset index of a model key, or 0 when it is not in the catalog.
+std::size_t find_preset(std::uint64_t model) noexcept;
 std::size_t category_count() noexcept;
 i18n::Text category_name(std::size_t category) noexcept;
-bool runtime_catalog_available() noexcept;
-bool runtime_catalog_refresh_pending() noexcept;
-std::size_t runtime_catalog_count();
-bool refresh_runtime_catalog();
-[[nodiscard]] bool collect_nearby_vehicle_models_available() noexcept;
-bool collect_nearby_vehicle_models();
-// True when the game's own cheat spawn placement can be used (see builtin_cheats::start_placed_spawn).
-bool game_placement_available() noexcept;
-// With game_placement the game picks the place and always seats the player, which also unlocks the
-// vehicle, so the distance, enter_when_ready and unlock_when_ready are ignored. Trailers and trains have no driver's seat to be put in: they are
-// spawned ahead as without it.
-bool spawn(std::size_t preset, float distance, bool enter_when_ready = false, bool unlock_when_ready = false,
-    bool game_placement = false);
-// Model 0 copies the occupied or nearest vehicle's model.
-bool spawn_model(std::uint64_t model, float distance, bool enter_when_ready = false, bool unlock_when_ready = false,
-    bool game_placement = false);
-bool cancel();
+bool can_spawn(std::uint64_t model);
+// The game picks the place and seats the player, which also unlocks the vehicle (see
+// builtin_cheats::start_placed_spawn). Trailers and trains have no driver's seat to be put in: they
+// are spawned 6 m ahead of the player instead.
+bool spawn_model(std::uint64_t model);
 void tick(); // Script thread only.
 void shutdown(); // Script thread only; submitted requests remain owned by the game.
 }

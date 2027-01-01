@@ -83,6 +83,7 @@ enum class Carried : std::size_t {
     BretCooldownFaulted,   // A Native of No Bret pickup cooldown faulted: the option stays off.
     BretPaymentOff,        // Bret's early payment failed halfway: he pays when you walk away.
     BretCodeWritesOff,     // The same as CheatCodeWritesOff for Bret pickups as Lucia.
+    TeleportSceneFaulted,  // Starting a scene load before a teleport faulted: teleports only wait for the ground.
     Count,
 };
 static_assert(static_cast<std::size_t>(Carried::Count) <= carried_slots);

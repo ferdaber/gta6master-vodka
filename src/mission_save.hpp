@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-// Save during missions (Progress tab, "Saving"): turns "Save Game" in the game's Pause menu back on
+// Save during missions (Gameplay tab, "Saving"): turns "Save Game" in the game's Pause menu back on
 // while a mission or another activity blocks it.
 //
 // Spec: re-kit/reports/save-during-missions-re-report.md. The game script 17ca1d94:T205 keeps a mask of

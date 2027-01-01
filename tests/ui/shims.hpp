@@ -22,7 +22,6 @@
 #include "../../src/tool_unlocks.hpp"
 #include "../../src/pns_unlocks.hpp"
 #include "../../src/trainer_features.hpp"
-#include "../../src/vehicle_paint.hpp"
 #include "../../src/vehicle_spawn.hpp"
 #include "../../src/world_features.hpp"
 #include "fake_runtime.hpp"
@@ -55,13 +54,9 @@ inline bool infinite_focus_available() noexcept { return ui_preview::game_ready(
 namespace shim_trainer_features {
 using namespace ::trainer_features;
 inline bool available(Toggle) noexcept { return ui_preview::game_ready(); }
-// A few switches on, so checked boxes and the rows they reveal (the help under a switch) are drawn.
+// One switch on, so a checked box is drawn.
 inline bool enabled(Toggle toggle) noexcept {
-    return ui_preview::game_ready() && (toggle == Toggle::NoRagdoll ||
-        toggle == Toggle::AutoRepair);
-}
-inline std::optional<float> current_vehicle_speed_kmh() noexcept {
-    return ui_preview::game_ready() ? std::optional<float>(142.0f) : std::nullopt;
+    return ui_preview::game_ready() && (toggle == Toggle::AutoRepair);
 }
 inline std::optional<VehicleEngineCondition> current_vehicle_engine_condition() noexcept {
     return ui_preview::game_ready() ? std::optional<VehicleEngineCondition>({870.0f, 1000.0f}) : std::nullopt;
@@ -126,6 +121,7 @@ inline bool available() noexcept { return ui_preview::game_ready(); }
 
 namespace shim_player_progress {
 using namespace ::player_progress;
+inline bool no_money_limit_available() noexcept { return ui_preview::game_ready(); }
 inline bool deposit_all_available() noexcept { return ui_preview::game_ready(); }
 } // namespace shim_player_progress
 
@@ -151,21 +147,8 @@ inline Display status(Group group) noexcept {
 
 namespace shim_vehicle_spawn {
 using namespace ::vehicle_spawn;
-inline bool available() noexcept { return ui_preview::game_ready(); }
-inline bool unlocked_spawn_available() noexcept { return ui_preview::game_ready(); }
-inline bool game_placement_available() noexcept { return ui_preview::game_ready(); }
-inline bool warp_nearest_available() noexcept { return ui_preview::game_ready(); }
-inline bool runtime_catalog_available() noexcept { return ui_preview::game_ready(); }
-inline bool collect_nearby_vehicle_models_available() noexcept { return ui_preview::game_ready(); }
+inline bool can_spawn(std::uint64_t model) { return model && ui_preview::game_ready(); }
 } // namespace shim_vehicle_spawn
-
-namespace shim_vehicle_paint {
-using namespace ::vehicle_paint;
-inline CatalogState catalog_state() noexcept {
-    return ui_preview::game_ready() ? CatalogState::Ready : CatalogState::NotLoaded;
-}
-inline std::size_t catalog_count() noexcept { return ui_preview::game_ready() ? 4012 : 0; }
-} // namespace shim_vehicle_paint
 
 namespace shim_world_features {
 using namespace ::world_features;

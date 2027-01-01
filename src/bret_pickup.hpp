@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-// No Bret pickup cooldown (Progress tab, "Money and perks"), off by default. After Bret pays for a large
+// No Bret pickup cooldown (Gameplay tab, "Hunting"), off by default. After Bret pays for a large
 // animal, the game's script starts a 10-minute named cooldown that blocks the next pick-up. While the
 // switch is on, the trainer removes that cooldown with the Native the same script uses (a4da4d5b
 // f_002d68). The option also makes Bret pay right after the photo and removes the carcass: see

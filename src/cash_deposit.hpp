@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <limits>
 
-// "Deposit all cash" (Progress tab): the ATM's own deposit, for everything the character carries
+// "Deposit all cash" (Player tab, "Money"): the ATM's own deposit, for everything the character carries
 // (spec: re-kit/reports/cash-and-buckme-limits.md, "ATM deposit"). The ATM screen (17ca1d94:f_08865f) moves
 // money with one transfer between two inventory locations, so the cash is taken and the balance raised
 // together. This header holds the numbers and the decision, without any game access; player_progress.cpp

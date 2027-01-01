@@ -16,7 +16,7 @@ for _, name in ipairs(names) do
         assert(ok == nil and err:find("unavailable"), name .. ": " .. tostring(err))
     end
 end
-assert(seen.invincibility and seen.no_collision and seen.never_wanted)
+assert(seen.invincibility and seen.invisible and seen.never_wanted)
 
 for _, call in ipairs({ trainer.available, trainer.enabled }) do
     local value, err = call("no_such_option")
@@ -24,12 +24,12 @@ for _, call in ipairs({ trainer.available, trainer.enabled }) do
 end
 local ok, err = trainer.set("no_such_option", true)
 assert(ok == nil and err:find("unknown"))
-ok, err = trainer.set("no_collision", 1)
+ok, err = trainer.set("invisible", 1)
 assert(ok == nil and err:find("boolean"))
 
-assert(seen.hold_clock and seen.hold_weather and seen.infinite_focus)
-ok, err = trainer.set("no_collision", true, 5)
-assert(ok == nil and (err:find("no values") or err:find("unavailable")), tostring(err))
+assert(seen.infinite_focus)
+ok, err = trainer.set("invisible", true, 5)
+assert(ok == nil and err:find("only an option name"), tostring(err))
 
 -- The test host has no game, so tracker removal is unavailable and refused.
 assert(trainer.tracker_pending() == false)
@@ -38,7 +38,7 @@ assert(ok == nil and err:find("unavailable"), tostring(err))
 
 -- Actions: every name is listed once, describes its arguments and reports availability.
 local actions = trainer.actions()
-assert(type(actions) == "table" and #actions > 90, "trainer.actions returned " .. #actions)
+assert(type(actions) == "table" and #actions > 40, "trainer.actions returned " .. #actions)
 local action_seen = {}
 for _, name in ipairs(actions) do
     assert(not action_seen[name], "duplicate trainer action " .. name)
@@ -51,21 +51,26 @@ for _, name in ipairs(actions) do
         assert(ok == nil and err:find("unavailable"), name .. ": " .. tostring(err))
     end
 end
-assert(action_seen.teleport_to_waypoint and action_seen.spawn_vehicle and action_seen.remove_tracker)
+assert(action_seen.restore_all and action_seen.teleport_to_waypoint and action_seen.spawn_vehicle and action_seen.remove_tracker)
 for _, call in ipairs({ trainer.action_args, trainer.action_available, trainer.run }) do
     local value, message = call("no_such_action")
     assert(value == nil and message:find("unknown"))
 end
 -- Always-available actions validate their arguments before doing anything.
-ok, err = trainer.run("set_move_rate", 500)
-assert(ok == nil and err:find("multiplier must be a number from"), tostring(err))
-ok, err = trainer.run("set_move_rate", "fast")
-assert(ok == nil and err:find("multiplier"), tostring(err))
+ok, err = trainer.run("delete_location")
+assert(ok == nil and err:find("name must be a non%-empty string"), tostring(err))
+ok, err = trainer.run("delete_location", "")
+assert(ok == nil and err:find("name must be"), tostring(err))
+-- Surplus arguments are refused, whether or not the action is available.
+for _, name in ipairs({ "acquire_weapon", "spawn_vehicle" }) do
+    ok, err = trainer.run(name, "anything", 100)
+    assert(ok == nil and err == name .. " takes 1 argument", tostring(err))
+end
 
 -- Catalogues: the built-in weapon list is always there; unknown kinds are refused.
 local weapons = trainer.catalog("weapons")
 assert(type(weapons) == "table" and #weapons > 0)
-for _, kind in ipairs({ "ammo_types", "weapon_collections", "vehicles", "locations", "weather" }) do
+for _, kind in ipairs({ "vehicles", "locations", "weather" }) do
     assert(type(trainer.catalog(kind)) == "table", kind)
 end
 ok, err = trainer.catalog("cars")

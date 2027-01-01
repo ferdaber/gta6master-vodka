@@ -7,7 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 
-// Bret pickups as Lucia (Progress tab, "Money and perks"), off by default. Bret's pick-ups of large
+// Bret pickups as Lucia (Gameplay tab, "Hunting"), off by default. Bret's pick-ups of large
 // animals are off while Lucia is played: the script a4da4d5b compares the player's model with Lucia's
 // when it starts and after every character switch, and sets a flag that stops everything else. While the
 // switch is on, both comparisons look for a model that does not exist, so the flag stays clear.

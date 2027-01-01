@@ -17,6 +17,7 @@
 #include "recorder.hpp"
 #include "shims.hpp"
 
+#include <cmath>
 #include <backends/imgui_impl_dx11.h>
 #include <backends/imgui_impl_win32.h>
 #include <d3d11.h>
@@ -93,7 +94,6 @@ inline void set_section(std::string_view label) {
 #define tool_unlocks shim_tool_unlocks
 #define pns_unlocks shim_pns_unlocks
 #define vehicle_spawn shim_vehicle_spawn
-#define vehicle_paint shim_vehicle_paint
 #define world_features shim_world_features
 #define gta6master_log shim_gta6master_log
 #define menu_search shim_menu_search
@@ -132,8 +132,8 @@ constexpr const char* text_names[]{
 #include "../../src/translations.inc"
 #undef MESSAGE
 };
-constexpr const char* tab_names[]{"favorites", "player", "vehicle", "weapons", "ingamecheats", "teleport", "world", "progress",
-    "scripts", "settings"};
+constexpr const char* tab_names[]{"favorites", "player", "vehicle", "weapons", "ingamecheats", "teleport", "world", "gameplay",
+    "progress", "settings", "scripts", "log"};
 static_assert(std::size(tab_names) == static_cast<std::size_t>(MenuTab::Count));
 struct Options {
     fs::path out;
@@ -233,7 +233,7 @@ struct MenuPreview {
         for (const std::size_t preset : {12, 90, 150})
             menu->recent_vehicles_.push_back(vehicle_spawn::preset_model(preset));
         menu->spawn_model_ = vehicle_spawn::preset_model(40);
-        menu->recent_searches_ = {"god mode", "wanted", "vehicle paint"};
+        menu->recent_searches_ = {"god mode", "wanted", "spawn"};
         menu->selected_weapon_ = &weapon_presets[0];
         menu->can_reload_ = true;
         menu->build_loaded_ = "wt-bret-lucia";
@@ -381,8 +381,31 @@ struct MenuPreview {
             finding.section = key_name(finding.section);
             finding.subject = key_name(finding.subject);
         }
-        if (!options.check) save_full(shot, capture(), scrolls || !options.clicks.empty());
+        if (!options.check) {
+            save_full(shot, capture(), scrolls || !options.clicks.empty());
+            save_items(shot.name);
+        }
         shots.push_back(std::move(shot));
+    }
+
+    // What the page drew, one item a line, for comparing the menu with a design.
+    void save_items(const std::string& name) const {
+        std::ofstream file(options.out / "full" / (name + ".items.tsv"), std::ios::binary);
+        file << "kind\tsection\tlabel\tvalue\tx\ty\twidth\theight\tdisabled\n";
+        const auto plain = [](std::string text) {
+            for (auto& c : text)
+                if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+            return text;
+        };
+        constexpr const char* kinds[]{"widget", "text", "section", "pane"};
+        for (const auto& item : ui_preview::recorder.items) {
+            const std::string label = item.kind == ui_preview::Kind::Section ? item.drawn :
+                std::string(::menu_search::visible_label(item.label));
+            file << kinds[static_cast<int>(item.kind)] << '\t' << plain(item.section) << '\t' << plain(label) << '\t'
+                 << plain(item.preview) << '\t' << std::lround(item.rect.Min.x) << '\t' << std::lround(item.rect.Min.y)
+                 << '\t' << std::lround(item.rect.GetWidth()) << '\t' << std::lround(item.rect.GetHeight()) << '\t'
+                 << ((item.flags & ImGuiItemFlags_Disabled) ? 1 : 0) << '\n';
+        }
     }
 
     void save_full(Shot& shot, const Image& full, bool slices) const {

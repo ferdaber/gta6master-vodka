@@ -34,7 +34,15 @@ bool set_criminal_score(int character, int score);
 // Lock: puts the profile and score back within a second when the game moves them.
 bool criminal_lock_enabled(int character) noexcept;
 bool set_criminal_lock(int character, bool enabled);
+// No money limit: raises what the pocket ($20,000) and the BuckMe tiers can hold (money_limits.hpp). Off and
+// release put the game's limits back.
+bool no_money_limit_available() noexcept;
+bool no_money_limit_enabled() noexcept;
+bool set_no_money_limit(bool enabled);
+void sync_money_limit();    // Menu thread, every pass: it has to raise them while the game loads a save.
+void release_money_limit(); // The same thread, before the trainer leaves.
 bool cash_transactions_available() noexcept;
+std::int64_t cash_limit() noexcept; // The most add_cash takes: more while the pocket's limit is raised.
 bool add_cash(std::int64_t amount);
 bool cash_busy() noexcept; // A cash or BuckMe transaction is waiting for the game.
 // BuckMe, the bank account. The balance is refreshed once a second; -1 while it can't be read.

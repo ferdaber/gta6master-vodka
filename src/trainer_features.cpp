@@ -1,68 +1,54 @@
 #include "trainer_features.hpp"
 
-#include "fault_guard.hpp"
-#include "builtin_cheats.hpp"
 #include "carried.hpp"
+#include "fault_guard.hpp"
 #include "game_features.hpp"
 #include "logger.hpp"
 #include "game_memory.hpp"
-#include "process_memory.hpp"
-#include "script_call.hpp"
+#include "teleport_landing.hpp"
 #include "vehicle_spawn.hpp"
 #include <Windows.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <limits>
 #include <optional>
 #include <string>
-#include <string_view>
-#include <vector>
 
 namespace trainer_features {
 namespace {
 using namespace native_invoker;
 using i18n::Text;
+using teleport_landing::dry_land;
+using teleport_landing::LandingSpot;
 constexpr std::uint64_t player = 0x2DFE46C8D8A0DAA1, exists = 0xD1F0E9882BD42914;
 constexpr std::uint64_t current_vehicle = 0xE5D157829F6B52FE;
-constexpr std::uint64_t get_entity_speed = 0x5ACC207E04945AEF;
 constexpr std::uint64_t set_entity_invincible = 0x3BD903475A3C78C9;
-constexpr std::uint64_t set_entity_can_be_damaged = 0x46F179E0F2F92ADD;
-constexpr std::uint64_t set_entity_has_gravity = 0x5EF7C058F31248D7;
-constexpr std::uint64_t get_entity_health = 0x158C3F087DC97878;
-constexpr std::uint64_t get_entity_max_health = 0x92E8F3C3EA28A89F;
-constexpr std::uint64_t set_entity_health = 0x742054EA53D89812;
 constexpr std::uint64_t set_vehicle_strong = 0x36077FC254CEAAEA;
 constexpr std::uint64_t set_vehicle_tyres_can_burst = 0xCAEF901A142F5B16;
 constexpr std::uint64_t set_vehicle_can_be_visibly_damaged = 0x17EEABE3B407ECE5;
 constexpr std::uint64_t set_vehicle_fixed = 0x562E51A9867EED7D;
 constexpr std::uint64_t get_vehicle_body_health = 0x81CC3E91BDEEC47A;
 constexpr std::uint64_t set_entity_visible = 0x37B27ED0E86B4B03;
-constexpr std::uint64_t ragdoll = 0xA95AB1D54ED7C88F;
-constexpr std::uint64_t set_ped_max_time_underwater = 0xD7261ADD945BD73A;
 constexpr std::uint64_t tyres = 0xCAEF901A142F5B16;
-constexpr std::uint64_t armour_max = 0x9B2B5774602469A3, armour_set = 0xC3357AF4A6E5DEC9;
 constexpr std::uint64_t focus = 0x99BABF1DDA091077, clear_focus = 0x1B6C104179335083;
 constexpr std::uint64_t collision_request = 0xAF2E76B07C5728E9, collision_ready = 0xEC63BA54940423B9;
+// The game's own way to stream a place in before a cut or a jump: buildings, textures and objects,
+// not just the collision. Optional; without them a teleport only waits for the collision.
+constexpr std::uint64_t scene_start_sphere = 0x40D0E830AEC0755A, scene_stop = 0x63C1863CA574FEE6;
+constexpr std::uint64_t scene_active = 0x3888A0D530BA20AF, scene_loaded = 0xA3F8F868F6F608E4;
+constexpr float scene_radius = 150.0f;
+// Whether the collision around an entity has loaded. Optional; asked only while one is held.
+constexpr std::uint64_t collision_around = 0xAD4630A3414E9FF6;
+constexpr std::uint64_t freeze = 0x294E68AB82610485;
+// A known spot whose collision still has not come after this long: put the character there anyway,
+// frozen, because the game streams around the player better than around a focus point.
+constexpr ULONGLONG hold_after = 4000, hold_minimum = 500, hold_limit = 8000, hold_home_limit = 3000;
 constexpr std::uint64_t ground_query = 0x9CE61954D5D63565;
 constexpr std::uint64_t coordinates = 0x6C660BB25792A0F9, heading_get = 0x91D0AAF83DCF226A;
 constexpr std::uint64_t move = 0xA3DF0FC3F6E71CA9;
-constexpr std::uint64_t freeze = 0x294E68AB82610485;
-constexpr std::uint64_t collision = 0xF6BAC47309907DF6;
-constexpr std::uint64_t only_player_damage = 0xCF6A2BCFB8CA6797;
-constexpr std::uint64_t model_is_ped = 0x292E82253C0F6216;
-constexpr std::uint64_t model_get = 0x6DEF2C9A2589560C;
-constexpr std::uint64_t model_request = 0x9DB903CF05D701C5;
-// The 64-bit model-loaded check vehicle spawning uses (analysis/vehicle-spawn-scarlett.md);
-// 0x8D3BF9249A7145EE, the GTA V-named guess, faults when given a Ped model key.
-constexpr std::uint64_t model_loaded = 0x622A2E49ED7C4747;
-constexpr std::uint64_t model_release = 0xD742B065B5269106;
-constexpr std::uint64_t create_ped = 0xC3A8018F37C83A00;
-constexpr std::uint64_t delete_entity = 0x18DF83E9A16B15F6;
-constexpr std::uint64_t is_entity_a_ped = 0xD225B15A307E896E;
 constexpr std::uint64_t mod_add = 0xF8D9720AB9633C40, mod_remove = 0xBAF45734DD937C4E;
 constexpr std::uint64_t nitro_fill = 0xF8608BD96BB7A1E7;
 constexpr std::uint32_t nitro_part = 0x587B20F4;
@@ -84,24 +70,9 @@ struct Applied {
     ULONGLONG last_apply{};
 };
 std::array<Applied, count> applied{};
-struct PedSpawnWork {
-    Ped player{};
-    std::uint64_t model{};
-    Vector3 position{};
-    float heading{};
-    ULONGLONG started{};
-    ULONGLONG next_poll{};
-    bool active{};
-} ped_spawn_work;
-std::vector<Ped> spawned_peds;
-std::atomic<bool> ped_spawn_pending_state{};
-std::atomic<std::size_t> spawned_ped_count_state{};
-constexpr std::size_t max_spawned_peds = 8;
 std::atomic<HWND> menu_window{};
-std::atomic<float> vehicle_speed_mps{std::numeric_limits<float>::quiet_NaN()};
 std::atomic<float> vehicle_engine_current{std::numeric_limits<float>::quiet_NaN()};
 std::atomic<float> vehicle_engine_maximum{std::numeric_limits<float>::quiet_NaN()};
-ULONGLONG vehicle_speed_last_update{};
 ULONGLONG vehicle_engine_last_update{};
 Entity vehicle_engine_target{};
 bool stopping{};
@@ -131,6 +102,7 @@ struct Teleport {
     float heading{};
     float origin_heading{};
     bool ground{};
+    float hint_z{}; // the waypoint's own height, NaN when there is none
     bool street_checked{};
     float approach{};
     bool approach_done{};
@@ -141,6 +113,17 @@ struct Teleport {
     ULONGLONG started{}, placed{}, focused{};
     unsigned ready_samples{};
     bool ground_found{};
+    enum class Scene { NotAsked, Loading, Done } scene{};
+    bool scene_owned{}; // a scene load of ours is running; nothing but us ends it
+    ULONGLONG scene_started{};
+    ULONGLONG probed{}; // since when the ground probe answers at the target's height
+    bool collision_logged{};
+    // The entity is frozen in place until the ground there has loaded: at the target, or back at the
+    // origin when it never did.
+    enum class Hold { None, Target, Origin } hold{};
+    ULONGLONG held{};
+    Text hold_result{}; // what a hold at the origin ends with
+    bool hold_refused{};
 } teleport;
 struct TeleportUndo {
     Ped ped{};
@@ -167,25 +150,6 @@ bool executable(std::uintptr_t rva) noexcept {
         info.State == MEM_COMMIT && info.AllocationBase == reinterpret_cast<void*>(base) &&
         !(info.Protect & (PAGE_GUARD | PAGE_NOACCESS)) &&
         (info.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY));
-}
-std::uintptr_t resolve(Entity guid) noexcept;
-std::uintptr_t component(Entity guid, std::uintptr_t getter) noexcept;
-void restore_one(Toggle feature);
-void infinite_breath_tick(Ped ped) {
-    constexpr auto index = static_cast<std::size_t>(Toggle::InfiniteBreath);
-    auto& state = applied[index];
-    if (!desired[index].load()) return;
-    if (!ped.IsValid() || !invoke<bool>(exists, ped)) {
-        restore_one(Toggle::InfiniteBreath);
-        return;
-    }
-    if (state.active && !(state.entity == ped)) restore_one(Toggle::InfiniteBreath);
-    const auto now = GetTickCount64();
-    if (state.active && now - state.last_apply < 750) return;
-    invoke<void>(set_ped_max_time_underwater, ped, 100000.0f);
-    state.entity = ped;
-    state.active = true;
-    state.last_apply = now;
 }
 // These accessors and offsets were checked against Scarlett workers, not copied from PS5.
 std::uintptr_t resolve(Entity guid) noexcept {
@@ -309,23 +273,17 @@ void auto_repair_tick(Entity vehicle) {
         ", body after read=" + (body_read_after ? "yes" : "no") +
         (body_read_after ? ", body condition after=" + std::to_string(body_current_after) : ""));
 }
-void vehicle_speed_tick(Entity vehicle) {
+void vehicle_engine_tick(Entity vehicle) {
     const auto window = menu_window.load(std::memory_order_acquire);
     if (!window || !IsWindowVisible(window)) {
-        vehicle_speed_mps.store(std::numeric_limits<float>::quiet_NaN(), std::memory_order_release);
         vehicle_engine_current.store(std::numeric_limits<float>::quiet_NaN(), std::memory_order_release);
         vehicle_engine_maximum.store(std::numeric_limits<float>::quiet_NaN(), std::memory_order_release);
-        vehicle_speed_last_update = 0;
         vehicle_engine_last_update = 0;
         vehicle_engine_target = {};
         return;
     }
 
-    const auto now = GetTickCount64();
-    if (vehicle_speed_last_update && now - vehicle_speed_last_update < 100) return;
-    vehicle_speed_last_update = now;
     if (!vehicle.IsValid()) {
-        vehicle_speed_mps.store(std::numeric_limits<float>::quiet_NaN(), std::memory_order_release);
         vehicle_engine_current.store(std::numeric_limits<float>::quiet_NaN(), std::memory_order_release);
         vehicle_engine_maximum.store(std::numeric_limits<float>::quiet_NaN(), std::memory_order_release);
         vehicle_engine_last_update = 0;
@@ -333,19 +291,13 @@ void vehicle_speed_tick(Entity vehicle) {
         return;
     }
 
-    if (handlers({get_entity_speed})) {
-        const auto speed = invoke<float>(get_entity_speed, vehicle);
-        vehicle_speed_mps.store(std::isfinite(speed) && speed >= 0.0f ? speed :
-            std::numeric_limits<float>::quiet_NaN(), std::memory_order_release);
-    } else {
-        vehicle_speed_mps.store(std::numeric_limits<float>::quiet_NaN(), std::memory_order_release);
-    }
     if (!(vehicle == vehicle_engine_target)) {
         vehicle_engine_target = vehicle;
         vehicle_engine_last_update = 0;
         vehicle_engine_current.store(std::numeric_limits<float>::quiet_NaN(), std::memory_order_release);
         vehicle_engine_maximum.store(std::numeric_limits<float>::quiet_NaN(), std::memory_order_release);
     }
+    const auto now = GetTickCount64();
     if (!vehicle_engine_last_update || now - vehicle_engine_last_update >= 500) {
         vehicle_engine_last_update = now;
         float current{}, maximum{};
@@ -440,8 +392,6 @@ void restore_one(Toggle feature) {
         switch (feature) {
         case Toggle::Invisible: invoke<void>(set_entity_visible, state.entity, true); break;
         case Toggle::VehicleInvisible: invoke<void>(set_entity_visible, state.entity, true); break;
-        case Toggle::EntityGravity: invoke<void>(set_entity_has_gravity, state.entity, true); break;
-        case Toggle::NoRagdoll: invoke<void>(ragdoll, state.entity, true); break;
         case Toggle::BulletproofTyres: invoke<void>(tyres, state.entity, state.flag); break;
         case Toggle::VehicleInvincible:
             invoke<void>(set_entity_invincible, state.entity, false);
@@ -450,11 +400,6 @@ void restore_one(Toggle feature) {
             invoke<void>(set_vehicle_can_be_visibly_damaged, state.entity, true);
             vehicle_invincibility_last_apply = 0;
             break;
-        case Toggle::NoDamage: invoke<void>(set_entity_can_be_damaged, state.entity, true); break;
-        case Toggle::FreezePosition: invoke<void>(freeze, state.entity, false); break;
-        case Toggle::NoCollision: invoke<void>(collision, state.entity, true, false, false); break;
-        case Toggle::OnlyPlayerDamage: invoke<void>(only_player_damage, state.entity, false); break;
-        case Toggle::InfiniteBreath: invoke<void>(set_ped_max_time_underwater, state.entity, -1.0f); break;
         default: break;
         }
     }
@@ -465,14 +410,6 @@ bool capture(Toggle feature, Entity entity, Applied& state) {
     switch (feature) {
     case Toggle::Invisible:
     case Toggle::VehicleInvisible:
-    case Toggle::EntityGravity:
-    case Toggle::NoRagdoll:
-    case Toggle::NoDamage:
-    case Toggle::FreezePosition:
-    case Toggle::NoCollision:
-    case Toggle::OnlyPlayerDamage:
-        break;
-    case Toggle::AutoHeal:
         break;
     case Toggle::BulletproofTyres: {
         const auto comp = component(entity, 0x0515D910);
@@ -489,7 +426,24 @@ bool capture(Toggle feature, Entity entity, Applied& state) {
     state.active = true;
     return true;
 }
+void stop_scene() {
+    if (!teleport.scene_owned) return;
+    teleport.scene_owned = false;
+    invoke<void>(scene_stop);
+}
+// Unfreezes a held entity, back at the origin first when it is still at the target.
+void let_go(bool go_back) {
+    if (teleport.hold == Teleport::Hold::None) return;
+    const bool at_target = teleport.hold == Teleport::Hold::Target;
+    teleport.hold = Teleport::Hold::None;
+    if (!invoke<bool>(exists, teleport.entity)) return;
+    if (go_back && at_target)
+        invoke<void>(move, teleport.entity, teleport.origin, teleport.origin_heading, false, std::int32_t{0}, 0.0f);
+    invoke<void>(freeze, teleport.entity, false);
+}
 void finish_teleport(Text result) {
+    let_go(false);
+    stop_scene();
     if (result == Text::TeleportVerified && !teleport.keep_undo) {
         if (teleport.undo) {
             last_teleport = {};
@@ -510,187 +464,6 @@ void finish_teleport(Text result) {
     game_features::report_status(result);
 }
 bool finite(Vector3 value) { return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z); }
-bool parse_model_key(std::string_view input, std::uint64_t& model) noexcept {
-    if (input.starts_with("0x") || input.starts_with("0X")) input.remove_prefix(2);
-    if (input.empty() || input.size() > 16) return false;
-    const auto [end, error] = std::from_chars(input.data(), input.data() + input.size(), model, 16);
-    return error == std::errc{} && end == input.data() + input.size() && model != 0;
-}
-void release_ped_spawn_model() noexcept {
-    if (ped_spawn_work.model && find_handler(model_release))
-        invoke<void>(model_release, static_cast<std::uint64_t>(ped_spawn_work.model));
-    ped_spawn_work = {};
-    ped_spawn_pending_state.store(false, std::memory_order_release);
-}
-// Person spawning is switched off: CREATE_PED crashes the game (in-game test, 21:48:30, fault at RVA
-// 0x0192D41A reading 0x148, then the deliberate crash at 0x029E0880 thirty seconds later). The
-// native at 0x0192D3C0 asks the active thread for its current program (vtable +0x20 = 0x03DD2E0,
-// which walks the frames from thread+0x48 and returns [frame+8]) and looks up a type index in that
-// program's type table (+0x144/+0x148). A borrowed thread with no script call on it has no
-// program, and the type index is a later CREATE_PED argument (handler 0x04BC8DC0 reads [args+0x60])
-// that we leave at 0. A real fix needs a real script frame of the right program AND that index;
-// only the story script e8bbb61c255327b4_48391b87 calls this native (3 uses). Until then no path
-// may reach CREATE_PED: spawn_ped, spawn_player_clone, begin_ped_spawn and ped_spawn_tick all stop
-// at this switch (Lua and the menu only call those). Deleting stays in place; with spawning off
-// there is nothing tracked to delete.
-constexpr bool kPedSpawnEnabled = false;
-enum class FrameResult { Ok, Refused, Faulted };
-// CREATE_PED and DELETE_ENTITY allocate script objects (heap at TLS+0x1470, null in our hook) and
-// register with the running script (they read the active thread's context id through RVA
-// 0x04F61F00 and look it up in the Ped's script list), so they run inside a story-domain scope
-// with a thread borrowed from the main story context. The same context creates and deletes, so the
-// Ped's owner id matches on delete. Model loading and waiting never happen inside it. A fault
-// blocks all spawning for the session: the handler left the engine mutex held (see CLAUDE.md).
-template <typename Body>
-FrameResult in_story_frame(const char* what, Body& body) {
-    if (!script_call::available()) {
-        gta6master_log::write(std::string(what) + ": script_call is not available, so no script thread can be borrowed.");
-        return FrameResult::Refused;
-    }
-    const auto selection = native_invoker::find_script_context_for_programs(
-        {builtin_cheats::kCheatsProgramHash, builtin_cheats::kGamemodesProgramHash});
-    if (!selection.context) {
-        gta6master_log::write(std::string(what) + ": the main story script context was not found.");
-        return FrameResult::Refused;
-    }
-    const auto result = script_call::invoke_scope(selection.context, what, body);
-    if (result == script_call::Result::Ok) return FrameResult::Ok;
-    if (result == script_call::Result::BodyFaulted) {
-        carried::set(Carried::PersonSpawnFaulted);
-        gta6master_log::write(std::string(what) + " faulted inside the game (native hash CREATE_PED=0xC3A8018F37C83A00 "
-            "DELETE_ENTITY=0x18DF83E9A16B15F6, see the scope line above for stage and code). Person spawning "
-            "is blocked until the game restarts.");
-        return FrameResult::Faulted;
-    }
-    gta6master_log::write(std::string(what) + ": the script scope was refused: " + script_call::describe(result));
-    return FrameResult::Refused;
-}
-// Deletes the Peds inside one scope. Faulted only when the delete Native faulted.
-FrameResult delete_in_frame(const std::vector<Ped>& peds, const char* what) {
-    auto body = [&peds]() noexcept -> bool {
-        for (const auto ped : peds) {
-            invoke<void>(delete_entity, ped);
-            if (native_invoker::last_call_fault() != 0) return false;
-        }
-        return true;
-    };
-    return in_story_frame(what, body);
-}
-Text begin_ped_spawn(std::uint64_t model, Ped ped) {
-    if (!kPedSpawnEnabled) return Text::PedSpawnOff;
-    if (carried::get(Carried::PersonSpawnFaulted)) return Text::PedSpawnFaulted;
-    if (ped_spawn_pending_state.load(std::memory_order_acquire) || ped_spawn_work.active)
-        return Text::PedSpawnBusy;
-    spawned_peds.erase(std::remove_if(spawned_peds.begin(), spawned_peds.end(),
-        [](Ped spawned) { return !invoke<bool>(exists, spawned); }), spawned_peds.end());
-    spawned_ped_count_state.store(spawned_peds.size(), std::memory_order_release);
-    if (spawned_peds.size() >= max_spawned_peds) return Text::PedSpawnLimitReached;
-    if (!ped.IsValid() || !invoke<bool>(exists, ped)) return Text::LocalPlayerNotReady;
-    if (!model || !invoke<bool>(model_is_ped, model)) return Text::PedSpawnInvalidModel;
-    const auto position = invoke<Vector3>(coordinates, ped, true);
-    const auto angle = invoke<float>(heading_get, ped);
-    if (!finite(position) || !std::isfinite(angle)) return Text::ActionFailed;
-    const float radians = angle * 0.01745329251994329577f;
-    ped_spawn_work = {ped, model,
-        {position.x - std::sin(radians) * 2.5f,
-         position.y + std::cos(radians) * 2.5f, position.z},
-        angle, GetTickCount64(), 0, true};
-    ped_spawn_pending_state.store(true, std::memory_order_release);
-    invoke<void>(model_request, model);
-    gta6master_log::write("Requested Ped model key=" + std::to_string(model));
-    return Text::PedSpawnLoading;
-}
-void remove_tracked_peds() noexcept {
-    std::vector<Ped> remaining;
-    remaining.reserve(spawned_peds.size());
-    std::size_t removed{};
-    // The Peds belong to the story script context that created them; delete them from it.
-    std::vector<Ped> present;
-    for (const auto ped : spawned_peds) {
-        if (invoke<bool>(exists, ped)) present.push_back(ped);
-        else ++removed;
-    }
-    if (!present.empty()) delete_in_frame(present, "Delete spawned Peds");
-    for (const auto ped : present) {
-        if (invoke<bool>(exists, ped)) remaining.push_back(ped);
-        else ++removed;
-    }
-    spawned_peds = std::move(remaining);
-    spawned_ped_count_state.store(spawned_peds.size(), std::memory_order_release);
-    gta6master_log::write("Cleanup of tool-spawned Peds. removed=" + std::to_string(removed) +
-        ", still present=" + std::to_string(spawned_peds.size()));
-}
-void ped_spawn_tick() {
-    if (!kPedSpawnEnabled) {
-        if (ped_spawn_work.active) release_ped_spawn_model();
-        return;
-    }
-    if (!ped_spawn_work.active) return;
-    const auto now = GetTickCount64();
-    if (!(invoke<Ped>(player, 0) == ped_spawn_work.player) || !invoke<bool>(exists, ped_spawn_work.player)) {
-        release_ped_spawn_model();
-        game_features::report_status(Text::PedSpawnPlayerChanged);
-        return;
-    }
-    if (now - ped_spawn_work.started > 20000) {
-        release_ped_spawn_model();
-        game_features::report_status(Text::PedSpawnLoadTimeout);
-        return;
-    }
-    if (now < ped_spawn_work.next_poll) return;
-    ped_spawn_work.next_poll = now + 100;
-    if (!invoke<bool>(model_loaded, static_cast<std::uint64_t>(ped_spawn_work.model))) return;
-
-    const auto model = ped_spawn_work.model;
-    {
-        char details[192];
-        std::snprintf(details, sizeof(details),
-            "Submitting CREATE_PED. model=0x%016llX position=(%.2f, %.2f, %.2f) heading=%.2f",
-            static_cast<unsigned long long>(model), ped_spawn_work.position.x,
-            ped_spawn_work.position.y, ped_spawn_work.position.z, ped_spawn_work.heading);
-        gta6master_log::write(details);
-    }
-    Ped ped{};
-    // Only the Native runs inside the scope; the Ped is checked and the model released outside it.
-    auto create_body = [&]() noexcept -> bool {
-        ped = invoke<Ped>(create_ped, static_cast<std::uint64_t>(model),
-            ped_spawn_work.position, ped_spawn_work.heading);
-        return native_invoker::last_call_fault() == 0;
-    };
-    const auto created = in_story_frame("CREATE_PED", create_body);
-    if (created == FrameResult::Refused) {
-        release_ped_spawn_model();
-        game_features::report_status(Text::PedSpawnNoScriptThread);
-        return;
-    }
-    if (created == FrameResult::Faulted) {
-        ped_spawn_work = {};
-        ped_spawn_pending_state.store(false, std::memory_order_release);
-        gta6master_log::write("CREATE_PED faulted inside the game. The model was not released, "
-            "and person spawning is blocked until the game is restarted.");
-        game_features::report_status(Text::PedSpawnFaulted);
-        return;
-    }
-    release_ped_spawn_model();
-    if (!ped.IsValid() || !invoke<bool>(exists, ped)) {
-        game_features::report_status(Text::PedSpawnUnconfirmed);
-        gta6master_log::write("CREATE_PED returned no existing entity. model=" + std::to_string(model));
-        return;
-    }
-    if (!invoke<bool>(is_entity_a_ped, ped)) {
-        delete_in_frame({ped}, "Delete mistyped Ped");
-        gta6master_log::write("CREATE_PED returned an entity that failed the Ped-type check. model=" +
-            std::to_string(model) + ", deleted=" +
-            (invoke<bool>(exists, ped) ? "not confirmed" : "yes"));
-        game_features::report_status(Text::PedSpawnUnconfirmed);
-        return;
-    }
-    spawned_peds.push_back(ped);
-    spawned_ped_count_state.store(spawned_peds.size(), std::memory_order_release);
-    gta6master_log::write("Created and tracked Ped. model=" + std::to_string(model) +
-        ", guid_low=" + std::to_string(ped.Low) + ", guid_high=" + std::to_string(ped.High));
-    game_features::report_status(Text::PedSpawnCreated);
-}
 // The probe starts high above the point, so it returns the highest surface: a roof when the
 // point is on a building.
 std::optional<float> ground_height(float x, float y) {
@@ -702,58 +475,6 @@ std::optional<float> ground_height(float x, float y) {
     probe.z = 1000.0f;
     if (!invoke<bool>(ground_query, probe, &z, &normal) || !std::isfinite(z)) return std::nullopt;
     return z;
-}
-// There is no known water Native in this build. Sea level is about 0, every street seen in the logs
-// is 1.2 m or higher, and the probe ignores water, so ground below this is the sea or river bed.
-constexpr float dry_land = 0.5f;
-struct LandingSpot {
-    Vector3 position{};
-    float distance{};
-};
-// Map waypoints on buildings would land the player on the roof. Walk outward from the target
-// along 16 rays; on a ray that drops sharply (a building edge) and then levels out, the level
-// part is the street. The nearest such point wins, the higher one on ties so a pier edge does
-// not beat the street. Ordinary ground and hills have no sharp drop, so the target is kept.
-std::optional<LandingSpot> street_level_near(Vector3 center, float center_z) {
-    constexpr int rays = 16;
-    // Map icons sit in the middle of the building (at roof height), not at the door, so the
-    // street next to the wall is the closest the player can land to the entrance. 2 m samples
-    // land on the pavement by the wall instead of up to 4 m past it.
-    constexpr int steps = 24;
-    constexpr float step = 2.0f;      // metres between samples, up to 48 m out
-    constexpr float edge_drop = 2.5f; // drop over one step that counts as a building edge
-    constexpr float level = 2.0f;     // height change that still counts as level ground
-    constexpr float min_drop = 2.5f;  // the street must be this far below the target
-    std::optional<LandingSpot> best;
-    for (int ray = 0; ray < rays; ++ray) {
-        const float angle = static_cast<float>(ray) * 6.28318531f / rays;
-        float previous = center_z;
-        bool dropped = false;
-        for (int i = 1; i <= steps; ++i) {
-            const float radius = static_cast<float>(i) * step;
-            const float x = center.x + std::cos(angle) * radius;
-            const float y = center.y + std::sin(angle) * radius;
-            const auto z = ground_height(x, y);
-            if (!z) break; // Collision there is not loaded.
-            if (previous - *z >= edge_drop) {
-                dropped = true; // Keep walking down stepped roofs and ledges.
-            } else if (dropped) {
-                if (std::abs(*z - previous) <= level && center_z - *z >= min_drop && *z >= dry_land &&
-                    (!best || radius < best->distance ||
-                        (radius == best->distance && *z > best->position.z))) {
-                    LandingSpot found{};
-                    found.position.x = x;
-                    found.position.y = y;
-                    found.position.z = *z;
-                    found.distance = radius;
-                    best = found;
-                }
-                break;
-            }
-            previous = *z;
-        }
-    }
-    return best;
 }
 // A waypoint in the water: use the nearest dry ground, up to 96 m away.
 std::optional<LandingSpot> dry_land_near(Vector3 center) {
@@ -810,6 +531,152 @@ LandingSpot approach_point(Vector3 center, Vector3 origin, bool origin_valid, fl
     }
     return fallback; // Collision there is not loaded yet; the ground and water checks still run.
 }
+// What says there is something to stand on at the target, or null while nothing does. For a known spot
+// the game's own answer can take over 11 s (Tyrone), so the ground probe counts too once it has
+// answered for 0.6 s, as in Kerosene's teleport. It finds the highest surface: below a roof only the
+// game's answer counts.
+const char* collision_source(ULONGLONG now) {
+    if (invoke<bool>(collision_ready, teleport.target)) return "reported by the game";
+    if (teleport.ground) return nullptr;
+    if (teleport.hold == Teleport::Hold::Target && now - teleport.held >= hold_minimum &&
+        find_handler(collision_around) && invoke<bool>(collision_around, teleport.entity))
+        return "reported around the character";
+    const auto z = ground_height(teleport.target.x, teleport.target.y);
+    if (!teleport_landing::ground_fits(z, teleport.target.z)) {
+        teleport.probed = 0;
+        return nullptr;
+    }
+    if (!teleport.probed) teleport.probed = now;
+    return now - teleport.probed < 600 ? nullptr : "found by the ground probe";
+}
+bool collision_there(ULONGLONG now) {
+    const char* source = collision_source(now);
+    if (!source) return false;
+    if (!teleport.ground && !teleport.collision_logged) {
+        teleport.collision_logged = true;
+        char details[160];
+        std::snprintf(details, sizeof(details), "Teleport collision at (%.2f, %.2f, %.2f): %s after %llu ms.",
+            teleport.target.x, teleport.target.y, teleport.target.z, source,
+            static_cast<unsigned long long>(now - teleport.started));
+        gta6master_log::write(details);
+    }
+    return true;
+}
+// Asks the game to load everything around the final target. False when there is nothing to wait for.
+bool begin_scene(ULONGLONG now) {
+    teleport.scene = Teleport::Scene::Done;
+    if (carried::get(Carried::TeleportSceneFaulted) ||
+        !handlers({scene_start_sphere, scene_stop, scene_active, scene_loaded})) return false;
+    // Starting one replaces whatever is loading, so leave the game's own alone.
+    if (invoke<bool>(scene_active)) {
+        gta6master_log::write("Teleport scene: the game is loading a scene of its own; not preloading.");
+        return false;
+    }
+    const bool accepted = invoke<bool>(scene_start_sphere, teleport.target, scene_radius, std::int32_t{0});
+    if (native_invoker::last_call_fault()) {
+        carried::set(Carried::TeleportSceneFaulted);
+        gta6master_log::write("Teleport scene: the preload failed inside the game; off until the game restarts.");
+        return false;
+    }
+    if (!accepted) {
+        gta6master_log::write("Teleport scene: the game refused the preload.");
+        return false;
+    }
+    teleport.scene = Teleport::Scene::Loading;
+    teleport.scene_owned = true;
+    teleport.scene_started = now;
+    return true;
+}
+// True while the teleport should keep waiting for the scene.
+bool scene_loading(Entity entity, ULONGLONG now) {
+    const auto elapsed = now - teleport.scene_started;
+    const bool active = invoke<bool>(scene_active);
+    if (!active) teleport.scene_owned = false;
+    const bool loaded = active && invoke<bool>(scene_loaded);
+    // With the streaming focus away the ground under the character can unload.
+    bool falling{};
+    if (teleport.origin_valid) {
+        const auto position = invoke<Vector3>(coordinates, entity, true);
+        falling = finite(position) && position.z < teleport.origin.z - 5.0f;
+    }
+    const char* outcome = teleport_landing::scene_outcome(active, loaded, elapsed, falling);
+    if (!outcome) return true;
+    teleport.scene = Teleport::Scene::Done;
+    char details[192];
+    std::snprintf(details, sizeof(details),
+        "Teleport scene at (%.2f, %.2f, %.2f), radius %.0f m: %s after %llu ms (%llu ms since the request).",
+        teleport.target.x, teleport.target.y, teleport.target.z, scene_radius, outcome,
+        static_cast<unsigned long long>(elapsed), static_cast<unsigned long long>(now - teleport.started));
+    gta6master_log::write(details);
+    return false;
+}
+void move_to_target(Entity entity, ULONGLONG now) {
+    invoke<void>(move, entity, teleport.target, teleport.heading, false, std::int32_t{0}, 0.0f);
+    teleport.moved = true;
+    teleport.placed = now;
+}
+// Freezes the entity at the target, or back at the origin. False when the game does not take the freeze.
+bool begin_hold(Entity entity, Teleport::Hold where, ULONGLONG now) {
+    const bool home = where == Teleport::Hold::Origin;
+    invoke<void>(freeze, entity, true);
+    if (native_invoker::last_call_fault()) return false;
+    stop_scene();
+    invoke<void>(clear_focus); // from here on the game streams around the player
+    const auto& spot = home ? teleport.origin : teleport.target;
+    invoke<void>(collision_request, spot);
+    invoke<void>(move, entity, spot, home ? teleport.origin_heading : teleport.heading, false, std::int32_t{0}, 0.0f);
+    teleport.hold = where;
+    teleport.held = now;
+    teleport.probed = 0;
+    teleport.ready_samples = 0;
+    return true;
+}
+// Takes a held entity back to where the teleport started, to end there with `result`.
+void go_home(Entity entity, Text result, ULONGLONG now) {
+    teleport.hold_result = result;
+    if (begin_hold(entity, Teleport::Hold::Origin, now)) return;
+    let_go(true);
+    finish_teleport(result);
+}
+void hold_tick(Entity entity, ULONGLONG now) {
+    const bool home = teleport.hold == Teleport::Hold::Origin;
+    const auto spot = home ? teleport.origin : teleport.target;
+    const auto elapsed = now - teleport.held;
+    if (elapsed >= 100) {
+        const auto at = invoke<Vector3>(coordinates, entity, true);
+        const float drift = finite(at) ? std::hypot(at.x - spot.x, at.y - spot.y, at.z - spot.z) : 0.0f;
+        if (drift > 50.0f) { // a respawn or a mission: the character is the game's again
+            gta6master_log::write("Teleport hold: the game moved the character away; letting go.");
+            finish_teleport(home ? teleport.hold_result : Text::TeleportCancelled);
+            return;
+        }
+        if (drift > 0.5f)
+            invoke<void>(move, entity, spot, home ? teleport.origin_heading : teleport.heading, false,
+                std::int32_t{0}, 0.0f);
+    }
+    invoke<void>(collision_request, spot);
+    if (home) {
+        const bool loaded = invoke<bool>(collision_ready, spot) ||
+            (find_handler(collision_around) && invoke<bool>(collision_around, entity));
+        if ((loaded && elapsed >= hold_minimum) || elapsed >= hold_home_limit) finish_teleport(teleport.hold_result);
+        return;
+    }
+    if (collision_there(now)) {
+        if (++teleport.ready_samples < 3 || elapsed < hold_minimum) return;
+        char details[96];
+        std::snprintf(details, sizeof(details), "Teleport hold: let go after %llu ms.",
+            static_cast<unsigned long long>(elapsed));
+        gta6master_log::write(details);
+        let_go(false);
+        teleport.moved = true;
+        teleport.placed = now;
+        return;
+    }
+    teleport.ready_samples = 0;
+    if (elapsed < hold_limit) return;
+    gta6master_log::write("Teleport hold: the ground there never loaded; going back to where the teleport started.");
+    go_home(entity, Text::TeleportTimedOut, now);
+}
 void teleport_tick() {
     if (!teleport_active.load()) return;
     const auto ped = invoke<Ped>(player, 0);
@@ -819,7 +686,9 @@ void teleport_tick() {
         finish_teleport(Text::TeleportCancelled); return;
     }
     const auto now = GetTickCount64();
-    if (now - teleport.started > 12000) {
+    if (teleport.hold != Teleport::Hold::None) { hold_tick(target, now); return; }
+    // The scene wait has a limit of its own.
+    if (!teleport.moved && teleport.scene != Teleport::Scene::Loading && now - teleport.started > 12000) {
         char details[192];
         std::snprintf(details, sizeof(details),
             "Teleport to (%.2f, %.2f, %.2f) timed out: ground %s, collision ready samples %u.",
@@ -844,7 +713,20 @@ void teleport_tick() {
         teleport.focused = now;
     }
     invoke<void>(collision_request, teleport.target);
-    const float clearance = target == ped ? 0.5f : 1.0f;
+    // A standing character's position is about 1 m above its feet; any less and it arrives waist-deep
+    // in the ground and stays there until it moves.
+    constexpr float clearance = 1.0f;
+    // A known spot loads its scene right away, next to the collision. A ground search has to find the
+    // final target first, so there the scene comes last and the move follows it.
+    if (!teleport.ground && teleport.scene == Teleport::Scene::NotAsked) begin_scene(now);
+    const bool waiting_for_scene = teleport.scene == Teleport::Scene::Loading && scene_loading(target, now);
+    if (teleport.ground && teleport.scene != Teleport::Scene::NotAsked) {
+        if (waiting_for_scene) return;
+        if (const auto z = ground_height(teleport.target.x, teleport.target.y))
+            teleport.target.z = *z + clearance;
+        move_to_target(target, now);
+        return;
+    }
     float ground_z{};
     if (teleport.ground) {
         const auto z = ground_height(teleport.target.x, teleport.target.y);
@@ -853,8 +735,25 @@ void teleport_tick() {
         ground_z = *z;
         teleport.target.z = ground_z + clearance;
     }
-    if (!invoke<bool>(collision_ready, teleport.target)) { teleport.ready_samples = 0; return; }
-    if (++teleport.ready_samples < 3 || now - teleport.started < 200) return;
+    if (!collision_there(now)) {
+        teleport.ready_samples = 0;
+        if (teleport.ground || waiting_for_scene || teleport.hold_refused || !teleport.origin_valid ||
+            now - teleport.started < hold_after || !find_handler(freeze)) return;
+        const auto z = ground_height(teleport.target.x, teleport.target.y);
+        const bool held = begin_hold(target, Teleport::Hold::Target, now);
+        teleport.hold_refused = !held;
+        char probe[32] = "nothing";
+        if (z) std::snprintf(probe, sizeof(probe), "%.2f", *z);
+        char details[224];
+        std::snprintf(details, sizeof(details),
+            "Teleport collision at (%.2f, %.2f, %.2f): none after %llu ms (ground probe: %s); %s.",
+            teleport.target.x, teleport.target.y, teleport.target.z,
+            static_cast<unsigned long long>(now - teleport.started), probe,
+            held ? "holding the character there while it loads" : "the character cannot be held there");
+        gta6master_log::write(details);
+        return;
+    }
+    if (++teleport.ready_samples < 3 || now - teleport.started < 200 || waiting_for_scene) return;
     if (teleport.approach > 0.0f && !teleport.approach_done) {
         teleport.approach_done = true;
         const Vector3 activity = teleport.target;
@@ -883,11 +782,13 @@ void teleport_tick() {
         // on water, because it only accepts dry ground.
         const bool skipped = in_water ? water_avoidance_off.load() : street_finding_off.load();
         std::optional<LandingSpot> spot;
-        if (!skipped) spot = in_water ? dry_land_near(teleport.target) : street_level_near(teleport.target, ground_z);
+        if (!skipped) spot = in_water ? dry_land_near(teleport.target) :
+            teleport_landing::street_level_near(teleport.target, ground_z, teleport.hint_z, ground_height);
         char details[288];
-        std::snprintf(details, sizeof(details), "Ground teleport (%s) target (%.2f, %.2f, ground %.2f) %s",
+        std::snprintf(details, sizeof(details),
+            "Ground teleport (%s) target (%.2f, %.2f, ground %.2f, waypoint height %.2f) %s",
             target == ped ? "on foot" : "in a vehicle", teleport.target.x, teleport.target.y, ground_z,
-            in_water ? "looks like water; " : "");
+            teleport.hint_z, in_water ? "looks like water; " : "");
         std::string message = details;
         if (skipped) {
             std::snprintf(details, sizeof(details), "%s is disabled; keeping it.",
@@ -910,25 +811,16 @@ void teleport_tick() {
             return;
         }
     }
-    invoke<void>(move, target, teleport.target, teleport.heading, false, std::int32_t{0}, 0.0f);
-    teleport.moved = true;
-    teleport.placed = now;
+    if (teleport.ground && begin_scene(now)) return;
+    move_to_target(target, now);
 }
 } // namespace
 
 bool available(Toggle feature) noexcept {
     if (!handlers({player, exists})) return false;
     switch (feature) {
-    case Toggle::NoRagdoll: return handlers({ragdoll});
     case Toggle::Invisible: return handlers({set_entity_visible});
     case Toggle::VehicleInvisible: return handlers({current_vehicle, set_entity_visible});
-    case Toggle::EntityGravity: return handlers({set_entity_has_gravity});
-    case Toggle::AutoHeal: return handlers({get_entity_health, get_entity_max_health, set_entity_health});
-    case Toggle::NoDamage: return handlers({set_entity_can_be_damaged});
-    case Toggle::FreezePosition: return handlers({freeze});
-    case Toggle::NoCollision: return handlers({collision});
-    case Toggle::OnlyPlayerDamage: return handlers({only_player_damage});
-    case Toggle::InfiniteBreath: return handlers({set_ped_max_time_underwater});
     case Toggle::BulletproofTyres: return handlers({current_vehicle, tyres}) && executable(0x0515D910);
     case Toggle::VehicleInvincible:
         return handlers({current_vehicle, set_entity_invincible, set_vehicle_strong,
@@ -954,8 +846,6 @@ bool set_enabled(Toggle feature, bool value) {
         tick();
         if (feature == Toggle::Nitro) return value ? (nitro.vehicle.IsValid() ? Text::NitroApplied : Text::NitroPending) :
             Text::VehicleActionSent;
-        if (feature == Toggle::InfiniteBreath && value)
-            return applied[index].active ? Text::ModifiersApplied : Text::ModifierWaiting;
         return !value || applied[index].active ? Text::ModifiersApplied :
             ((feature == Toggle::BulletproofTyres || feature == Toggle::VehicleInvincible) ?
                 Text::VehicleRequired : Text::ModifierWaiting);
@@ -963,23 +853,6 @@ bool set_enabled(Toggle feature, bool value) {
     // Turning off a temporary modifier must remain possible during a teleport/cash operation.
     if (!value) return queue([action] { game_features::report_status(action()); });
     return game_features::queue_action(Text::ActionQueued, std::move(action));
-}
-bool armour_available() noexcept { return handlers({player, armour_max, armour_set}); }
-bool refill_armour() {
-    if (!armour_available()) return false;
-    return game_features::queue_action(Text::ActionQueued, [] {
-        const auto ped = invoke<Ped>(player, 0);
-        if (!ped.IsValid()) return Text::LocalPlayerNotReady;
-        int parts{};
-        for (int part = 0; part < 6; ++part) {
-            const auto maximum = invoke<float>(armour_max, ped, part);
-            if (!std::isfinite(maximum) || maximum <= 0) continue;
-            invoke<void>(armour_set, ped, maximum, part);
-            ++parts;
-        }
-        gta6master_log::write("Armour refill requested for " + std::to_string(parts) + " body parts.");
-        return parts ? Text::ArmourSent : Text::ArmourUnavailable;
-    });
 }
 bool tracker_available() noexcept {
     return handlers({player, current_vehicle, exists, mod_remove}) &&
@@ -1010,79 +883,6 @@ bool remove_vehicle_tracker() {
         return Text::TrackerPending;
     });
 }
-bool ped_spawn_off() noexcept { return !kPedSpawnEnabled; }
-bool ped_spawn_available() noexcept {
-    if (!kPedSpawnEnabled) return false;
-    return handlers({player, exists, coordinates, heading_get, model_is_ped, model_request,
-        model_loaded, model_release, create_ped, delete_entity, is_entity_a_ped});
-}
-bool ped_spawn_blocked() noexcept {
-    return carried::get(Carried::PersonSpawnFaulted);
-}
-bool ped_spawn_pending() noexcept {
-    return ped_spawn_pending_state.load(std::memory_order_acquire);
-}
-std::size_t spawned_ped_count() noexcept {
-    return spawned_ped_count_state.load(std::memory_order_acquire);
-}
-bool spawn_ped(std::string_view model_key_hex) {
-    if (!kPedSpawnEnabled) {
-        game_features::report_status(Text::PedSpawnOff);
-        return false;
-    }
-    std::uint64_t model{};
-    if (!parse_model_key(model_key_hex, model)) {
-        game_features::report_status(Text::PedSpawnInvalidModelKey);
-        return false;
-    }
-    if (ped_spawn_blocked()) {
-        game_features::report_status(Text::PedSpawnFaulted);
-        return false;
-    }
-    if (!ped_spawn_available() || ped_spawn_pending()) return false;
-    return game_features::queue_action(Text::ActionQueued, [model] {
-        const auto ped = invoke<Ped>(player, 0);
-        return begin_ped_spawn(model, ped);
-    });
-}
-bool spawn_player_clone_available() noexcept {
-    return ped_spawn_available() && handlers({model_get});
-}
-bool spawn_player_clone() {
-    if (!kPedSpawnEnabled) {
-        game_features::report_status(Text::PedSpawnOff);
-        return false;
-    }
-    if (ped_spawn_blocked()) {
-        game_features::report_status(Text::PedSpawnFaulted);
-        return false;
-    }
-    if (!spawn_player_clone_available() || ped_spawn_pending()) return false;
-    return game_features::queue_action(Text::ActionQueued, [] {
-        const auto ped = invoke<Ped>(player, 0);
-        if (!ped.IsValid() || !invoke<bool>(exists, ped)) return Text::LocalPlayerNotReady;
-        // The reference trainer reads this model key as a raw 64-bit Native result.
-        // The SDK convenience wrapper returns only the low 32-bit Hash.
-        const auto model = invoke<std::uint64_t>(model_get, ped);
-        return begin_ped_spawn(model, ped);
-    });
-}
-bool delete_spawned_peds() {
-    if (!ped_spawn_available()) return false;
-    return game_features::queue_action(Text::ActionQueued, [] {
-        const bool cancelled_pending_spawn = ped_spawn_work.active;
-        if (cancelled_pending_spawn) release_ped_spawn_model();
-        if (spawned_peds.empty())
-            return cancelled_pending_spawn ? Text::PedSpawnCancelled : Text::PedSpawnNothingToDelete;
-        remove_tracked_peds();
-        return spawned_peds.empty() ? Text::PedSpawnCleanupDone : Text::PedSpawnCleanupUnconfirmed;
-    });
-}
-std::optional<float> current_vehicle_speed_kmh() noexcept {
-    const auto speed_mps = vehicle_speed_mps.load(std::memory_order_acquire);
-    if (!std::isfinite(speed_mps) || speed_mps < 0.0f) return std::nullopt;
-    return speed_mps * 3.6f;
-}
 std::optional<VehicleEngineCondition> current_vehicle_engine_condition() noexcept {
     const auto current = vehicle_engine_current.load(std::memory_order_acquire);
     const auto maximum = vehicle_engine_maximum.load(std::memory_order_acquire);
@@ -1093,7 +893,6 @@ std::optional<VehicleEngineCondition> current_vehicle_engine_condition() noexcep
 void set_menu_window(void* window) noexcept { menu_window.store(static_cast<HWND>(window)); }
 void tick() {
     if (stopping) return;
-    ped_spawn_tick();
     teleport_tick();
     const auto menu = menu_window.load(std::memory_order_acquire);
     const bool menu_visible = menu && IsWindowVisible(menu);
@@ -1103,7 +902,7 @@ void tick() {
         ped = invoke<Ped>(player, 0);
         vehicle = ped.IsValid() ? invoke<Entity>(current_vehicle, ped, false) : Entity{};
     }
-    vehicle_speed_tick(vehicle);
+    vehicle_engine_tick(vehicle);
 
     bool needed = false;
     for (std::size_t i = 0; i < count; ++i) needed |= desired[i].load() || applied[i].active;
@@ -1115,40 +914,23 @@ void tick() {
     tracker_tick(ped, vehicle);
     auto_repair_tick(vehicle);
     nitro_tick(vehicle);
-    infinite_breath_tick(ped);
     for (std::size_t i = 0; i < count; ++i) {
         const auto feature = static_cast<Toggle>(i);
-        if (feature == Toggle::Nitro || feature == Toggle::InfiniteBreath) continue;
+        if (feature == Toggle::Nitro) continue;
         const auto target = (feature == Toggle::BulletproofTyres || feature == Toggle::VehicleInvincible ||
             feature == Toggle::VehicleInvisible) ? vehicle : ped;
         auto& state = applied[i];
         if (!desired[i].load() || !(state.entity == target)) restore_one(feature);
         if (!desired[i].load() || !target.IsValid() || !invoke<bool>(exists, target)) continue;
         if (!state.active && !capture(feature, target, state)) continue;
-        if (feature != Toggle::Nitro && feature != Toggle::InfiniteBreath) {
+        if (feature != Toggle::Nitro) {
             const auto now = GetTickCount64();
             if (state.last_apply && now - state.last_apply < 750) continue;
             state.last_apply = now;
         }
         switch (feature) {
-        case Toggle::NoRagdoll: invoke<void>(ragdoll, target, false); break;
         case Toggle::Invisible: invoke<void>(set_entity_visible, target, false); break;
         case Toggle::VehicleInvisible: invoke<void>(set_entity_visible, target, false); break;
-        case Toggle::EntityGravity: invoke<void>(set_entity_has_gravity, target, false); break;
-        case Toggle::AutoHeal: {
-            const auto current = invoke<std::int32_t>(get_entity_health, target);
-            const auto maximum = invoke<std::int32_t>(get_entity_max_health, target, false);
-            if (maximum > 0 && current < maximum)
-                invoke<void>(set_entity_health, target, maximum, native_invoker::Entity{}, false, false);
-            break;
-        }
-        case Toggle::NoDamage: invoke<void>(set_entity_can_be_damaged, target, false); break;
-        case Toggle::FreezePosition: invoke<void>(freeze, target, true); break;
-        // keepPhysics must be true: for a character, false makes the collision worker (0x020833E0)
-        // remove its physics (vfunc +0x2A8) whenever it is active, and doing that every few frames
-        // crashed game worker threads (issue #9: game+0xC473E5, game+0x2125477).
-        case Toggle::NoCollision: invoke<void>(collision, target, false, true, false); break;
-        case Toggle::OnlyPlayerDamage: invoke<void>(only_player_damage, target, true); break;
         case Toggle::BulletproofTyres: invoke<void>(tyres, target, false); break;
         case Toggle::VehicleInvincible: {
             const auto now = GetTickCount64();
@@ -1167,10 +949,11 @@ void tick() {
     }
 }
 void restore() {
-    if (ped_spawn_work.active) release_ped_spawn_model();
-    if (!spawned_peds.empty() && handlers({exists, delete_entity})) remove_tracked_peds();
     restore_nitro(); // Requests are game-owned; they can finish after this DLL unloads.
-    if (teleport_active.load()) finish_teleport(Text::TeleportCancelled);
+    if (teleport_active.load()) {
+        let_go(true);
+        finish_teleport(Text::TeleportCancelled);
+    }
     for (std::size_t i = 0; i < count; ++i) {
         desired[i].store(false);
         restore_one(static_cast<Toggle>(i));
@@ -1200,6 +983,9 @@ bool undo_teleport(Ped ped, Entity entity) {
     result.undo = true;
     result.started = GetTickCount64();
     result.focused = result.started;
+    result.origin = invoke<Vector3>(coordinates, entity, true);
+    result.origin_heading = invoke<float>(heading_get, entity);
+    result.origin_valid = finite(result.origin) && std::isfinite(result.origin_heading);
     teleport = result;
     invoke<void>(focus, result.target, Vector3{});
     invoke<void>(collision_request, result.target);
@@ -1218,6 +1004,7 @@ Text begin_teleport(Ped ped, Entity entity, Vector3 position, float heading, boo
     teleport.target = position;
     teleport.heading = heading;
     teleport.ground = ground;
+    teleport.hint_z = ground ? position.z : std::numeric_limits<float>::quiet_NaN();
     teleport.keep_undo = keep_undo;
     teleport.approach = ground && std::isfinite(approach) ? std::max(approach, 0.0f) : 0.0f;
     teleport.started = GetTickCount64();
@@ -1232,7 +1019,12 @@ Text begin_teleport(Ped ped, Entity entity, Vector3 position, float heading, boo
 }
 bool cancel_teleport() {
     if (!ready() || !teleport_active.load()) return false;
-    return queue([] { if (teleport_active.load()) finish_teleport(Text::TeleportCancelled); });
+    return queue([] {
+        if (!teleport_active.load()) return;
+        if (teleport.hold == Teleport::Hold::Target)
+            go_home(teleport.entity, Text::TeleportCancelled, GetTickCount64());
+        else if (teleport.hold == Teleport::Hold::None) finish_teleport(Text::TeleportCancelled);
+    });
 }
 std::uint32_t teleport_finish_count() noexcept { return teleport_finished; }
 Text last_teleport_result() noexcept { return teleport_last_result; }

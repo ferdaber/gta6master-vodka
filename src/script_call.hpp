@@ -56,7 +56,7 @@ Result invoke(std::uintptr_t context, const char* caller, Fill& fill, After& aft
 // Runs `body` in the story domain with the VM lock held, for Natives that allocate script objects
 // and so need the heap at TLS+0x1470 (null in our hook; see script_call_core.hpp, run_scope). With a
 // `context` (from find_script_context_for_programs) a script thread of that context is also borrowed
-// around the body, for Natives that register with the running script (CREATE_PED, DELETE_ENTITY).
+// around the body, for Natives that register with the running script (DELETE_ENTITY, PAUSE_CLOCK).
 // The body runs under the fault guard: copy what you need out of script heap data inside it, and do
 // not allocate, log, load models or wait. `bool` bodies return false after a fault they handled
 // themselves (the Native invoker reports one only through last_call_fault()). Returns Ok,

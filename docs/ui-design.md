@@ -37,19 +37,21 @@ Ask what the player is thinking about, not which source file implements it.
 | Category | Holds |
 | --- | --- |
 | Favorites | Only what the player starred, plus its startup switch. Never put a new control here by hand. |
-| Player | The character right now: health, wanted level, movement, abilities, companions |
-| Vehicle | The current vehicle, and spawning and painting vehicles |
-| Weapons | Weapons, ammo and how weapons behave |
+| Player | The characters: health, stamina and focus, abilities and appearance, the partner, ranks, criminal profile, fitness, relationship and money |
+| Vehicle | The current vehicle, and spawning vehicles |
+| Weapons | Ammo, and getting and equipping weapons |
 | In-Game Cheats | The game's own cheats in one place: its cheat buttons, stackable switches, screen filters and vehicle spawns. An option that also has a home on another page is drawn on both with the same option id. |
 | Teleport | Moving to a place |
-| World | Everything around the player: time, weather, speed, traffic, nearby area, screen and audio |
-| Progress | What the story or the save remembers: ranks, profile, fitness, relationship, cash |
+| World | Everything around the player: time, game speed, physics, weather, traffic |
+| Gameplay | How the game's own systems behave: wanted level, loadout, rides, Scooter Bros, hunting, saving |
+| Progress | One-time unlocks for the save: tools and Pay 'n' Spray |
+| Settings | The trainer itself: build, hotkeys, display, about |
 | Scripts | Lua scripts and the tabs they add |
-| Settings | The trainer itself: build, hotkeys, display, about, log |
+| Log | The trainer's log, filling the page. The search does not cover it. |
 
 - **Use an existing section** when its heading still describes everything in it afterwards.
 - **Add a section** when a group has its own purpose and several controls. Do not name a section after its only control.
-- **Add a category** only with the maintainer's agreement. Ten is already a full sidebar.
+- **Add a category** only with the maintainer's agreement. Twelve is already a full sidebar.
 - **Moving something** that players know is a visible change: mention it in the commit message, and check whether a recent commit put it there on purpose.
 
 ## Which control to use
@@ -60,7 +62,7 @@ Ask what the player is thinking about, not which source file implements it.
 | A menu preference | A plain checkbox (`check_cell` in a grid) |
 | An action | `flow_button`; red (`danger`) when it kills, destroys, removes or deletes |
 | Many equal actions in one section | `button_grid`: one width, lined up in columns |
-| A state the game does not report | `onoff_pairs`. A checkbox would claim to know the state. |
+| A state the game does not report | Action buttons. A checkbox would claim to know the state. |
 | A value with its own Set button | `value_slot()`, the control, `value_button()` |
 | Several values applied together | The controls, then one `flow_button` with its full label under them |
 | A named choice | A combo, never a slider over index numbers |
@@ -120,6 +122,5 @@ Hover and tooltips, wheel scrolling (especially over a list inside a page), keyb
 The menu does not follow every rule yet. Do not copy these, and fix them when you work on that part:
 
 - Disabled controls do not say why they are disabled.
-- Some sliders still choose by index number (Vital index, Extra ID) or cover a huge range (coordinates, maximum health).
-- Some labels still use internal terms ("Ped model key (hex)", `AMMO_PISTOL`).
-- Some options sound alike without explaining the difference (the infinite ammo options, No gravity and No entity gravity).
+- Some sliders cover a huge range (coordinates, maximum health).
+- No reload and Infinite ammo do not explain how they differ.

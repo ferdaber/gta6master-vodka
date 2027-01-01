@@ -825,7 +825,7 @@ void test_scope() {
     CHECK(core::run_scope(bare, request).result == Result::Ok);
 }
 
-// ---- a scope with a borrowed thread (CREATE_PED, DELETE_ENTITY) ---------------------------------
+// ---- a scope with a borrowed thread (DELETE_ENTITY, PAUSE_CLOCK) ------------------------------
 void test_scope_thread() {
     const std::uintptr_t ctx = 0x1234500;
     const auto thread = reinterpret_cast<std::uintptr_t>(g_thread_block);

@@ -16,8 +16,6 @@
 | 高 | 玩家无敌此前只对一个 Ped 调用 `SET_ENTITY_INVINCIBLE` | `0x180105640` 每次重应用时对同一 Ped 调用 `SET_PLAYER_INVINCIBLE` 与 `SET_ENTITY_INVINCIBLE`，并监测 health state；`0x180107E70` 在恢复条件满足时对两个 Native 都传 false | 已补齐两个 Native 的开启、周期重应用、换角色清理和卸载恢复。Native 表确认两者均接收 `Entity ped, BOOL`。PC DLL 的 revive/health-state 监测仍未迁入，当前无敌效果还需运行时确认 |
 | 高 | Nitro 已按车辆部件读写 | `0x18016E410` 扫描四种 tracker id，要求 removable、队列可用和车辆 GUID，提交 `0xBAF45734DD937C4E` 后轮询部件状态；同一部件每 2 秒重试，最多 3 次 | Tracker 移除已接入，按车辆 GUID/内部实体 ID 跟踪，尊重 removable 标志并验证部件消失。当前构建版本的 component 布局仍要实机验证 |
 | 中 | 标点/保存地点传送有碰撞加载、连续就绪检查和移动后坐标确认 | `0x18014B200` 保留传送前位置以提供 undo | 已新增撤销上次成功传送，仅接受同一角色及实体仍存在的目标 |
-| 中 | 载具生成通过对象池差异锁定唯一新车 | PC seat function `0x18012E550` 检查玩家状态及驾驶座，再以座位参数 `-1` 调用 `SET_PED_INTO_VEHICLE` | 已增加可选“进入刚生成的载具”，基于唯一新车 GUID 发出上车请求，再通过当前载具 Native 回读确认 |
-| 中 | 车型生成请求已确认唯一新车 | PC `0x1801317E0` 通过锁状态与热启动位读取，调用三个 Native 解锁后再次读取状态 | 可选生成后解锁已实现。2026-12-03 Scarlett IDA 定向跟踪确认目标锁状态位于专用动态池 lock record `+0xF4C`，热启动位在 component type 18 `+0x10` 的 bits 12/13，相关 Native worker 会更新这些目标状态；模拟器仍需验证字段读回和值语义 |
 | 中 | Native wrapper 的返回值反映 handler 调用，不保证游戏状态变更成功 | `0x180098240` 也只报告 handler 是否调用；PC Tracker、轮胎维修和车辆 Mod 各自检查后续状态 | 新增事务按“请求已发出”和“状态已验证”显示结果。后续迁移也应保留状态读回 |
 
 ## 可新增功能
@@ -26,8 +24,8 @@
 | --- | --- | --- |
 | 自动驾驶至地图标记 | `0x18003C110` 验证道路车辆、玩家状态、活动 waypoint 和驾驶员 GUID；`0x18003E370` 提交 Native `0x9A6288581D5D55D0` | 中。已恢复主要入参构造，但 task flags/float 的业务含义仍需继续检查 helper 和运行时效果，先不要直接照搬为成品 |
 | 车辆 Mod 菜单 | `0x18016A760` 建立可用 Mod/选项目录；`0x180162650` 检查车型兼容、旧部件能否移除，并执行添加/移除，哈希分别为 `0xF8D9720AB9633C40` 和 `0xBAF45734DD937C4E` | 中高。与已有 Nitro 组件操作共享代码。目录生成和 Mod 变更完成后都要做读回 |
-| 运行时载具/模型目录 | `0x180132E40` 发现模型池并分类，日志记录有效槽、命名模型、跳过原因 | 运行时目录只读扫描已接入，扫描结果与静态 329 条候选合并。动态条目暂归“其他”，失败名称回退到完整模型 key；模拟器数据及分类仍待确认 |
-| 一键车辆推进 | `0x18015E6F0` 读取车辆前向基向量和速度，增加 12 m/s、将结果封顶于 90 m/s，至少间隔 300 ms | 已新增一次性操作，使用目标版前向向量、绝对速度向量和速度 setter，并校验输入向量后记录请求值；handler/字段有 PE 静态证据，名称语义和推进效果仍待模拟器确认 |
+| 运行时载具/模型目录 | `0x180132E40` 发现模型池并分类，日志记录有效槽、命名模型、跳过原因 | 菜单只用内置的静态 329 条候选；Scarlett 目录的读取路径见[载具模型目录分析](vehicle-model-catalog-scarlett.md) |
+| 一键车辆推进 | `0x18015E6F0` 读取车辆前向基向量和速度，增加 12 m/s、将结果封顶于 90 m/s，至少间隔 300 ms | 目标版前向向量、绝对速度向量和速度 setter 有 PE 静态证据，名称语义和推进效果待确认；菜单未提供 |
 
 ## 已检查的维修细节
 
@@ -38,7 +36,7 @@
 
 ## 当前后续顺序
 
-1. 有模拟器运行窗口时，逐项验证已经迁入的 Native、组件字段和卸载恢复，尤其动态车型目录、车辆解锁和扶正读回。
+1. 有模拟器运行窗口时，逐项验证已经迁入的 Native、组件字段和卸载恢复，尤其扶正读回。
 2. 继续解析刹车/引擎调校的车型专属 handling 数据、共享记录冲突和卸载恢复；现有证据不足以直接写目标组件。
 3. 完整车辆 Mod 目录仍缺稳定名称、分类、kit 等价关系和变更事务读回。只有补齐这些信息后，才将已确认的 token ABI 用于用户可见编辑器。
 4. 继续追踪自动驾驶 task flags/float 语义，再实现路径、驾驶员检查、用户接管和到达确认。
@@ -53,18 +51,18 @@ IDA 中有成组菜单配置项、操作说明、状态文案和实现日志。�
 
 | 模块 | IDA 中可确认的功能 | gta6master 当前覆盖 | 移植判断 |
 | --- | --- | --- | --- |
-| 玩家生存 | 无敌/受伤状态复位、生命恢复、无限体力/呼吸、禁止布娃娃、落地保护、枪弹/火焰/爆炸/近战抗性、停止当前动作、脱困、防止被抓走、即时交互 | 生命/护甲恢复、无敌开关、单次恢复体力、无限体力、体力倍率、禁止布娃娃、无限呼吸、脱困、穿墙 | 多数有 Native 或现有内存读取基础；落地保护需要健康状态监测，伤害抗性需状态读回/恢复流程，即时交互依赖版本特定 prompt 生命周期 |
-| 伙伴与 NPC | 保护另一主角、非致命模式、伙伴召回/传送、关系组修改与保存恢复、和平关系、呼叫/解散最多六名保镖 | 关系分数编辑、角色进度选择；新增按 64 位模型 key 创建并追踪最多八个 Ped 的基础入口 | 基础创建不包含 PC 的模型目录、关系组、武器 loadout、保镖任务或队伍恢复。和平关系和 NPC 关系组修改依赖动态 group registry。NPC 清理仅针对本工具记录的实体句柄 |
+| 玩家生存 | 无敌/受伤状态复位、生命恢复、无限体力/呼吸、禁止布娃娃、落地保护、枪弹/火焰/爆炸/近战抗性、停止当前动作、脱困、防止被抓走、即时交互 | 一次恢复生命/体力/护甲、保持护甲全满、无敌开关、无限体力、体力倍率 | 多数有 Native 或现有内存读取基础；落地保护需要健康状态监测，伤害抗性需状态读回/恢复流程，即时交互依赖版本特定 prompt 生命周期 |
+| 伙伴与 NPC | 保护另一主角、非致命模式、伙伴召回/传送、关系组修改与保存恢复、和平关系、呼叫/解散最多六名保镖 | 双主角互相传送、关系分数编辑、角色进度选择 | 和平关系和 NPC 关系组修改依赖动态 group registry。NPC 生成未提供：`CREATE_PED` 需要真实的脚本帧，见 Native 分析文档 |
 | 人物状态/成长 | 饥饿/疲倦锁定、体型和技能属性、犯罪记录、恋爱关系保持、XP/升级、技能上限、故事外的游戏升级列表与逐级解锁 | 生命/体力/技能属性、犯罪记录、关系值 | 易写入存档的永久升级、XP 和库存奖励须拆分，逐项确定持久化效果和回滚能力 |
 | 警察与热度/收入 | 不增犯罪报告、静默商店/银行报警、清除/保持面部/服装/车辆/武器等识别记录、车辆热度、保持通缉值、游戏收入倍率 | 通缉星级与上限、清除通缉、永不通缉；PC 收入倍率没有对应 Scarlett 路由 | 永不通缉已迁入；HeatFx 按对象身份复核/恢复，收入倍率为永久保存且需目标交易回执，均未迁入 |
-| 车辆基础 | 修复、自动修复、防爆胎、发动机/刹车调校和重置、燃油/电量、清洁、扶正、车身修复、无敌、车辆解锁/换座/翻车、追踪器移除、速度表、自动驾驶 | 修复、清洁、扶正、参考 Lab 燃油请求、无敌、防爆胎、Nitro、生成车辆 | 燃油请求复现参考菜单但没有读回证据；维修读回、自动维修、Tracker 与传送座位可沿用当前架构；调校/Mod 更改有完整目录但要核对部件类别与车型兼容 |
-| 车辆生成/改装 | 运行时车辆目录、生成配置、原车复制/重建且保留涂装和 Mod、车内生成、解锁生成、车身/车轮/灯光/内饰/涂装/性能 Mod 菜单、随机外观、进入最近载具 | 静态 329 车型候选、运行时目录只读刷新、生成后识别、生成后上车、进入最近载具及座位读回 | 动态目录 ABI 有目标 IDB 静态证据，但运行时目录内容和文本尚未验证；完整 Mod 商店需先恢复车型适配、稳定名称/分类和异步事务 |
-| 武器 | 获取/解锁、补弹、获取时弹药数量、弹药不耗尽、无需换弹、无限投掷物、无后坐力、无散射、全自动、Rapid fire、修改射速/弹道、爆炸/火焰弹、伤害倍率/一击、武器磨损/过热/掉落、武器 Mod、非致命 | 武器目录/获取、可配置获取数量、补弹、一个无限弹药开关 | `wep.ammo` 与 `wep.noreload` 是不同 PC 配置；Scarlett 当前单个 Native 同时改 inventory 与当前 weapon 标志，尚未证明可分开对应。全自动/无限投掷物依赖 PC weapon record，Rapid fire 依赖射击 hook；`wep.nooverheat/nowear/giveall` 当前仅见配置元数据，无行为路由。均不计作已迁入 |
+| 车辆基础 | 修复、自动修复、防爆胎、发动机/刹车调校和重置、燃油/电量、清洁、扶正、车身修复、无敌、车辆解锁/换座/翻车、追踪器移除、速度表、自动驾驶 | 修复、自动修复、清洁、扶正、参考 Lab 燃油请求、无敌、防爆胎、无限氮气、追踪器移除 | 燃油请求复现参考菜单但没有读回证据；维修读回、自动维修与 Tracker 可沿用当前架构；调校/Mod 更改有完整目录但要核对部件类别与车型兼容 |
+| 车辆生成/改装 | 运行时车辆目录、生成配置、原车复制/重建且保留涂装和 Mod、车内生成、解锁生成、车身/车轮/灯光/内饰/涂装/性能 Mod 菜单、随机外观、进入最近载具 | 静态 329 车型候选，使用游戏自带的放置流程并让玩家入座 | 完整 Mod 商店需先恢复车型适配、稳定名称/分类和异步事务 |
+| 武器 | 获取/解锁、补弹、获取时弹药数量、弹药不耗尽、无需换弹、无限投掷物、无后坐力、无散射、全自动、Rapid fire、修改射速/弹道、爆炸/火焰弹、伤害倍率/一击、武器磨损/过热/掉落、武器 Mod、非致命 | 武器目录/获取（固定数量）、装备、无限弹药和无限弹匣 | `wep.ammo` 与 `wep.noreload` 是不同 PC 配置；Scarlett 当前单个 Native 同时改 inventory 与当前 weapon 标志，尚未证明可分开对应。全自动/无限投掷物依赖 PC weapon record，Rapid fire 依赖射击 hook；`wep.nooverheat/nowear/giveall` 当前仅见配置元数据，无行为路由。均不计作已迁入 |
 | 瞄准与射击 | 记忆/鼠标瞄准、目标骨骼/优先级/范围/预测、Silent/Magic、弹道标记/命中标记、去散布/瞬发 | 暂无 | 涉及渲染线程、镜头输入、射击 detour 与目标选择。应作为独立工程迁移，不能塞入 Native 菜单调用 |
 | 人物 ESP/高亮 | 方框、骨骼、名称、生命、护甲、武器、阵营/帮派标签、视线检查、距离、颜色/透明度、游戏高亮、热成像风格效果 | 暂无 | 渲染器、Ped 池迭代、屏幕投影、阵营分类都未移植，属于大型独立模块 |
 | 世界 ESP | 车辆/车况/追踪器、地面武器、拾取物、钱/贵重品/药品/藏匿点、收藏物、门、商店/活动/特技/交通/围栏、动物/危险/任务目标/地图标记 | 地图和保存地点工具 | 只读扫描可分类型逐步移植；脚本列表、世界对象类型、投影与绘制需拆成专门模块 |
-| 相机与画面 | FOV、无镜头抖动、去雾/全亮/无效果/去草、夜视、热成像（当前 PC 构建会强制关闭）、隐藏 HUD、第一人称头部相机、自由相机 | 穿墙相机移动 | 多数功能写游戏相机/后处理状态，存在脚本镜头冲突和卸载恢复要求，不能只加 Native 按钮 |
-| 世界 | 时间/天气、人口与交通、世界重力/移动、环境效果、超级跳、地图标记/任务目标/准星/自定义坐标传送、上次传送撤销 | 时间、天气、时间倍率、标点传送、保存地点、穿墙 | 时钟/天气/时间倍率已覆盖；人口、重力、超级跳等属于可独立验证的世界状态模块 |
+| 相机与画面 | FOV、无镜头抖动、去雾/全亮/无效果/去草、夜视、热成像（当前 PC 构建会强制关闭）、隐藏 HUD、第一人称头部相机、自由相机 | 第一人称视角、游戏内置的屏幕滤镜 | 多数功能写游戏相机/后处理状态，存在脚本镜头冲突和卸载恢复要求，不能只加 Native 按钮 |
+| 世界 | 时间/天气、人口与交通、世界重力/移动、环境效果、超级跳、地图标记/任务目标/准星/自定义坐标传送、上次传送撤销 | 时间、天气、风向、时间倍率、重力等级、随机警察/火车/船只开关、标点传送、保存地点 | 时钟/天气/时间倍率已覆盖；人口、超级跳等属于可独立验证的世界状态模块 |
 | 物品与拾取 | 生成武器/物品实体拾取，清理本次生成物；按目标库存 catalog 给装备、工具、消耗品、收藏品；扫描并显示世界物品 | 武器获取、金钱/部分成长；通用 item count 尚无用户目录/操作 | PC Give 是带容量预检和提交后数量读回的游戏库存事务；Scarlett 有 generic item-count setter/getter，但标签/类别、资格位语义和 trailing 参数仍需确认 |
 | 经济与库存 | 现金/银行/藏匿现金加减、余额设定、价格归零、背包物品数量与消耗/贵重物管理 | 通过库存交易增加现金 | 现金增量交易已实现；银行/藏匿点需走游戏付款交易；价格表覆盖和库存编辑需要可恢复事务 |
 | 收藏与密码 | 收藏品/动物标签/升级目录，世界扫描；读取脚本中的安全屋/门锁代码并按位置匹配 | 暂无 | 密码扫描依赖游戏 script store 结构；收藏写档有不可逆结果，需要单独确认。两者都不宜从字符串直接推断偏移 |
@@ -114,7 +112,7 @@ IDA 中有成组菜单配置项、操作说明、状态文案和实现日志。�
 - 为了核对 `spawn.ped` 而在本机 IDA 9.4 对 PC DLL 原文件重新建立了临时 IDB。输入 SHA-256 为 `db6a720e7af16e69b5e9cf4390b256c16336e14f1dc53d221784aaf9d572402e`，与本文记录的 PC DLL 一致。配置字符串表确认 `spawn.ped.type/pick/go`、`spawn.ani.type/pick/go` 和 `spawn.obj.type/pick/go` 分别是人物、动物、物件的选择与提交入口；模型枚举由 `sub_180131240` 每个游戏脚本周期检查模型池、流送状态并建立候选列表。
 - PC DLL 对人物/动物创建有单独运行时路由标志。`sub_180131240` 调用 `sub_180131F90` 执行代码与 Native 路由检查，并在 `byte_180BE06FA` 未通过时将 People/animal 提交功能标成当前游戏版本不可用。该字段是运行时检查结果，离线 IDB 不能证明模拟器当前取值；因此配置键存在不能当作此 PC 构建中人物生成已经可用的证据。
 - Scarlett `CREATE_PED` handler `0x144BC8DC0` 已反编译确认它把模型 key、Vector3、heading 及额外标志解析后交给 worker `0x142145CF0`，返回 16-byte Entity；公开 Native 表对应 hash `0xC3A8018F37C83A00`，confidence 为 `likely`。这只证明调用 ABI/目标 worker 存在，没有证明模型可生成、人物池登记、任务/关系初始化、删除归属或与 PC 路由行为一致。
-- 当前 Scarlett handler 解析 `CREATE_PED` 的 model key、Vector3、heading 和额外值并将 Entity 返回给调用方；`IS_MODEL_A_PED`、`REQUEST_MODEL`、`HAS_MODEL_LOADED`、`IS_ENTITY_A_PED`、`DELETE_ENTITY` 均有对应目标 handler，另有单模型 release handler。gta6master 现接受十六进制 64 位模型 key，可带 `0x` 前缀，先验证模型后等待流送，创建于玩家前方 2.5 米。返回 GUID 需同时通过实体存在与 Ped 类型读回才纳入追踪；如果创建返回现存但非 Ped 的实体，会删除该返回 GUID 并读回清理结果。车型 key 数据显示 Scarlett 模型标识为 64 位，因此不对普通模型名套用 32 位 JOAAT。当前没有 Ped 模型目录，模型 key 需要从目标数据取得。最多保留八个本工具生成记录，清理/卸载只对它们调用 Delete Entity，并验证实体是否仍在。
+- 当前 Scarlett handler 解析 `CREATE_PED` 的 model key、Vector3、heading 和额外值并将 Entity 返回给调用方；`IS_MODEL_A_PED`、`REQUEST_MODEL`、`HAS_MODEL_LOADED`、`IS_ENTITY_A_PED`、`DELETE_ENTITY` 均有对应目标 handler，另有单模型 release handler。Scarlett 模型标识为 64 位，不对普通模型名套用 32 位 JOAAT。从修改器调用 `CREATE_PED` 会在查询当前脚本程序时出错，菜单未提供 Ped 生成；证据见 Native 分析文档的 December 16 小节。
 - 模型 key 输入格式错误时 UI 状态栏明确提示 64 位十六进制格式，且不会退回名称哈希。当前本机未发现用户提到的 SDK dump 路径，也没有目标 Ped catalog 可安装，因此模型目录仍为缺失项。
 - **迁移状态：基础 Ped 创建已接入，PC People/animal 子系统未完整迁入。** PC 的 People/animal 路由受运行时验证结果控制，Scarlett 目标也没有等价模型目录、动物分类、队伍关系、保镖任务和武器 loadout。手动输入的 64 位模型 key 是否存在于本 build、流送状态、创建后的实体类型/任务初始化及清理效果仍需模拟器验证。未创建完成的模型请求会在超时或卸载时释放；已创建实体只按本工具记录清理。
 
@@ -135,9 +133,9 @@ PC IDA 当前字符串扫描得到 **407 个唯一前缀字符串**：`spawn` 42
 
 ## 移植排期与边界
 
-**已迁入，仍待实机验证**：车辆轮胎维修和读回、维修补油/电、自动维修、Tracker 移除、撤销传送、无敌重应用、生成后上车和车辆解锁。解锁读取复用 Native setter 自身的专用 lock-record accessor，并校验 Vehicle GUID resolver 与 lock accessor 两处目标代码签名；实际开锁效果仍待模拟器验证。
+**已迁入，仍待实机验证**：车辆轮胎维修和读回、自动维修、Tracker 移除、撤销传送、无敌重应用。
 
-**仍有目标版证据缺口的车辆扩展**：车辆 Mod 基础浏览/编辑、刹车调校/恢复。动态车辆目录读取已实现，模拟器数据仍待确认。
+**仍有目标版证据缺口的车辆扩展**：车辆 Mod 基础浏览/编辑、刹车调校/恢复。
 
 **需要先补齐 IDA 语义/数据布局再移植**：自动驾驶参数、HeatFx、NPC 关系/伙伴、汽车重建、完整车辆 Mod、拾取物生成、银行/藏匿交易、人物成长奖励、世界对象扫描。
 
@@ -147,50 +145,45 @@ PC IDA 当前字符串扫描得到 **407 个唯一前缀字符串**：`spawn` 42
 
 **不应从本 DLL 的文案直接迁入**：加密游戏脚本里的 cheat 页面调用。DLL 日志明确表示作弊码在加密脚本中，没有可用的引擎触发路由。对故事/任务物品的库存改写也不能当作普通可逆开关。
 
-## 本轮迁入结果
+## 已实现功能
 
-| 功能 | 变更 | 证据依据 |
+| 功能 | 实现 | 证据依据 |
 | --- | --- | --- |
 | 六部位护甲请求 | 玩家页逐项查询目标版部位数值，对非正值跳过，并向 0–5 号部位提交该数值。目标 Native handler 静态确认 GUID、float、int 和 float 返回的 ABI，目标 resolver 只检查索引上界，因此代码保持固定非负索引。目标 setter 读取记录首个 float 并按条件提交更新，但其字段名和比较的游戏语义尚未确认。界面和日志只报告已提交请求数量，不声称恢复已读回 | Scarlett handler RVA `0x04BCD1B0` / `0x04BD79E0`，实现 `0x144BE9730` / `0x144BE2480`，每部位记录 resolver `0x142B84B60`；具体解包和记录证据见 Native 分析文档 |
 | 车辆维修 | `game_features::repair_current_vehicle` 调用目标 `SET_VEHICLE_FIXED`，按 Lab 回调解除不可驾驶状态，检查 0–7 号轮胎，逐个修复爆胎并再次查询。自动维修提交后也读回轮胎与 type-18 状态。维修不调用语义未确认的 `{Vehicle,float}` 标量 Native；单独的燃油按钮只复现 Lab `0.0/1.0` 请求，没有燃油读回或效果确认 | PC `0x18015F0F0`、`0x180161890`、常量 `0x1801E1C68`；Lab `src/Lab.cpp` 的维修与燃油回调；Scarlett handler `0x144A94CE0`、worker `0x144A9BD80`、component update `0x141363800` |
 | 清洁当前载具 | 载具页调用 `SET_VEHICLE_DIRT_LEVEL(vehicle, 0.0f)`。Scarlett IDA 观察到该 Native handler 接收 16-byte Vehicle Entity 和 float。当前目标 Native 清单没有对应 dirty-level getter，界面只报告请求已发送，不把清洁结果显示为读回确认 | PC 配置键 `veh.clean` 在 `0x180225658`，注册于 `0x18015CD00` 并由车辆菜单/worker 路径消费；目标 handler ABI 记录于 `analysis/native-analysis-scarlett-1.0.2.1.md` |
-| 自动维修 | 载具页新增可开关项。每 3 秒检查已确认的六个轮胎状态，发现爆胎立即修复；无爆胎时每 10 秒做一次周期维修。离开或切换车辆后重置计时 | PC DLL 的 `veh.autorepair` 配置项 `0x180225610`、状态读取 `0x180167E80` 和提交函数 `0x1801698C0` |
-| 移除追踪器 | 载具页新增操作。使用当前游戏版本的 mod component 枚举追踪器类别，只处理四个已确认 tracker id，尊重 removable 标志。提交移除后按车辆 GUID 和内部实体 ID 持续读回，2 秒重试一次，最多 3 次；车辆变化、读取失败和不可移除均显示不同结果 | `0x18016E410`、`0x1801616C0`；tracker 类别由 IDA `int_convert` 验证为 `0x8C570222` |
+| 自动维修 | 载具页开关。每 3 秒检查已确认的六个轮胎状态，发现爆胎立即修复；无爆胎时每 10 秒做一次周期维修。离开或切换车辆后重置计时 | PC DLL 的 `veh.autorepair` 配置项 `0x180225610`、状态读取 `0x180167E80` 和提交函数 `0x1801698C0` |
+| 移除追踪器 | 载具页操作。使用当前游戏版本的 mod component 枚举追踪器类别，只处理四个已确认 tracker id，尊重 removable 标志。提交移除后按车辆 GUID 和内部实体 ID 持续读回，2 秒重试一次，最多 3 次；车辆变化、读取失败和不可移除均显示不同结果 | `0x18016E410`、`0x1801616C0`；tracker 类别由 IDA `int_convert` 验证为 `0x8C570222` |
 | 撤销传送 | 在 waypoint/保存地点等本程序传送成功后保存原坐标和朝向；菜单提供“撤销上次传送”，复用碰撞加载及坐标验证。只在同一角色和同一 Ped/车辆实体仍存在时执行 | PC DLL `0x18014B200`；本项目既有 `trainer_features::begin_teleport` 状态机 |
 | 无敌保持 | 无敌开启期间每秒重应用到当前玩家 Ped。角色切换时关闭旧 Ped 的无敌并应用到新 Ped；卸载时恢复当前及旧 Ped 状态 | PC DLL `0x180105640`；现有 SET_ENTITY_INVINCIBLE Native |
-| 生成后进入车辆 | 载具生成页新增可选项。只在对象池差异唯一识别到新车后调用 `SET_PED_INTO_VEHICLE(ped, vehicle, -1)`，之后读取当前驾驶载具确认。默认关闭以保留原生成行为 | Native `0xEE3A097B6582F6EB`，handler 表确认名为 `SET_PED_INTO_VEHICLE`，签名 `Entity ped, Entity veh, int seat`；PC `0x18012E550` 同样以 `-1` 指定驾驶位，配置项为 `spawn.veh.inside` |
-| 进入最近载具 | 载具页新增一次性操作。每次最多一秒提交一次，扫描 Scarlett 车辆池，只考虑有效 Vehicle、读取驾驶位占用并挑选 75 米内最近的空位车辆；提交驾驶位 `-1` 后最多等待 2 秒读取当前载具确认，失败、角色变化或目标失效均停止事务 | PC `veh.warp` 配置键、`0x180168990` 的菜单注册记录，文案 `0x1803565D8/0x180356600` 明确最近、空驾驶位、75 米和每秒限频。目标版 `GET_PED_IN_VEHICLE_SEAT` `0x011502588BA7C4E6` handler `0x144A83EA0` 解析两参数并返回 16-byte Entity；`SET_PED_INTO_VEHICLE` `0xEE3A097B6582F6EB` 为 confirmed。车辆池布局复用 `analysis/vehicle-spawn-scarlett.md` 已验证的 stride、slot 状态和 GUID 转换 |
-| 生成后解锁 | 生成流程已启用目标锁记录专用 accessor 和版本字节签名检查，Native setter 与两个热启动清除 handler 的 ABI 已静态解析 | PC `0x1801317E0` 提供调用流程；Scarlett `0x144A92FE0` → `0x140FC4FD0` → `0x140FC5030` 通过车辆 handle 的专用动态池访问器解析 lock record，并写入该 record `+0xF4C`。`0x144A93EA0` / `0x144A93F00` 分别修改 component type 18 `+0x10` 的 `0x2000/0x1000` 位。实现不依赖通用动态组件表 index 119 |
-| 解锁当前载具 | 载具页操作复用 setter 自身的 lock-record accessor；通过状态读回确认锁状态和 hotwire bits，不使用通用 type-119 组件猜测 | Scarlett lock handler `0x140FC5030` 写入专用动态池 accessor 返回对象的 `+0xF4C`；代码在调用前比对 Vehicle GUID resolver 的 49-byte 签名及 lock accessor 的 64-byte 指令签名 |
 | 时间倍率 | 设置后读取游戏倍率全局确认结果；后续设置和关闭前先验证当前值仍等于本功能最后应用值。游戏另行修改时释放快照，不覆盖游戏值；恢复后再次读回确认 | PC WorldFx worker `0x1801A6E90` 保存倍率并检测外部更改；Native 审计确认 `SET_TIME_SCALE` handler 写入 RVA `0x06DD88F4` |
-| 天气设置与恢复 | 选择天气前保存目标返回的前后天气和插值，并读取当前冻结状态。设置时把目标 weather key 同时作为前后状态，blend 设为 0 并置入目标 bool；恢复时提交快照。handler 静态确认参数为两个 32-bit key、float、bool，worker 将两 key 映射后写入状态 globals。界面反馈为请求提交，天气过渡和恢复效果仍待模拟器验证 | Scarlett handler `0x143E92010` → `0x142370DB0`；当前调用 `world_features::set_weather` 与 `restore_weather` |
-| 时钟速度倍率 | 世界页新增独立倍率控件。保存当前毫秒/游戏分钟值，按倍率反向换算并调用确认的 getter/setter Native；精确读回，关闭或卸载时按最后写入值条件恢复 | PC `wld.clockspeed` 配置与 `0x1801A6E90`；Scarlett `SET_MILLISECONDS_PER_GAME_MINUTE` / `GET_MILLISECONDS_PER_GAME_MINUTE` |
-| 保持所选时刻 | 世界页可选持续保持小时和分钟。启用时立即通过 `SET_CLOCK_TIME` 设置并读回；之后每 250 ms 检查漂移并修正。连续 64 次读写失败自动停用；关闭/卸载后时间从当前时刻继续 | PC `wld.time` 文案和 `0x1801A0B50`；Scarlett `SET_CLOCK_TIME`、`GET_CLOCK_HOURS`、`GET_CLOCK_MINUTES` |
+| 天气设置与重置 | 设置时把目标 weather key 同时作为前后状态，blend 设为 0 并置入目标 bool。「Reset weather」清除覆盖，把天气交还游戏；卸载时，若天气由修改器设置则同样重置。handler 静态确认参数为两个 32-bit key、float、bool，worker 将两 key 映射后写入状态 globals | Scarlett handler `0x143E92010` → `0x142370DB0`；`world_features::set_weather` 与 `clear_weather_override` |
+| 时钟速度倍率 | 世界页独立倍率控件。保存当前毫秒/游戏分钟值，按倍率反向换算并调用确认的 getter/setter Native；精确读回，关闭或卸载时按最后写入值条件恢复 | PC `wld.clockspeed` 配置与 `0x1801A6E90`；Scarlett `SET_MILLISECONDS_PER_GAME_MINUTE` / `GET_MILLISECONDS_PER_GAME_MINUTE` |
 | 载具无敌重应用 | 首次处理后每秒读取 `GET_ENTITY_CAN_BE_DAMAGED`，只有游戏恢复可受损时才重应用 `SET_ENTITY_INVINCIBLE`；切车或关闭时恢复原记录，避免每帧重复提交 | PC `0x180161FA0` 先读取原无敌状态，仅在当前车辆尚未无敌时提交 `SET_ENTITY_INVINCIBLE`，之后回读并在换车/卸载时处理原状态 |
-| 车速只读显示 | 游戏脚本线程每 100 ms 调用 `GET_ENTITY_SPEED`，仅菜单打开时采样；载具页可选显示 mph 或 km/h。隐藏菜单或离车后清空读数 | PC `0x18003D8E0` 对当前载具 Native、`GET_ENTITY_SPEED` 及其 worker 做版本签名校验；Native hash `0x5ACC207E04945AEF`，配置键 `veh.speedo`/`veh.speedo.unit` |
-| 一键车辆推进 | PC `0x18015E6F0` 每 300 ms 最多提交一次：读取 Entity 前向基向量和绝对速度，沿前向增加 12 m/s，将合成速度向量限制为 90 m/s，再调用 `SET_ENTITY_VELOCITY`；PC 状态提示换算为 km/h | Scarlett handler `0x143C09E60`/worker `0x145DAB210` 返回对象 `+0x50` 的 16-byte 向量；`GET_ENTITY_SPEED_VECTOR(false)` 与 `SET_ENTITY_VELOCITY` 有目标 PE ABI 证据。已接入输入向量校验和速度上限。前向 Native 名称仍为 guess，轴向、单位和加速表现待模拟器确认 |
-| 永不通缉 | 玩家页新增开关。启用时保存最高通缉等级、清除当前星级并设上限为 0，读回二者；关闭或卸载时仅在上限仍为 0 时恢复保存的上限 | PC 配置 `cop.neverwanted` 和 `0x180152050`；`SET_MAX_WANTED_LEVEL` 为 confirmed，`GET_MAX_WANTED_LEVEL` / `GET_PLAYER_WANTED_LEVEL` 在 Scarlett 表为 likely |
-| 运行时车型目录 | 菜单显式刷新；脚本线程每批读取 16 项、间隔 100 ms，检查目录头、存储区和偏移数组稳定，复制 ready entry 的 uint64 key；每个新 key 再通过 Scarlett 模型有效性和载具检查。名称通过 Native 标签查询与游戏文本表解析，失败时回退显示完整 key | Scarlett IDB 目录 global `0x0A922F30`、存储区 `0x0AB83EC0`，目录头 `+0x14/+0x18`，entry `+0x19/+0x20`；名称 Native `0x18E48FD30685E9FA` 与文本查询 RVA `0x010FBF80`。读取路径只读且不调用游戏目录添加、删除或排序函数 |
-| 无限体力 | 玩家页提供独立开关。启用时每 500 ms 对当前玩家 Ped 调用 `SET_PED_STAMINA_FULL_FRACTION(ped, 1.0f)`，角色切换后立即重新应用；关闭后停止周期补充，单次“恢复体力”按钮保留 | PC `pl.stamina` 在 `0x18010A300` 更新开关状态；`0x180106F50` 每 500 ms 在启用时走 Native 路由，数据 `qword_1803B9D98` 的 hash 为 `0x76405DE098A97F2F`。Scarlett Native 表确认该 hash 接收 `Entity ped, float fraction`。Native handler/worker 目标已知，实际效果待模拟器验证 |
-| 无限呼吸 | 玩家页独立开关。水下计时超过 0.25 秒时调用游戏空气 refill Native，立即读回同一 component `+0x5F14`；三次请求未能确认归零则自动停用 | PC `pl.breath` 路径 `0x180144F60/0x180147CC0`；Scarlett `0x16CA1E254AE061BD` handler `0x144504530` 的 BOOL/float ABI 与 worker 写入 type-26 `+0x5F14` 已由 IDA 交叉确认 |
+| 永不通缉 | Gameplay 页开关。启用时保存最高通缉等级、清除当前星级并设上限为 0，读回二者；关闭或卸载时仅在上限仍为 0 时恢复保存的上限 | PC 配置 `cop.neverwanted` 和 `0x180152050`；`SET_MAX_WANTED_LEVEL` 为 confirmed，`GET_MAX_WANTED_LEVEL` / `GET_PLAYER_WANTED_LEVEL` 在 Scarlett 表为 likely |
+| 无限体力 | 玩家页开关。启用时每 500 ms 对当前玩家 Ped 调用 `SET_PED_STAMINA_FULL_FRACTION(ped, 1.0f)`，角色切换后立即重新应用；关闭后停止周期补充 | PC `pl.stamina` 在 `0x18010A300` 更新开关状态；`0x180106F50` 每 500 ms 在启用时走 Native 路由，数据 `qword_1803B9D98` 的 hash 为 `0x76405DE098A97F2F`。Scarlett Native 表确认该 hash 接收 `Entity ped, float fraction`。Native handler/worker 目标已知，实际效果待模拟器验证 |
 
-2026-12-04 Windows x64 Release 全量解决方案曾在独立 OutDir 构建并通过 CLI/GUI attach-detach 冒烟测试。加入 Vehicle GUID resolver 与锁 accessor 指令签名校验后，`gta6master_module` 在 `build/pc-review-verify` 增量构建成功，DLL SHA-256 为 `7DDABEBF607D4C9712C23AD5B9DCE1B9A22D03549710CEAAE4F225941B9CE355`。CLI attach/detach 与 GUI attach/detach 冒烟测试用该 DLL 重跑并通过，该 DLL 已复制至 `build/bin/Release/gta6master.dll`，旧版备份为 `build/bin/Release/gta6master.before-final-vehicle-unlock.dll`。本地 Scarlett 映像 SHA-256 与分析目标一致，两个代码签名均匹配。当前没有运行中的 Victory 游戏目标，因此无本版 Native 解锁实机日志；冒烟测试不覆盖锁状态读回和热启动效果。车辆解锁通过 Native setter 同一专用 accessor 读写状态，通用 type-119 表映射仍未证明，但实现不依赖该映射。
+## 已分析但菜单未提供的操作
+
+| 操作 | 证据 |
+| --- | --- |
+| 让 Ped 坐进载具 | Native `0xEE3A097B6582F6EB`，handler 表确认名为 `SET_PED_INTO_VEHICLE`，签名 `Entity ped, Entity veh, int seat`，驾驶位为 `-1`；PC `0x18012E550`（`spawn.veh.inside`）与 `veh.warp`（菜单注册 `0x180168990`：最近、空驾驶位、75 米、每秒限频）均使用该调用。`GET_PED_IN_VEHICLE_SEAT` `0x011502588BA7C4E6` handler `0x144A83EA0` 解析两参数并返回 16-byte Entity |
+| 解锁载具 | PC `0x1801317E0` 提供调用流程；Scarlett `0x144A92FE0` → `0x140FC4FD0` → `0x140FC5030` 通过车辆 handle 的专用动态池访问器解析 lock record，并写入该 record `+0xF4C`。`0x144A93EA0` / `0x144A93F00` 分别修改 component type 18 `+0x10` 的 `0x2000/0x1000` 位（热启动） |
+| 保持时刻 | PC `wld.time` 文案和 `0x1801A0B50`；Scarlett `SET_CLOCK_TIME`、`GET_CLOCK_HOURS`、`GET_CLOCK_MINUTES` |
+| 车速读数 | PC `0x18003D8E0` 对当前载具 Native、`GET_ENTITY_SPEED` 及其 worker 做版本签名校验；Native hash `0x5ACC207E04945AEF`，配置键 `veh.speedo`/`veh.speedo.unit` |
+| 车辆推进 | PC `0x18015E6F0` 每 300 ms 最多提交一次，沿前向增加 12 m/s 并限制为 90 m/s，再调用 `SET_ENTITY_VELOCITY`。Scarlett handler `0x143C09E60`/worker `0x145DAB210` 返回对象 `+0x50` 的 16-byte 向量，前向 Native 名称仍为 guess |
+| 读取运行时车型目录 | Scarlett IDB 目录 global `0x0A922F30`、存储区 `0x0AB83EC0`，目录头 `+0x14/+0x18`，entry `+0x19/+0x20`；名称 Native `0x18E48FD30685E9FA` 与文本查询 RVA `0x010FBF80` |
+| 水下呼吸 | PC `pl.breath` 路径 `0x180144F60/0x180147CC0` 调用 `0x16CA1E254AE061BD(false, 100.0f)`；Scarlett handler `0x144504530` 的 BOOL/float ABI，worker `0x144514AE0` 写入 type-26 `+0x5F14` 空气计时 |
 
 2026-12-04 本次续跑在 `build/current-goal-verify` 重新配置并完成 Windows x64 Release 全量构建，CLI/GUI attach-detach 两项 CTest 均通过。该隔离构建 DLL SHA-256 为 `C641A133CDA4465E956F098F8B79AEE57D68D006F437937C83D8E94B987767D2`。标准输出目录中的 `gta6master.exe` 正被 PID 34092 占用，因此没有覆盖正在使用的 loader；隔离构建已验证当前源代码，标准目录 DLL 未由本次复制替换。当前会话未暴露 IDA MCP 工具，故本轮只基于已有 IDA 证据继续核查，没有新增反编译结论，也没有模拟器运行时目标可用于 Native 效果验证。
-
-2026-12-04 随后通过本机 IDA MCP 只读检查 PC `GTA6.dll`，并用 IDALib 以 `run_auto_analysis=False` 打开 Scarlett IDB、`close_database(save=False)` 关闭且未保存。对照确认 PC 无限呼吸 Native `0x16CA1E254AE061BD(false, 100.0f)` 与 Scarlett handler `0x144504530` 的 BOOL/float ABI、worker `0x144514AE0` 的 type-26 `+0x5F14` 空气计时写入。gta6master 新增独立 Infinite Breath 开关、0.25 秒触发阈值、版本签名守卫、同一 resolver 读回和连续三次失败自动停止。Release 全量构建成功，CTest 2/2 通过，DLL SHA-256 为 `0F79386F13BF57A822D6772BDCB70D8694DD63B5D1A21452845E23A95169611C`；已复制到 `build/bin/Release/gta6master.dll`，原 DLL 备份为 `build/bin/Release/gta6master.before-infinite-breath.dll`。当前没有 Victory/GTA6 运行进程，水下效果、角色切换以及计时读回仍需模拟器确认。
-
-2026-12-04 曾完成 Can't be grabbed 的 PC/Scarlett flag 路由对照，并短暂实现该功能。该实现随后已按用户要求从菜单和运行代码中移除，以下记录仅保留静态分析历史。实现期间的 Release/CTest 结果与 DLL 哈希不代表当前构建状态。
-
-2026-12-04 曾根据运行日志修正防抓取状态报告。旧版把 descriptor 路由读取成功误报为“已应用并验证”，后续版本改为读回不完整时自动停用并回滚本功能置位项。此功能现已从当前实现移除，旧版 Native 实际防抓效果未验证。
 
 ## 仍需移植的模块
 
 1. **车辆 Mod 目录和改装界面**。`0x18016A760` 构建受当前车型支持的选项，`0x180162650` 对比旧部件、检查移除条件并提交添加/移除。目录与交互状态机还未移植。
-2. **运行时人物/动物/物件生成和 pickup 放置**。目标版基础 Ped 创建及仅清理本工具句柄的跟踪已接入，PC 的人员目录、动物模式、关系/任务管理仍未迁入；物件 Native 语义未确认，pickup 创建/移除 ABI 与对象归属仍缺证据。
-3. **车辆重建、自动驾驶、速度表剩余状态与引擎/刹车调校**。只读速度、type-18 发动机健康读数和可选屏幕覆盖层已接入；覆盖层单位/开关已持久化。PC 速度表在自动驾驶期间附加的剩余 waypoint 距离仍未迁入，因为自动驾驶参数语义和目标任务所有权尚未确认。自动驾驶主入口为 `0x18003C110`，目标 `0x9A628...` 的 task flags/float 语义仍不完整。车辆重建会复制 paint/mod 并延迟删除旧车，需补完整事务。
-4. **玩家与 NPC**。无限呼吸、布娃娃、基础无敌和基础 Ped 创建/本工具实体跟踪已有部分实现。PC `pl.partner.god` 的角色选择、profile record 与条件恢复现已完成静态复核，但 Scarlett 的稳定故事角色身份路由仍无证据，故保护伙伴及伙伴传送暂不迁入。Protection/落地保护、非致命、和平关系、保镖依赖关系表、NPC 分类/任务和角色记录需分模块迁移。
-5. **武器和瞄准**。现有武器获取、补弹、无限弹匣覆盖一部分；WeaponFx 要解析武器对象池并按对象身份更新。Aim 还包含 render-thread pull、camera Native、Silent shot detour、Magic muzzle 检查和命中验证，不能仅凭 hash 搬入。
+2. **运行时人物/动物/物件生成和 pickup 放置**。从修改器创建 Ped 需要真实脚本帧；PC 的人员目录、动物模式、关系/任务管理未迁入；物件 Native 语义未确认，pickup 创建/移除 ABI 与对象归属仍缺证据。
+3. **车辆重建、自动驾驶、速度表与引擎/刹车调校**。type-18 发动机健康读数已接入。自动驾驶主入口为 `0x18003C110`，目标 `0x9A628...` 的 task flags/float 语义仍不完整。车辆重建会复制 paint/mod 并延迟删除旧车，需补完整事务。
+4. **玩家与 NPC**。基础无敌和双主角互相传送已有实现。PC `pl.partner.god` 的角色选择、profile record 与条件恢复现已完成静态复核，但 Scarlett 的稳定故事角色身份路由仍无证据，故保护伙伴暂不迁入。Protection/落地保护、非致命、和平关系、保镖依赖关系表、NPC 分类/任务和角色记录需分模块迁移。
+5. **武器和瞄准**。现有武器获取、无限弹药和无限弹匣覆盖一部分；WeaponFx 要解析武器对象池并按对象身份更新。Aim 还包含 render-thread pull、camera Native、Silent shot detour、Magic muzzle 检查和命中验证，不能仅凭 hash 搬入。
 6. **ESP、HeatFx、WorldFx 与 CameraFx**。ESP 依赖世界/脚本列表和渲染线程；HeatFx 校验七段代码并更新识别记录；CameraFx 涉及 FOV/stop-shake/HUD/freecam 路由；WorldFx 有冻结、时钟、天气、通缉/报警、人口、重力和地图显示等多条校验路径。时钟速度、暂停时钟等 WorldFx 子功能已按小节接入，其余功能仍需分路由分析。
 7. **库存、经济、升级和收藏**。现金已有部分实现。银行/藏匿资金必须走付款事务；升级/收藏品会写入存档，须逐项恢复物品与保存语义后迁移。
 
@@ -213,7 +206,7 @@ PC IDA 当前字符串扫描得到 **407 个唯一前缀字符串**：`spawn` 42
 
 2026-12-04 根据 Scarlett type-18 调用点对照，修正 `vehicle_spawn::engine_condition` 数组 float 顺序，读取 `+0` 为 current、`+4` 为 maximum。目标 IDA 的 `0x14012A890/0x14012A940` 给出 `+196/+200` 列表、20-byte stride 和差值聚合，`0x144E68650` 的 `max(0, second-first)` 支持 Scarlett 记录顺序为 current/max；`0x144E68600` 比值 helper 单独不能判定字段语义。后来复查发现 PC DLL 的同类 type-18 记录顺序相反，PC `0x180167E80` 将 `+0` 累计值送到最大值输出、`+4` 累计值送到当前值输出。gta6master 必须按 Scarlett 自身布局读取，不能套用 PC 偏移语义。Windows x64 Release 全量构建成功，CTest 2/2 通过，安装检查确认更新后的双侧分析文档入包；最终隔离 DLL SHA-256 为 `5D1BA155AB6315889BF5E68A2927243E0ADBAECE471495A37FB63310442F7A7E`。该 DLL 已同步到标准路径 `build/bin/Release/gta6master.dll`，原功能修正版备份为 `build/bin/Release/gta6master.before-type18-engine-fix.dll`，同步前注释版备份为 `build/bin/Release/gta6master.before-type18-engine-comment.dll`；最终 DLL、隔离构建 DLL 与两个备份的 SHA-256 均已检查。没有运行中的 Victory/GTA6 目标，发动机损伤读回、自动维修提前触发仍需运行时验证。
 
-2026-12-04 增加获取武器弹药数量选项。PC `spawn.wpn.ammo` 预览按配置数量显示发放量，投掷类最多 99，其它武器最多 999；Scarlett 请求解析器 `0x14192DA80` 按数量模式将计算结果写入库存请求 `+0x74`，`0x142EE4C60` 的库存分支消费该字段。界面将数量传入已有 0x90-byte request，并允许已有武器再次提交数量请求；由于无弹药数量 getter，已拥有武器的情况只报告请求已接受、数量未读回。全量 Release 构建成功，CTest 2/2 通过；武器获取分析及其相对链接的候选 CSV 均加入 CMake 安装清单并通过安装检查。最终 DLL SHA-256 为 `5086AC62B2B21A84D3022C64BC66275D6118123AE64098F7AD9C95CF593BF01D`，已同步到标准输出路径，前一版备份为 `build/bin/Release/gta6master.before-weapon-ammo-amount.dll`，两者哈希已核对。没有 Victory/GTA6 运行时目标，数量写入的实际入库、投掷物上限、类别差异和现有武器弹药读回仍待实机确认。
+获取武器的数量：PC `spawn.wpn.ammo` 预览按配置数量显示发放量，投掷类最多 99，其它武器最多 999；Scarlett 请求解析器 `0x14192DA80` 按数量模式将计算结果写入库存请求 `+0x74`，`0x142EE4C60` 的库存分支消费该字段。gta6master 固定提交 999 发，爆炸物为 99 发。没有弹药数量 getter，因此对已拥有的武器只报告请求已接受、数量未读回。
 
 2026-12-04 继续检查物件生成：PC 配置表确认 `spawn.obj.type/pick/go`，Scarlett Native 表中唯一候选 `0x5E25DF8A99A4AFA9` 仍为 `OBJECT / guess`。已反编译候选 handler `0x144C12B10` 和 worker `0x144C20EE0` 的既有导出结果，handler 接收 13 个参数并进入异步请求路径；worker 伪代码没有确认的 Object/Entity 返回与实体池登记证据。正式分析记录了未迁入理由及继续检查回调/删除配对的要求，没有把该猜测 Native 暴露给 Lua 或 GUI。当前会话未提供 IDA MCP 工具，尝试从 `idat.exe` 对分析副本执行新脚本时，IDA 报 `Failed to initialize IDA as library (error code 1)`，因此本条只使用已保存的 IDA 反编译结果，不声称获得新的 worker 语义结论。隔离 Windows x64 Release 全量构建成功，CTest 2/2 通过，安装检查确认迁移文档已入包；DLL SHA-256 为 `7A2EC51F79D2289EE1011EF62728D9D929F65635006873D6538BB674CE82E408`，与当前标准 Release DLL 一致。没有运行中的 Victory/GTA6 目标。
 
@@ -227,11 +220,9 @@ PC IDA 当前字符串扫描得到 **407 个唯一前缀字符串**：`spawn` 42
 
 2026-12-04 继续从 PC DLL 汇编导出核对车辆重建的状态入口 `0x18012D370`、主 worker `0x1801302C0`、旧车数据采集 `0x18012D440`、切换/删除观察 `0x18012DCD0` 与总结/失败分支 `0x18012CD70`。补录车辆类型、驾驶位、乘客、保存车辆、任务状态、直立、位置/座位可读性和道路净空等前置门禁，并确认 paint/mod 复制在旧车 deferred delete 前；复制失败会保留旧车，删除超时保留替代车并报告。对照现有 Scarlett 请求结构，最多九个 recipe token 有证据，但没有与 PC paint fields、tracker/wear 排除策略及旧车 deferred-delete 所有权闭环对应的字段/事务。因此仅补齐证据和计划，没有暴露“重建”按钮或改写旧车。安装检查确认 PC 对照文档已入包；本轮没有 C++ 变更，沿用已通过的当前 Release/CTest 2/2 结果。没有运行时模拟器目标。
 
-2026-12-04 修正 Ped 创建输入的模型 key 处理：车辆 catalog 和目标 `CREATE_PED` handler 显示模型标识是 64 位，UI 改为严格解析 1–16 位十六进制值（可带 `0x`），不再把普通名称转换成 32 位 JOAAT。格式错误时状态栏说明要求的格式。目标版仍无可用 Ped key 目录，本机预期 SDK dump 路径不存在，因此模型 key 仍需外部数据。Release 全量构建成功，CTest 2/2 通过，隔离安装确认更新的 README/分析材料已入包。新 DLL SHA-256 为 `6434C9FF9E63E247BF4FDB3337EF687528F91E2B533F5218687E8DE069A8482E`，已同步标准 Release 路径；覆盖前 DLL 备份 `build/bin/Release/gta6master.before-ped-key-error.dll` SHA-256 为 `F3DD32E0036FBFCA737D59C89F73366C71AACD34015D11A0EA7DFE3E56B6C384`，新旧哈希已核对。没有 Victory/GTA6 运行目标。
-
 2026-12-04 扩展 Ped 创建结果验证，按目标 handler `0x143C0D880` 使用 `IS_ENTITY_A_PED(0xD225B15A307E896E)` 检查 `CREATE_PED` 返回对象。只有实体存在且类型查询为 Ped 才加入跟踪表；存在但非 Ped 时只删除本次返回 GUID 并做存在读回。全量 Release 构建成功，CTest 2/2 通过，安装检查确认 README 和双侧分析文档已打包。DLL SHA-256 为 `FE3B7CDE2C9F2E9FEF19941354672B4F1C7D7CBE43AD50F896EFAE69B623F28E`，已同步至标准路径，覆盖前 DLL 备份为 `build/bin/Release/gta6master.before-ped-type-readback.dll`，哈希已核对。创建返回类型、删除读回和游戏模型仍待模拟器确认。
 
-2026-12-04 复查 PC pickup Drop 子系统的静态证据并写入单独分析段落。PC strings 确认独立创建/删除路由交叉检查、pickup list 验证、附近自建数量限制、地面/方向检查及“只清本工具生成且仍存在的 pickup”语义；Scarlett handler 表没有 CREATE_PICKUP 或 REMOVE_PICKUP 项，现有 `OBJECT` guess 也未证明返回句柄，因此未迁入。之后发现并修正 pending Ped 模型加载被清理时状态栏报告不明确的问题，新增取消提示。Windows x64 Release 全量构建和 CTest 2/2 通过，安装检查通过。DLL SHA-256 为 `E5D8D218D74760976AC2FA66782CD53F09A9EFBA07F7B76377352CA2B851437F`，曾同步的覆盖前备份为 `build/bin/Release/gta6master.before-ped-cancel-status.dll`。无模拟器目标。
+2026-12-04 复查 PC pickup Drop 子系统的静态证据并写入单独分析段落。PC strings 确认独立创建/删除路由交叉检查、pickup list 验证、附近自建数量限制、地面/方向检查及“只清本工具生成且仍存在的 pickup”语义；Scarlett handler 表没有 CREATE_PICKUP 或 REMOVE_PICKUP 项，现有 `OBJECT` guess 也未证明返回句柄，因此未迁入。
 
 2026-12-04 再从 PC IDA 汇编核对 pickup 初始化和运行时 gate：`sub_180040D50` 注册 item/weapon/equipment Drop 与清理行，`sub_180045F80` 对创建/移除调用点和预期代码签名作交叉验证，失败时禁用放置功能。目标 Scarlett Native 表没有 pickup create/remove 的 confirmed/likely route；只有 `DOES_OBJECT_OF_TYPE_EXIST_AT_COORDS` 存在查询，不能替代创建及归属句柄。Ped 创建方面，目标 `IS_ENTITY_A_PED` handler RVA `0x03C0D880` 反汇编结果被接入为返回 GUID 的类型读回；非 Ped 返回对象会对该 GUID 请求删除并读回。当前隔离构建 SHA-256 为 `FE3B7CDE2C9F2E9FEF19941354672B4F1C7D7CBE43AD50F896EFAE69B623F28E`，CTest 2/2 通过且分析文档安装验证通过。该版本已同步到标准 Release DLL，覆盖前 DLL 备份为 `build/bin/Release/gta6master.before-ped-type-readback.dll`，哈希核对完成。无模拟器运行目标。
 
@@ -252,7 +243,7 @@ PC IDA 当前字符串扫描得到 **407 个唯一前缀字符串**：`spawn` 42
 - `0x1801066D0` 是玩家 proof-mask 更新路径，对当前 Ped 查询 component type 79，并在切换角色时尝试恢复保存的原始值。它从记录 `+0x10` 读取 32-bit engine flag word，再将 bit 0、1、6、2、3、8、9、11 映射为八位 mask 的 bit 0..7。配置键确认其中四项是 `pl.proof.bullet`、`pl.proof.fire`、`pl.proof.explosion`、`pl.proof.melee`。
 - 设置由 `0x1801049D0` 发出，Native hash 为 `0x9076F4470511F663`，调用 builder 的参数形状为当前实体、8-bit mask、一个从 engine flag bit 10 或旧记录读取的 8-bit 状态值。更新逻辑将 DLL 请求位、当前游戏位与上一次 DLL 位合并，避免删除游戏刚设置的抗性；停用/换角色时会恢复记住的 mask。
 - 目标版的 handler `0x143C14AC0` 已从本映像确认 Native 参数是 16-byte Entity、32-bit mask、bool。它将 Entity 交给 `0x1407BA630`，再通过 `0x14157B710` 取得动态 proof 记录；`0x145BF2BC0` 把 mask bits 0–7 分别映射到记录 word `+0x10` 的 bits 9、8、3、2、6、1、11、0，最后的 bool 单独设置 bit 10。PC DLL 的 `0x1801066D0` 使用同一组记录位并反向读取 mask。
-- 已新增四个玩家页开关，映射配置 `pl.proof.bullet/fire/explosion/melee`。Native mask bit 0、1、2、4 分别对应这四个菜单项，bit 3 对应碰撞抗性。实现通过目标版 resolver 读取当前记录，再将当前所有八个 mask 位合并到 Native 请求中，只撤销本功能新增且原先关闭的位，并保留记录 bit 10。目标版记录地址由动态解析得到，没有缓存池对象地址。2026-12-04 用户日志审查发现旧代码把 melee 放在 bit 3，已改为 bit 4。**迁移状态：静态 ABI 与位映射已交叉确认，具体伤害效果、角色切换与卸载恢复没有由本工具实机验证。**
+- 菜单没有单类型防护开关。PC 配置为 `pl.proof.bullet/fire/explosion/melee`。Native mask bit 0、1、2、4 分别对应这四个菜单项，bit 3 对应碰撞抗性。
 
 ### 防布娃娃与跌落保护的行为差异
 
@@ -291,18 +282,18 @@ PC IDA 当前字符串扫描得到 **407 个唯一前缀字符串**：`spawn` 42
 
 - PC 菜单配置键为 `pl.unstuck`，说明明确限定步行使用，并提示它会取消当前动作、可能干扰任务过场。PC 路由检查 `0x180108FE0` 会检查 clear-tasks Native 与 worker 的指令形状；出现版本变化时将 Get unstuck 关闭。其不是持续开关。
 - Scarlett IDA 的 handler `0x1444C1F80` 与 hash `0x8A0947B3918CD635` 对应，只解出一个 16-byte Entity/Ped 值，再进入 worker `0x1444F2040`。worker 将 GUID 解析到实体任务对象并调用任务接口的操作值 5。Native TSV 原始来源 confidence 仍为 `guess`，静态形状与任务对象调用支持将其作为 likely 的目标版清任务入口，但没有游戏状态读回。
-- gta6master 新增一次性“脱困”操作，先确认玩家实体有效并拒绝在载具中调用，之后只提交该 Native；UI 提示步行限制和任务过场副作用。**迁移状态：已实现，目标 handler 与 worker 有 Scarlett IDA 静态证据；实际解除动画、剧情任务副作用及是否需要额外清理仍待模拟器验证。**
+- **迁移状态：未提供。** 目标 handler 与 worker 有 Scarlett IDA 静态证据；实际解除动画和剧情任务副作用未验证。
 
 ### 无限体力
 
 - PC 配置 `pl.stamina` 由 `0x18010A300` 更新状态。周期函数 `0x180106F50` 读取该状态，在本机玩家 Ped 有效且 Native 路由通过时，以至少 500 ms 间隔重新发出 stamina fraction setter；超过 500 ms 的刷新是在该功能启用时的兜底 tick。`qword_1803B9D98` 的实际 hash 为 `0x76405DE098A97F2F`，helper 按玩家 GUID 和 float fraction 组装 Native 请求。
-- Scarlett handler `0x144BD54C0` 明确解出 float 参数 `+0x10`，将玩家 GUID 解析为实体，再取 component type 18 并调用 worker `0x145B7EF60`。该 worker 拒绝 NaN/超范围值，解析体力相关子对象后传入下一层更新 helper。Native TSV 将 `SET_PED_STAMINA_FULL_FRACTION` 标为 confirmed，签名 `Entity ped, float fraction`。gta6master 新增独立“无限体力”开关，以 500 ms 周期对当前角色请求 fraction `1.0`，玩家切换后立即对新 Ped 应用；关闭仅停止后续补充，不尝试回写体力值。原单次“恢复体力”按钮仍然保留。
+- Scarlett handler `0x144BD54C0` 明确解出 float 参数 `+0x10`，将玩家 GUID 解析为实体，再取 component type 18 并调用 worker `0x145B7EF60`。该 worker 拒绝 NaN/超范围值，解析体力相关子对象后传入下一层更新 helper。Native TSV 将 `SET_PED_STAMINA_FULL_FRACTION` 标为 confirmed，签名 `Entity ped, float fraction`。gta6master 的“无限体力”开关以 500 ms 周期对当前角色请求 fraction `1.0`，玩家切换后立即对新 Ped 应用；关闭仅停止后续补充，不尝试回写体力值。
 - **迁移状态：已实现，PC 调度周期与 Native hash 已由 IDA 数据和 Scarlett Native 表交叉确认；实际奔跑、游泳、攀爬时的消耗表现和角色切换效果仍需模拟器验证。**
 
-### PC 无限呼吸迁移与延长憋气移除
+### PC 无限呼吸
 
 - 本轮通过 PC IDA 的配置键 `pl.breath`、菜单注册函数 `0x180147F60`、更新 worker `0x180144F60` 和状态读取器 `0x180147CC0` 核对。PC 文案明确是“空气不会耗尽”，不修改最大憋气秒数；worker 读取 component type 26 的当前水下计时，在计时大于 0.25 秒且满足间隔时调用 Native `0x16CA1E254AE061BD`，参数为当前玩家 Ped 与 `100.0f`，随后必须重新读取计时并确认降至 `0.05` 秒以内。游戏原生最大憋气时间来自独立全局，仅用于确认玩家已经超过正常时限仍可持续潜水。连续三次 Native 请求未能降低计时会关闭本次功能并报告失败，跟踪状态不可读时等待而不写入。
-- `LongBreath` 曾把最大憋气时间设置为 `100000.0f`，但目标 ABI 的单位和范围未确认，现已从菜单和实现中删除。维修流程也不会调用未命名车辆标量 Native。为与 gta6-menu-base Lab 菜单对齐，车辆页单独复现其 `0x27AF2B2CB362AC7B(vehicle, float)` 加满/清空/周期补充回调；SDK 参数布局明确，但 Native 名称与实际燃油效果未确认，也没有读回。PC 的“无限呼吸”功能保留，启用后只在目标 component type 26 的水下计时超过 `0.25` 秒时调用 `0x16CA1E254AE061BD(false, 100.0f)`，每次请求立即从同一版目标 resolver 返回的 component `+0x5F14` 读回；读数降至 `0.05` 秒以内才报告确认，连续三次失败会自动停止。读取前校验实体 resolver 和 component resolver，后者需匹配 34-byte 版本签名。Scarlett IDA 反编译确认 handler ABI 为 `BOOL, float`，worker `0x144514AE0` 通过当前玩家的 component type 26 把 `+0x5F14` 计时写为零。**迁移状态：代码已迁入，PC 调用参数与目标 ABI/写入字段已由两侧 IDA 交叉确认；水下持续效果与角色切换仍需模拟器运行验证。**
+- Scarlett IDA 反编译确认 `0x16CA1E254AE061BD` 的 handler ABI 为 `BOOL, float`，worker `0x144514AE0` 通过当前玩家的 component type 26 把 `+0x5F14` 计时写为零。**迁移状态：未提供。**
 
 ### 任务目标与准星传送
 
@@ -326,7 +317,7 @@ PC IDA 当前字符串扫描得到 **407 个唯一前缀字符串**：`spawn` 42
 ### 恢复生命与 PC Heal 的差异
 
 - PC 菜单项配置键为 `pl.heal`，元数据地址 `0x18010C7B0` 的描述明确说明其要补满数值生命并清理 injury/knockout state。前一版把 `0x18010A130` 误记为该按钮回调；菜单索引在 `0x18010AD40` 表明它实际响应 `pl.stamina.now`。`pl.heal` 的菜单处理路径在 `0x18010C450` 中调用 CRT 原子交换 helper `0x180054AA0`，该 helper 将 `dword_1805791BC` 置 1；游戏 worker `0x180052450` 消费该请求。Heal 分支通过 `0x180051FE0` 取得两个关联对象，若当前生命低于最大生命则将生命对象 `+0x40` 更新为 `+0x38` 处的最大值，并在另一对象的 `+0xA8` 状态值处于 1–6 时清零。附近另一分支单独查 component type 68，因此不能仅凭同一 worker 就将 component type 68 归到 Heal 分支。IDA 中这段实现支持“数值生命与独立生命状态一起重置”的描述，但 `+0xA8` 的枚举语义仍未完全命名。`0x180106F50` 消费的则是另一处 `dword_1806A29C0` 请求，并调用 `qword_1803B9D98` 对应的 `SET_PED_STAMINA_FULL_FRACTION`；`0x1803B9D38` 对应的 `CLEAR_PED_TASKS_IMMEDIATELY` 被脱困 worker `0x180106C50` 使用，不能当作 Heal 的 injury 清理 Native。
-- 当前 gta6master 的“恢复生命”调用目标版 `SET_ENTITY_HEALTH`，把生命设到 `GET_PED_MAX_HEALTH` 并读取 `GET_ENTITY_HEALTH` 确认。当前代码没有清除 Scarlett 的 knockout/injury state，也没有宣称能恢复“生命值非零但角色仍不可行动”的情形。
+- 当前 gta6master 的“Restore all”对生命调用目标版 `SET_ENTITY_HEALTH`，把生命设到 `GET_PED_MAX_HEALTH` 并读取 `GET_ENTITY_HEALTH` 确认。当前代码没有清除 Scarlett 的 knockout/injury state，也没有宣称能恢复“生命值非零但角色仍不可行动”的情形。
 - 本轮在 Scarlett IDB 副本中进一步反编译 `0x141971180`。该 type-68 更新 helper 除生命相关 float 计算外，还按实体状态分支更新 component `+0x78` 的 byte 与 `+0x98` 的 float，并调用其他健康/状态 helper；没有读取或清零可与 PC Heal `+0xA8` 状态对象对应的字段。目标 Native `SET_ENTITY_HEALTH` 路径因此不只是对一个公开标量写值，但目前的反编译也不能把目标这些 component 字段解释为 PC 的 injury/knockout 枚举。**迁移状态不变：仅生命数值补满已迁入；独立状态清理没有安全可移植的字段或 Native 证据。**
 - 延伸追踪发现目标状态更新器 `0x142DB10B0` 将自己的上下文对象 `+0xA8` 作为 float 参与健康更新公式；`0x141971320` 检查的是实体相关记录的 flags，`0x141971360` 根据 health component 数值计算边界。这些调用没有提供 PC `+0xA8` 取值范围 1–6 的目标语义。另一个未命名 Native `0xDDEAD1843B42BA2C` 的 handler 实际把两个 32-bit key 交给多形状/几何更新 helper，不能据其附近位置解释成 Heal 状态 setter。它们都不足以支持增加目标状态写入。
 - **迁移状态：生命数值补满已迁入并读回；PC `pl.heal` 的独立状态清理尚未迁入。** 这是 PC DLL 自己的 component 写入路径，并非 Native。Scarlett Native `SET_ENTITY_HEALTH` handler `0x144BC75B0` 将浮点参数交给 `0x144BEED10`，后者通过实体记录的 component type 68 解析健康组件并调用 `0x141971180` 更新生命值，证明目标版数值生命路径存在；这条 setter 路径没有证明 PC Heal 状态对象 `+0xA8` 的目标等价字段或状态复位语义。不能将 PC 偏移直接用于模拟器版本。后续需继续追目标版 health-state 写入函数的记录身份、状态范围与恢复条件，再以目标版读回验证实现。
@@ -350,7 +341,7 @@ PC IDA 当前字符串扫描得到 **407 个唯一前缀字符串**：`spawn` 42
 ### 车速 Native
 
 - PC 速度表 `veh.speedo` 注册于 `0x18003CD90`。路由检查 `0x18003D8E0` 验证 `GET_VEHICLE_PED_IS_IN`、`GET_ENTITY_SPEED` 及实体速度 worker 的机器码形状，成功后记录速度相关 Native 已验证。单位选择 `veh.speedo.unit` 有 mph 与 km/h 两项；说明文案描述为游戏底部覆盖层并同时显示发动机健康。
-- 当前项目复用 `GET_ENTITY_SPEED`，在游戏脚本线程每 100 ms 读取当前车辆速度，并显示 mph 或 km/h。`vehicle_spawn::engine_condition` 对当前车辆每 500 ms 读取一次 component type 18，并在换车时立即刷新。PC `0x18003CDD0` 以同样的 20-byte 记录聚合 `+0` 与 `+4` 字段，计算 `round(current / maximum * 100)` 并将上限截为 100；引擎数据无效时写入 -1。PC 绘制函数 `0x18003D150` 仅在车辆速度表有效时显示 `Engine N%`，车辆速度按 `dword_18050598C` 转为 mph 或 km/h；自动驾驶有效时还显示剩余 waypoint 距离及对应单位。gta6master overlay 现使用相同的四舍五入、100% 上限和 500 ms 发动机读取节流，载具页另外保留 current/maximum 详情。载具页可启用菜单关闭后常驻的 speedometer overlay，沿用 ImGui/D3D11 renderer 将面板置于游戏窗口底部，不获取焦点并让鼠标命中穿透；Insert/F5 重新打开主菜单。覆盖层开关与 mph/km/h 单位保存在 `HKCU\Software\gta6master` 的 DWORD 值 `VehicleSpeedometerOverlay`、`VehicleSpeedUnit`。切换窗口尺寸时重建 swap-chain render target。**迁移状态：速度、发动机状态及游戏窗口底部 overlay 已接入。** 当前面板位置和配色适配 gta6master，未复刻 PC DLL 的原始样式；自动驾驶距离行依赖尚未迁移的 waypoint/task 状态，Victory 中的置顶/呈现效果仍待运行验证。
+- `vehicle_spawn::engine_condition` 对当前车辆每 500 ms 读取一次 component type 18，并在换车时立即刷新。PC `0x18003CDD0` 以同样的 20-byte 记录聚合 `+0` 与 `+4` 字段，计算 `round(current / maximum * 100)` 并将上限截为 100；引擎数据无效时写入 -1。PC 绘制函数 `0x18003D150` 仅在车辆速度表有效时显示 `Engine N%`，车辆速度按 `dword_18050598C` 转为 mph 或 km/h；自动驾驶有效时还显示剩余 waypoint 距离及对应单位。gta6master 载具页只显示 current/maximum 和百分比。**迁移状态：发动机状态已接入，速度表未提供。**
 - 目标 Scarlett handler `0x143C0A900` 将 `GET_ENTITY_SPEED` worker `0x142084A20` 的 scalar result 以 `vmovss` 写入 Native return slot；worker 读取 entity velocity vector 并计算长度，因而目标 ABI 为 float，补足 handler TSV 中的 `Any` 返回标注。相邻 `GET_ENTITY_SPEED_VECTOR` handler 输出 16-byte Vector3；其 true 分支会把向量投影到目标 motion record `+0x40/+0x50/+0x60` 三个基向量上，表明它执行 basis-relative 变换，但具体轴方向仍需实机验证。
 
 ### 自动维修周期
@@ -362,7 +353,7 @@ PC IDA 当前字符串扫描得到 **407 个唯一前缀字符串**：`spawn` 42
 
 - 目标 Native handler `0x144A92FE0` 对 `0xF8A2AA2669087595` 解包一个 16-byte Vehicle 和一个 32-bit enum，并调用 `0x140FC4FD0(vehicle, enum)`。该 worker 经 `0x140D35050` 验证 Vehicle GUID（vtable query key `0xF820AAA9`），从解析对象 `+0x9C` 取 handle，再经 `0x1400F7490(handle)` 解析 lock record 并进入 `0x140FC5030`。后者直接读取/写入该 lock record `+3916`，即 `+0xF4C`。查询路径 `0x140FC5EE0` 通过 `0x144EB3780` 使用同一 `+0x77` selector 解析 lock record，`0x143703B20` 在 lock state `1` 时得到 true 并据此判断车辆可交互；PC `0x1801317E0` 也只在原始状态不等于 1 时提交 setter，再要求读回为 1。两侧证据支持 state 1 是 PC 功能所需的解锁状态。
 - `0x144A93EA0` 的 hash `0xE0EF4FFB6A7C23C7` 将 `{Vehicle, bool}` 交给 `0x145E8B530`；该 worker 经 `0x1450572A0(handle)` 解析 component type 18，读取 `component+0x10`，按 bool 设置/清除 bit 13，再调用组件的 dirty/update 函数。`0x144A93F00` 的 hash `0xEF7185CF3B34C7C6` 同样处理 bit 12。该 type-18 accessor 使用的 index/count/page 根表和 `vehicle_spawn::component_by_type` 相同，因而支持项目现有 type-18 读取路径。`0x140FC5030` 在特定 lock enum 分支也通过组件 type 18 设置 bit 13。
-- 目前已撤回 `resolve_entity(vehicle)+0xF4C` 读取，因为 Native 使用专用 pool accessor 解析出的 lock record，并没有证据证明它等同于通用 entity pointer。目标 Native ABI 与 type18 bit effects 已从 Scarlett IDA 静态确认，但 lock-record 与通用组件表 index 的映射仍缺证据。当前代码已改用 Native setter 自身的 accessor，并以代码字节签名确认目标版本；解锁实现不依赖 component type 119 的映射。模拟器中的锁状态和 hotwire 读回仍需验证。
+- lock record 由 Native 的专用 pool accessor 解析，没有证据证明它等同于通用 entity pointer 的 `+0xF4C`。目标 Native ABI 与 type18 bit effects 已从 Scarlett IDA 静态确认，但 lock-record 与通用组件表 index 的映射仍缺证据。**迁移状态：未提供。**
 
 ### 世界重力与超级跳
 
@@ -437,13 +428,13 @@ PC IDA 当前字符串扫描得到 **407 个唯一前缀字符串**：`spawn` 42
 
 ### 载具座位操作范围
 
-- PC `0x18012E550` 是载具生成后的上车路径：验证玩家未倒地、目标车仍有效且驾驶座空闲，再提交驾驶座 `-1` 的 `SET_PED_INTO_VEHICLE`，之后检查游戏是否完成上车。配置项对应生成流程的 `spawn.veh.inside`。本项目已迁入为生成后可选上车，基于唯一新车识别并回读当前载具。
+- PC `0x18012E550` 是载具生成后的上车路径：验证玩家未倒地、目标车仍有效且驾驶座空闲，再提交驾驶座 `-1` 的 `SET_PED_INTO_VEHICLE`，之后检查游戏是否完成上车。配置项对应生成流程的 `spawn.veh.inside`。**迁移状态：未使用。** 菜单的生成流程由游戏自身让玩家入座。
 - 对 PC 配置区的 `seat` / `veh.seat` 检索没有发现独立的当前载具换座配置项。现有证据只支持“生成后进入驾驶位”，不支持增加任意乘客位切换菜单。
 
 ### 载具扶正
 
 - PC `veh.flip` 先读取当前方向，拒绝不可读方向及已基本直立的车辆，再调用 `SET_ENTITY_ROTATION`，设置旋转顺序 2，最后一个布尔参数为 false，并再次检查方向数据是否可读。
-- 当前目标版 setter handler `0x143C14D00` 确认参数布局为 Entity、16-byte Vector3、32-bit rotation order、bool；getter `0x143C0A7B0` 返回 16-byte Vector3。gta6master 的扶正路径现将 setter 的 bool 改为 false，并在设置后读回，检查 x/y 轴在 1° 内接近零且 heading 在 1° 内保持。1° 是本实现采用的读回容差。失败时显示未确认状态并记录读回值。
+- 当前目标版 setter handler `0x143C14D00` 确认参数布局为 Entity、16-byte Vector3、32-bit rotation order、bool；getter `0x143C0A7B0` 返回 16-byte Vector3。gta6master 的扶正不使用这两个 Native，而是调用 `SET_VEHICLE_ON_GROUND_PROPERLY`。
 - **迁移状态：代码已更新，目标 Native ABI 静态确认；方向单位、1° 容差的适用性与模拟器实际效果仍待运行验证。** 目标版 getter 在 Native 表中 confidence 为 likely，运行时 readback 是当前确认关口。
 
 ### 武器 Full Auto
@@ -466,7 +457,7 @@ PC IDA 当前字符串扫描得到 **407 个唯一前缀字符串**：`spawn` 42
 ### 获取武器时的弹药数量
 
 - PC 武器菜单注册 `spawn.wpn.give`、`spawn.wpn.pick`、`spawn.wpn.type` 和 `spawn.wpn.ammo`。界面读取可配置数量，并在获取预览中显示武器名与弹药数；投掷类武器预览上限为 99，其他武器上限为 999。此功能控制获取时的数量，与单独 `wep.refill` 当前武器补弹不同。
-- Scarlett 的目标请求解析器 `0x14192DA80` 按数量模式计算最终发放量并写入库存请求 `+0x74`。单件武器路径把该数量传给 `0x142EE4C60` 库存事务。gta6master 的 `WeaponInventoryRequest` 已预留请求 `+0x74`，此前提交时固定为零。本轮增加弹药数量控件，普通武器范围 1–999，Explosives 分类范围 1–99，并将值写入库存请求。
+- Scarlett 的目标请求解析器 `0x14192DA80` 按数量模式计算最终发放量并写入库存请求 `+0x74`。单件武器路径把该数量传给 `0x142EE4C60` 库存事务。gta6master 固定提交 999 发，Explosives 分类为 99 发。
 - **迁移状态：数量请求已接入，目标事务字段与模式计算有 Scarlett IDA 证据；逐武器库存增量仍需模拟器读回。** 爆炸物分类的 99 上限依据 PC 投掷物预览与当前 catalog 分类设置，游戏是否对每个条目施加相同上限尚未验证。这里的请求结构 `+0x74` 是库存事务数量字段，与上节 PC weapon data record 的 `+0x74` 完全不同。
 
 ### 无限弹药与无需换弹
@@ -474,7 +465,7 @@ PC IDA 当前字符串扫描得到 **407 个唯一前缀字符串**：`spawn` 42
 - PC 武器卡分别注册 `wep.ammo`、`wep.noreload` 和一次性 `wep.refill`。主菜单配置字符串还把 `cheat.ammo.inf` 描述为“弹药不耗尽”，把 `cheat.ammo.noreload` 描述为“弹药不耗尽且无需换弹”；不能将两种持续开关合并成一个等价行为。
 - gta6master 目前暴露单个“无限弹匣”开关，调用 Scarlett handler VA `0x144A90C30` / hash `0x494358BE0455E1F9`。目标 handler 转入 worker RVA `0x04AA0800`（VA `0x144AA0800`），该 worker 解析当前 Ped 的 inventory component `+0x44E` bit 0 和当前 weapon component `+0x15D4` bit 11，并根据 toggle 一起更新。项目关闭时分别保存并恢复原位，因此实现保留了游戏启动前这两个标志可能不同的情况。
 - 目标 Native 名称和公开参数语义仍是 unnamed；静态代码可以确认两个目标标志随同一次 `{Ped, BOOL}` 请求被写入，但无法证明它们分别实现 PC `wep.ammo` 与 `wep.noreload` 中的哪一种行为，也没有单独只控制其中一位的已验证 setter。**迁移状态：单一“无限弹药/弹匣”操作已接入并按目标标志恢复；PC 两个独立选项尚未分别迁入，也没有在本机模拟器验证是否仍需换弹。** 不新增第二个视觉开关去重复调用同一 Native 冒充独立功能。
-- PC `wep.refill` 是当前武器的一次性补弹，项目已有单次补弹按钮。目标 refill handler `0x144A8CA20` 接收 Ped GUID 并返回 bool；该返回是请求结果，用户界面记录成功/失败，实际弹药数尚无独立 getter 读回。
+- PC `wep.refill` 是当前武器的一次性补弹。目标 refill handler `0x144A8CA20` 接收 Ped GUID 并返回 bool。**迁移状态：未提供。**
 
 ### 无限消耗品
 
@@ -576,8 +567,8 @@ PC IDA 当前字符串扫描得到 **407 个唯一前缀字符串**：`spawn` 42
 
 ### 保持时刻与冻结时钟的迁移边界
 
-- PC `wld.time` 在 `0x1801534A0` 说明为“保持所选小时，关闭后从该时刻继续”。`0x1801A0B50` 调用 PC Native hash `0x1772F4E2FE7B8AF5`，按小时、分钟、秒零和 fire-event bool 的顺序设置，然后读取 PC clock record 核验结果。Scarlett 的对应 setter 是不同 hash `SET_CLOCK_TIME(0x04D21127C5AD3A60)`，本项目按目标版 ABI 调用它并用 `GET_CLOCK_HOURS` / `GET_CLOCK_MINUTES` 读回；目标 handler 将三个 getter 的 worker EAX 结果 sign-extend 后写入 Native return slot，补足 TSV 的 Any return 标注。固定时刻周期检查只在读回时间偏离目标后写入。
-- PC `wld.freezetime` 是另一项开关，worker `0x1801A6E90` 经解析出的内部 clock-stop 状态字节读写，保存旧字节并在关闭时恢复。其说明还要求睡眠/等待时允许时间推进，之后重新冻结。Scarlett 目标版的 `PAUSE_CLOCK(0x6D40C881B2E5A6F3)` setter 与 `_IS_CLOCK_PAUSED(0xE140157F368C1995)` query 的 ABI/状态读回已有 PE 汇编证据；setter 更新全局 pause byte 与 clock object bit `0x02`。gta6master 世界页现新增独立“暂停游戏时钟”操作：保存原 paused bool、调用 setter 并立即 query 确认，关闭/卸载时仅在时钟仍 paused 时恢复先前状态。**迁移状态：目标原生时钟暂停核心已接入；PC 的睡眠/等待阶段放行并重新冻结仍未迁入。** 目标阶段检测链尚未确认，不能假定持续暂停等价于 PC sleep-aware freeze。当前迁入的 `wld.time` 固定时刻功能与暂停开关保持独立。
+- PC `wld.time` 在 `0x1801534A0` 说明为“保持所选小时，关闭后从该时刻继续”。`0x1801A0B50` 调用 PC Native hash `0x1772F4E2FE7B8AF5`，按小时、分钟、秒零和 fire-event bool 的顺序设置，然后读取 PC clock record 核验结果。Scarlett 的对应 setter 是不同 hash `SET_CLOCK_TIME(0x04D21127C5AD3A60)`，本项目按目标版 ABI 调用它设置时间；目标 handler 将三个 getter 的 worker EAX 结果 sign-extend 后写入 Native return slot，补足 TSV 的 Any return 标注。持续保持时刻未提供。
+- PC `wld.freezetime` 是另一项开关，worker `0x1801A6E90` 经解析出的内部 clock-stop 状态字节读写，保存旧字节并在关闭时恢复。其说明还要求睡眠/等待时允许时间推进，之后重新冻结。Scarlett 目标版的 `PAUSE_CLOCK(0x6D40C881B2E5A6F3)` setter 与 `_IS_CLOCK_PAUSED(0xE140157F368C1995)` query 的 ABI/状态读回已有 PE 汇编证据；setter 更新全局 pause byte 与 clock object bit `0x02`。gta6master 世界页提供“Pause time of day”：保存原 paused bool、调用 setter 并立即 query 确认，关闭/卸载时仅在时钟仍 paused 时恢复先前状态。**迁移状态：目标原生时钟暂停核心已接入；PC 的睡眠/等待阶段放行并重新冻结仍未迁入。** 目标阶段检测链尚未确认，不能假定持续暂停等价于 PC sleep-aware freeze。
 
 ### 警察状态与不报告犯罪
 
@@ -605,7 +596,7 @@ PC IDA 当前字符串扫描得到 **407 个唯一前缀字符串**：`spawn` 42
 ### 与参考 trainer 的玩家/载具调用对齐
 
 - 玩家无敌使用 ScriptHook VI trainer 的 `SET_ENTITY_INVINCIBLE(ped, enabled)` 单一调用。参考 trainer 没有配对调用 `SET_PLAYER_INVINCIBLE`，因此该额外调用已从启用、周期重应用和清理路径移除。
-- 恢复生命使用 trainer 源码中的 `GET_ENTITY_MAX_HEALTH(ped, false)`，再调用 `SET_ENTITY_HEALTH` 并保留当前项目的读回确认。
+- 恢复生命（Restore all 的一部分）使用 trainer 源码中的 `GET_ENTITY_MAX_HEALTH(ped, false)`，再调用 `SET_ENTITY_HEALTH` 并保留当前项目的读回确认。
 - 载具无敌按 trainer `veh.god` 回调组合调用 `SET_ENTITY_INVINCIBLE`、`SET_VEHICLE_STRONG`、`SET_VEHICLE_TYRES_CAN_BURST` 和 `SET_VEHICLE_CAN_BE_VISIBLY_DAMAGED`。重应用按其 interval 机制限频，关闭时采用参考源码明确写出的默认参数。
 - 玩家关闭重力使用 `SET_PED_GRAVITY(ped, !enabled)`；车辆关闭重力使用 `SET_VEHICLE_GRAVITY(vehicle, !enabled)`。
 
@@ -613,12 +604,8 @@ PC IDA 当前字符串扫描得到 **407 个唯一前缀字符串**：`spawn` 42
 
 - 2026-12-04 接入 Scarlett `PAUSE_CLOCK`/`_IS_CLOCK_PAUSED` 时钟暂停开关并更新世界页说明。Native readback 与卸载恢复路径均先检查目标 handler 可用。Windows x64 Release 全量构建成功，CTest 2/2 通过，安装检查确认中英文 README 与双侧迁移分析入包。隔离 DLL 与标准 Release DLL SHA-256 均为 `6582B571D5CF7F9B0F76E69949BEAF55B305401AFE0EE52F1E22C9C1421CE644`；覆盖前备份 `build/bin/Release/gta6master.before-clock-pause-handler-check.dll` SHA-256 为 `EC239B14281B9E1E08D4D5495386D46CF2E94AC9641077B553ED422ABF9700C0`。没有运行中的 Victory/GTA6 目标，Native 暂停效果、任务冲突和卸载恢复尚未实机验证。
 - 2026-12-04 将 PC `wld.speed` 的目标倍率重应用、tick 间隔和失败停用迁入 `world_features::tick`。Windows x64 Release 全量构建成功，CTest 2/2 通过，安装检查确认本文进入包内 `analysis/`。隔离 DLL 与标准 Release DLL SHA-256 均为 `ECB0EDB3176CB50E2C9FA87ECBA8514A9FBB25513623A0A50930A96B1EBD02D9`；覆盖前 DLL 备份 `build/bin/Release/gta6master.before-time-scale-tick-backoff.dll` 的 SHA-256 为 `E8BCE725AD2877A003F75A686AE0AC596CC73FCD741D0C9DEC334759B9CC5AB0`。当前没有 Victory/GTA6 目标，游戏任务/过场期间 Native 的实际覆盖频率尚未实机验证。
-- 2026-12-04 将速度表 overlay 开关与 mph/km/h 单位选择保存至 `HKCU\Software\gta6master` 的 DWORD 项。Release 全量构建成功，CTest 2/2 通过，安装检查确认中英文说明和迁移文档入包。隔离 DLL 与标准 Release DLL SHA-256 均为 `18600790B452E21464EBEF559EFFF46508A64D54019C14F5EC6D570519393EAE`；覆盖前备份为 `build/bin/Release/gta6master.before-speedometer-preferences.dll`，SHA-256 为 `19EFC91F7A023653E73691CBE7BCFC0E71B265E3BC66D3ECC9635DC807D87FBB`。现有 CTest 不会操作注册表中的新偏好值，实际重启持久化尚未通过 UI 运行验证。
-- 2026-12-04 按 PC `0x18003CDD0` 的发动机百分比有效性、500 ms 读取节流、四舍五入和 100% 上限调整 Scarlett speedometer overlay。Release 全量构建成功，CTest 2/2 通过，安装检查确认分析文档入包。隔离 DLL 与标准 Release DLL SHA-256 均为 `19EFC91F7A023653E73691CBE7BCFC0E71B265E3BC66D3ECC9635DC807D87FBB`；覆盖前 DLL 备份为 `build/bin/Release/gta6master.before-speedometer-pc-parity.dll`，SHA-256 为 `EB98ABE7D2FDE04583AD33A2A724C2FDF629713C0C54C5CEEF78E300AF7CF324`。
 - 2026-12-04 通过当前 PC IDA MCP health 确认 PC IDB 为 `GTA6.dll` SHA-256 `DB6A720E7AF16E69B5E9CF4390B256C16336E14F1DC53D221784AAF9D572402E`，ImageBase `0x180000000`。`xrefs_to` 将 engine percent global `0x1803B0E20` 指向 PC speedometer calculator `0x18003CDD0` 和绘制函数 `0x18003D150`；反编译确认 500 ms engine refresh、有效性 sentinel -1、`round(current/max*100)` 和上限 100。绘制路径还在自动驾驶有效时输出剩余 waypoint 距离。已据此把 overlay 计算调整到相同百分比口径。
-- 2026-12-04 增加可选常驻车速/发动机状态 overlay，并更新中英文说明。Windows x64 Release 全量构建成功，CTest 2/2 通过，安装检查确认迁移文档入包。隔离 DLL 与标准 Release DLL SHA-256 均为 `EB98ABE7D2FDE04583AD33A2A724C2FDF629713C0C54C5CEEF78E300AF7CF324`；覆盖前备份为 `build/bin/Release/gta6master.before-speedometer-overlay.dll`，其 SHA-256 为 `A2E30EBCD5D8CF135856C3436C3A4CA28228D0BD398465E20E2E9215A04B46C4`。
 - 2026-12-04 依据 PC 与 Scarlett type-18 不同字段顺序补充代码注释和对照记录。Release 全量构建成功，CTest 2/2 通过，安装检查包含更新后的两份分析文档。DLL SHA-256 为 `A2E30EBCD5D8CF135856C3436C3A4CA28228D0BD398465E20E2E9215A04B46C4`，已同步至标准 Release 路径；覆盖前 DLL 备份为 `build/bin/Release/gta6master.before-engine-layout-crosscheck.dll`。
-- 2026-12-04 在 PC speedometer 对照项中接入 type-18 发动机状态只读显示。隔离 Release 全量构建成功，`ctest --test-dir build/current-goal-verify -C Release --output-on-failure` 两项测试通过。
 - 2026-12-04 使用 `build/current-goal-verify` 完成 Release 全量构建，`ctest --test-dir build/current-goal-verify -C Release --output-on-failure` 两项测试通过。
 - 构建 DLL 已同步到 `build/bin/Release/gta6master.dll`。SHA-256 为 `3E637B563E96C889D98B7242B4BB8BFBCD12774DB8C93612D73025D4A33B3682`，覆盖前版本保存在 `build/bin/Release/gta6master.before-visibility-fix.dll`。
 - 当前无 Victory/GTA6 运行实例，本轮没有隐身功能的游戏内读回/画面验证。
@@ -629,7 +616,7 @@ PC IDA 当前字符串扫描得到 **407 个唯一前缀字符串**：`spawn` 42
 该轮文档同步后重新执行 Windows x64 Release `ALL_BUILD`，GUI loader、CLI loader、注入 DLL 与 test host 全部成功；在测试子进程清空无效 `LIB` 后，CTest 的 `load_menu_and_unload`、`gui_loader_attach_and_detach` 通过 2/2。安装检查确认本分析文档进入隔离安装目录，源文档与安装副本 SHA-256 一致。隔离 DLL SHA-256 为 `AEA43669B9B16670318B4D71AD6AB4AE0CFFF521FF03F5C5FE09141374A0FB34`。本轮未修改 C++，无 Victory/GTA6 运行目标；当前 DLL 验证覆盖 loader attach/detach，不覆盖游戏内 Native 效果。
 
 
-2026-12-04 从 PC IDA MCP 配置清单与 xref 追踪补出车辆一次性推进 `veh.boost`：PC worker `0x18015E6F0` 读取实体前向基向量及世界速度，增加 12 m/s、合成向量上限 90 m/s，并以 300 ms 限频；验证输入方向有限后才调用 `SET_ENTITY_VELOCITY(0x91692E90E3664484)`。对映像哈希匹配的 Scarlett PE 按 exception directory 精确划分函数并用 Capstone 复核：`GET_ENTITY_FORWARD_VECTOR` handler `0x143C09E60` 将 16-byte Entity 交给 `0x145DAB210`，worker 从实体对象 `+0x50` 返回 16-byte vector；`GET_ENTITY_SPEED_VECTOR` handler `0x143C0A880` 解码 Entity/bool 并返回 Vector3；`SET_ENTITY_VELOCITY` handler `0x143C14F10` 解码 Entity/Vector3 并调用实体速度更新 helper。gta6master 已加入独立按钮、输入向量有限值和近似单位长度检查、12 m/s 前向增量、90 m/s 合成上限、300 ms 限频及请求日志。前向 Native 的名称在目标表仍为 guess，方向轴、单位与 Victory 中的物理效果仍待运行验证。Windows x64 Release `ALL_BUILD` 成功，CTest 2/2 通过，隔离 DLL SHA-256 为 `F18CF7E848BA5945B25D2AB3B1DE632ABA370B49724CE2401CAD9D3B6C10D0FC`。无 Victory/GTA6 目标进程；没有以 loader 冒烟测试代替游戏内效果验证。
+2026-12-04 从 PC IDA MCP 配置清单与 xref 追踪补出车辆一次性推进 `veh.boost`：PC worker `0x18015E6F0` 读取实体前向基向量及世界速度，增加 12 m/s、合成向量上限 90 m/s，并以 300 ms 限频；验证输入方向有限后才调用 `SET_ENTITY_VELOCITY(0x91692E90E3664484)`。对映像哈希匹配的 Scarlett PE 按 exception directory 精确划分函数并用 Capstone 复核：`GET_ENTITY_FORWARD_VECTOR` handler `0x143C09E60` 将 16-byte Entity 交给 `0x145DAB210`，worker 从实体对象 `+0x50` 返回 16-byte vector；`GET_ENTITY_SPEED_VECTOR` handler `0x143C0A880` 解码 Entity/bool 并返回 Vector3；`SET_ENTITY_VELOCITY` handler `0x143C14F10` 解码 Entity/Vector3 并调用实体速度更新 helper。前向 Native 的名称在目标表仍为 guess。**迁移状态：未提供。**
 
 ### HeatFx、商店报警静默与游戏收入倍率
 
