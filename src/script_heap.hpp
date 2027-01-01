@@ -22,6 +22,7 @@ inline constexpr std::uintptr_t kFieldBase = 8;  // VM field +N is at object + 8
 struct Type {
     std::uint64_t type_hash{};
     std::uint32_t program_hash{};
+    std::uintptr_t program{};  // when set, only types this Program owns
 };
 
 struct Found {

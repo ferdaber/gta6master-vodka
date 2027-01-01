@@ -72,6 +72,7 @@ bool record_matches(std::uintptr_t record, const Type& type, ReadableRanges& ran
     std::uint32_t program_hash{};
     return ranges.read(record + kTypeRecordHash, hash) && hash == type.type_hash &&
         ranges.read(record + kTypeRecordProgram, program) && program >= 0x10000 &&
+        (!type.program || program == type.program) &&
         ranges.read(program + kProgramHash, program_hash) && program_hash == type.program_hash;
 }
 

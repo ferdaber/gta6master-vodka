@@ -14,6 +14,7 @@
 #include "ride_skip.hpp"
 #include "mission_save.hpp"
 #include "scooter_bros.hpp"
+#include "scooter_delivery.hpp"
 #include "tool_unlocks.hpp"
 #include "pns_unlocks.hpp"
 #include "loadout_anywhere_runtime.hpp"
@@ -353,6 +354,7 @@ enum class Option {
     CheatFilter07, CheatFilter08, CheatFilter09, CheatFilter10, CheatFilter11, CheatFilter12, CheatFilter13,
     CheatFilter14, CheatFilter15,
     CheatAttackForce, CheatVehicleForce, CheatExplodingBalls, CheatExplodingBottles, AutoSkipJourney, ScooterBrosCredits,
+    BetterScooterDelivery,
     LoadoutAnywhere, LoadoutOutfits,
     LockLuciaProfile, LockJasonProfile, LockRelationship,
     SaveDuringMissions,
@@ -561,6 +563,9 @@ constexpr OptionSpec option_specs[]{
     {Option::ScooterBrosCredits, "scooter_bros_credits", Text::ScooterBrosCredits,
         [] { return scooter_bros::available(); }, [] { return scooter_bros::enabled(); },
         [](bool value) { return scooter_bros::set_enabled(value); }},
+    {Option::BetterScooterDelivery, "better_scooter_delivery", Text::BetterScooterDelivery,
+        [] { return scooter_delivery::available(); }, [] { return scooter_delivery::enabled(); },
+        [](bool value) { return scooter_delivery::set_enabled(value); }},
     // Patches gamemodes bytecode in memory (src/loadout_anywhere.hpp).
     {Option::LoadoutAnywhere, "loadout_anywhere", Text::LoadoutAnywhere,
         [] { return loadout_anywhere::available(); },
@@ -3001,7 +3006,8 @@ private:
     void draw_progress_cash() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         section(text(Text::PlayerEconomySection));
-        option_grid({cell(Option::ScooterBrosCredits)});
+        option_grid({cell(Option::ScooterBrosCredits),
+            cell(Option::BetterScooterDelivery, Text::BetterScooterDeliveryHint)});
         help(text(Text::ScooterBrosCreditsHelp));
         group_gap();
         ImGui::InputScalar(text(Text::CashAmount), ImGuiDataType_S64, &cash_amount_);
