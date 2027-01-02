@@ -13,6 +13,7 @@
 #include <string_view>
 #include <vector>
 
+void menu_search_item_add(ImGuiContext* context, ImGuiID id, const ImRect& rect, const ImGuiLastItemData* item);
 void menu_search_item_info(ImGuiContext* context, ImGuiID id, const char* label, ImGuiItemStatusFlags flags);
 
 namespace ui_preview {
@@ -105,7 +106,8 @@ inline void record_combo(const char* label, const char* preview) {
 
 } // namespace ui_preview
 
-void ImGuiTestEngineHook_ItemAdd(ImGuiContext* context, ImGuiID id, const ImRect&, const ImGuiLastItemData* data) {
+void ImGuiTestEngineHook_ItemAdd(ImGuiContext* context, ImGuiID id, const ImRect& rect, const ImGuiLastItemData* data) {
+    menu_search_item_add(context, id, rect, data);
     if (!data || data != &context->LastItemData) return;
     // Child windows report themselves as items; they are containers, not controls.
     for (const auto* window : context->Windows)

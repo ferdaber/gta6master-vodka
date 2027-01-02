@@ -10,6 +10,7 @@
 #include "../../src/i18n.hpp"
 #include "../../src/lua_scripts.hpp"
 #include "../../src/menu_search.hpp"
+#include "../../src/pad_filter.hpp"
 #include "../../src/player_progress.hpp"
 #include "../../src/saved_locations.hpp"
 #include "checks.hpp"
@@ -24,9 +25,11 @@
 #include <wrl/client.h>
 
 #include <filesystem>
+#include <map>
 #include <fstream>
 #include <optional>
 #include <set>
+#include <span>
 #include <sstream>
 
 namespace ui_preview {
@@ -36,6 +39,11 @@ struct Screen {
     ImVec2 size;
 };
 inline Screen screen;
+
+// The controller the menu reads, and a clock that moves one frame at a time.
+inline XINPUT_GAMEPAD pad{};
+inline double clock_ms{1000.0};
+inline HWND menu_window{};
 
 // In place of ImGui_ImplWin32_NewFrame: no real mouse, keyboard, clock or window size.
 void new_frame() {
@@ -61,6 +69,14 @@ HRESULT create_device(IDXGIAdapter* adapter, D3D_DRIVER_TYPE, HMODULE module, UI
 }
 
 } // namespace ui_preview
+
+namespace shim_pad_filter {
+using namespace ::pad_filter;
+inline bool latest(XINPUT_GAMEPAD& pad) noexcept {
+    pad = ui_preview::pad;
+    return true;
+}
+} // namespace shim_pad_filter
 
 namespace shim_menu_search {
 using namespace ::menu_search;
@@ -97,6 +113,10 @@ inline void set_section(std::string_view label) {
 #define world_features shim_world_features
 #define gta6master_log shim_gta6master_log
 #define menu_search shim_menu_search
+#define pad_filter shim_pad_filter
+#define GetForegroundWindow() ui_preview::menu_window
+#define GetTickCount64() static_cast<ULONGLONG>(ui_preview::clock_ms)
+#define LoadLibraryW(name) static_cast<HMODULE>(nullptr) // No real controller through XInput.
 // Function-like, so names such as i18n::Text are left alone.
 #define Text(...) preview_Text(__VA_ARGS__)
 #define TextDisabled(...) preview_TextDisabled(__VA_ARGS__)
@@ -117,6 +137,10 @@ inline void set_section(std::string_view label) {
 #include "../../src/app.cpp"
 
 #undef GetCurrentProcessId
+#undef GetForegroundWindow
+#undef GetTickCount64
+#undef LoadLibraryW
+#undef pad_filter
 #undef menu_search
 #undef vehicle_spawn
 #undef Text
@@ -144,6 +168,8 @@ struct Options {
     std::vector<bool> states{true}; // True: the game is ready.
     std::vector<std::string> clicks;
     std::string search{"vehicle"};
+    bool pad_test{}; // Check where the controller goes in the real menu.
+    std::string pad; // Buttons to press, comma separated: prints where each one leaves the focus.
     bool check{};  // Layout checks over every scale, no images.
     bool accept{}; // With --check: rewrite the known-issues file.
 };
@@ -448,6 +474,133 @@ struct MenuPreview {
         save_slices(shot, ".before-after", both);
     }
 
+    static std::string focused() {
+        const auto& g = *ImGui::GetCurrentContext();
+        if (!g.NavId || !g.NavWindow) return "(nothing)";
+        std::string name = "(not drawn)";
+        for (const auto& item : ui_preview::recorder.items)
+            if (item.id == g.NavId)
+                name = item.kind == ui_preview::Kind::Pane ? "pane" : item.section + " / " + item.label;
+        const std::string window(g.NavWindow->Name);
+        return name + (g.NavCursorVisible ? "" : " (cursor hidden)") + "  [" + window.substr(0, 60) + " scroll " +
+            std::to_string(static_cast<int>(g.NavWindow->Scroll.y)) + "]";
+    }
+
+    bool closed{};
+    void pad_frame() {
+        ui_preview::clock_ms += 1000.0 / 60.0;
+        closed |= menu->handle_pad(menu->controller_.poll(ui_preview::clock_ms, true), true);
+        menu->draw();
+    }
+
+    // "down", "a", "rb" and so on; "down*5" five times, "down@1000" held for a second.
+    void press(const std::string& step) {
+        static const std::map<std::string, WORD> buttons{{"up", XINPUT_GAMEPAD_DPAD_UP}, {"down", XINPUT_GAMEPAD_DPAD_DOWN},
+            {"left", XINPUT_GAMEPAD_DPAD_LEFT}, {"right", XINPUT_GAMEPAD_DPAD_RIGHT}, {"a", XINPUT_GAMEPAD_A},
+            {"b", XINPUT_GAMEPAD_B}, {"x", XINPUT_GAMEPAD_X}, {"y", XINPUT_GAMEPAD_Y},
+            {"lb", XINPUT_GAMEPAD_LEFT_SHOULDER}, {"rb", XINPUT_GAMEPAD_RIGHT_SHOULDER}};
+        const auto name = step.substr(0, step.find_first_of("*@"));
+        const auto number = [&](char mark, int fallback) {
+            const auto at = step.find(mark);
+            return at == std::string::npos ? fallback : std::atoi(step.c_str() + at + 1);
+        };
+        for (int i = 0; i < number('*', 1); ++i) {
+            if (const auto found = buttons.find(name); found != buttons.end()) ui_preview::pad.wButtons = found->second;
+            else if (name == "stickdown") ui_preview::pad.sThumbLY = -32767;
+            for (double until = ui_preview::clock_ms + number('@', 50); ui_preview::clock_ms < until;) pad_frame();
+            ui_preview::pad = {};
+            for (int n = 0; n < 20; ++n) pad_frame();
+        }
+    }
+
+    void start_pad() {
+        ui_preview::menu_window = menu->window_;
+        ui_preview::screen.size = ImVec2(static_cast<float>(menu->width_), static_cast<float>(menu->height_));
+        ImGui::GetIO().AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+        menu->controller_shortcut_ = true;
+        menu->set_gamepad_navigation(true);
+        for (int i = 0; i < 5; ++i) pad_frame();
+    }
+
+    // Each step, and a part of what it must leave focused. "closes": B closes the menu.
+    int pad_test() {
+        struct Step {
+            const char* press;
+            const char* expect;
+        };
+        constexpr Step steps[]{
+            {"down", "Favorite vehicles"}, // Opened with a key: the first step enters the page.
+            {"down*2", "stamina"},
+            {"up@1500", "Favorite vehicles"}, // Holding a direction stops at the edge,
+            {"up", "##global_search"},        // and a new push crosses it.
+            {"down", "Favorite vehicles"}, {"left", "Favorites###"}, {"down", "Player###"},
+            {"right", "Restore all"},     // From the sidebar into the page it opened.
+            {"down*4", "Health recharge"}, {"right", "Health recharge"}, {"left", "Health recharge"}, // A slider.
+            {"rb", "Repair"}, {"lb", "Health recharge"}, // Another page and back to the same place.
+            {"stickdown", "Stamina drain"},
+            {"rb", "Repair"}, {"down*11", "All categories"}, {"right", "'80 Declasse Impaler"},
+            {"left", "All categories"}, {"down@6000", "Spawn###spawn_vehicle"},
+            {"rb*2", "$250,000"}, {"left", "In-Game Cheats"}, {"up@3000", "Favorites###"}, {"up", "##global_search"},
+            {"a", "##global_search"}, {"down*2", "god mode"}, {"a", "God mode"}, // A recent search, then its result.
+            {"b", "$250,000"}, {"b", "closes"},
+            {"lb*7", "Reload trainer"}, {"down@5000", "Menu opacity"}, {"left*3", "Menu opacity"}, {"rb", "MenuPages###10"},
+        };
+        start_pad();
+        int failures = 0;
+        const auto walk_steps = [&](std::span<const Step> list) {
+            for (const auto& step : list) {
+                closed = false;
+                press(step.press);
+                const auto now = closed ? std::string("closes") : focused();
+                if (now.find(step.expect) != std::string::npos) continue;
+                ++failures;
+                std::printf("FAILED: %s led to %s, not %s\n", step.press, now.c_str(), step.expect);
+            }
+        };
+        walk_steps(steps);
+        // The page changed right after the slider was adjusted: its value must still be saved.
+        DWORD saved{}, size = sizeof(saved);
+        RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", L"MenuOpacity", RRF_RT_REG_DWORD, nullptr, &saved, &size);
+        if (menu->menu_opacity_ == 100 || saved != static_cast<DWORD>(menu->menu_opacity_)) {
+            ++failures;
+            std::printf("FAILED: menu opacity %d was saved as %lu\n", menu->menu_opacity_, saved);
+        }
+        constexpr Step more[]{
+            {"rb*3", "Stamina drain"}, {"up", "Health recharge"},
+            {"a", "Vitals / Set"}, {"left", "Health recharge"}, // A goes from a slider to its button.
+            {"up@4000", "Put out fire"}, {"up", "##global_search"}, {"a", "##global_search"}, {"down", "Clear###"}, {"a", "##global_search"},
+            {"down", "Put out fire"}, {"b", "closes"}, // No recent searches left: no search for B to leave.
+            {"rb", "Spawn"}, {"up@6000", "Repair"}, {"down*8", "##spawn_search"}, {"left", "Vehicle###"}, // A text field: Left moves on.
+        };
+        walk_steps(more);
+        return failures;
+    }
+
+    // Nothing to spawn: the last category must not lead into the vehicle list, and the page scrolls on.
+    int pad_test_no_vehicle() {
+        menu->spawn_model_ = 0;
+        start_pad();
+        press("rb*2");
+        press("down*11");
+        press("down@6000");
+        press("down*3");
+        const auto now = focused();
+        const float scroll = pages_window() ? pages_window()->Scroll.y : 0.0f;
+        if (now.find("##spawn_categories") != std::string::npos && scroll > 0.0f) return 0;
+        std::printf("FAILED: below the last category: %s, page scroll %.0f\n", now.c_str(), scroll);
+        return 1;
+    }
+
+    void walk() {
+        start_pad();
+        std::printf("%-14s %s\n", "start", focused().c_str());
+        for (const auto& step : split(options.pad)) {
+            closed = false;
+            press(step);
+            std::printf("%-14s %s%s\n", step.c_str(), focused().c_str(), closed ? "  MENU CLOSES" : "");
+        }
+    }
+
     void run() {
         const auto wanted = [this](const std::string& page) {
             return options.pages.empty() ||
@@ -571,6 +724,8 @@ bool parse(int argc, wchar_t** argv, Options& options) {
         else if (name == "--known") options.known = fs::absolute(value());
         else if (name == "--search") options.search = utf8(value());
         else if (name == "--click") options.clicks.push_back(utf8(value()));
+        else if (name == "--pad-test") options.pad_test = true;
+        else if (name == "--pad") options.pad = utf8(value());
         else if (name == "--check") options.check = true;
         else if (name == "--accept") options.accept = true;
         else if (name == "--pages") {
@@ -594,6 +749,7 @@ bool parse(int argc, wchar_t** argv, Options& options) {
         }
     }
     if (options.check) return !options.known.empty();
+    if (!options.pad.empty() || options.pad_test) return true;
     return !options.out.empty() && !options.scales.empty() && !options.states.empty();
 }
 
@@ -605,12 +761,15 @@ int wmain(int argc, wchar_t** argv) {
     if (!parse(argc, argv, options)) {
         std::printf("Usage: --out DIR [--pages a,b] [--scales 1,1.5] [--states live,loading]\n"
                     "       [--click LABEL]... [--search TEXT] [--compare DIR]\n"
-                    "       --check --known FILE [--accept]\n");
+                    "       --check --known FILE [--accept]\n"
+                    "       --pad down,a,rb*2,left@500   Press controller buttons and print the focus.\n"
+                    "       --pad-test\n");
         return 2;
     }
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 2;
     std::vector<Shot> shots;
     bool skipped = false;
+    int failures = 0;
     {
         Sandbox sandbox;
         if (!sandbox.ok()) {
@@ -627,18 +786,23 @@ int wmain(int argc, wchar_t** argv) {
             "    if ui.button(\"Write to log\") then gta6master.log(\"clicked\") end\n"
             "end)\n";
         lua_scripts::initialize();
-        if (!options.check) fs::create_directories(options.out);
+        if (!options.check && options.pad.empty() && !options.pad_test) fs::create_directories(options.out);
 
-        const auto run = [&](float scale, bool ready) {
+        const auto run = [&](float scale, bool ready, bool no_vehicle = false) {
             MenuPreview preview{options, shots, scale, ready};
             if (preview.start()) {
-                preview.run();
+                if (options.pad_test) failures += no_vehicle ? preview.pad_test_no_vehicle() : preview.pad_test();
+                else if (options.pad.empty()) preview.run();
+                else preview.walk();
                 return;
             }
             skipped = true;
             std::printf("SKIPPED  %.2f\n", scale);
         };
-        if (options.check) {
+        if (options.pad_test) {
+            run(1.0f, true);
+            run(1.0f, true, true);
+        } else if (options.check) {
             for (const float scale : {1.0f, 1.5f}) run(scale, true);
             run(1.0f, false);
         } else {
@@ -647,6 +811,8 @@ int wmain(int argc, wchar_t** argv) {
         }
         lua_scripts::shutdown();
     }
+    if (options.pad_test && !failures && !skipped) std::printf("controller walk passed\n");
+    if (!options.pad.empty() || options.pad_test) return skipped ? 2 : failures ? 1 : 0;
     if (shots.empty() || (options.accept && skipped)) return 2;
     if (options.check) return check_against_known(options, shots);
     write_report(options, shots);

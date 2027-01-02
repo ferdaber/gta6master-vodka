@@ -27,6 +27,7 @@
 #include "host_input.hpp"
 #include "key_state.hpp"
 #include "pad_filter.hpp"
+#include "pad_navigation.hpp"
 #include "menu_search.hpp"
 #include "hotkeys.hpp"
 #include "ui_style.hpp"
@@ -37,6 +38,7 @@
 #include <wrl/client.h>
 #include <algorithm>
 #include <cfloat>
+#include <chrono>
 #include <cmath>
 #include <optional>
 #include <string_view>
@@ -71,7 +73,8 @@ using Microsoft::WRL::ComPtr;
 using i18n::Text;
 
 // Controller shortcut: hold RT (R2) and press D-pad Left to open or close the menu (RB + D-pad
-// Left is the Kerosene mod's), B closes it, LB and RB switch tabs.
+// Left is the Kerosene mod's), B leaves a search or closes it, LB and RB switch tabs. The D-pad and
+// both sticks move through the menu (pad_navigation).
 // D-pad Left does nothing on foot in the game. XInput is loaded on demand (like the ImGui
 // backend), and a slot that reported no controller is only asked again every 2 s, because
 // XInputGetState on an empty slot is slow. A PlayStation controller the runner reads over HID has
@@ -83,10 +86,12 @@ public:
         bool back{};     // B went down this poll.
         int tab_step{};  // -1 or 1: LB or RB was tapped (released without another button).
         bool connected{};
-        bool activity{};  // A button went down or the left stick moved this poll.
+        bool activity{};  // A button went down or a direction made a step this poll.
     };
 
-    Buttons poll() {
+    // `navigate`: the menu is in front, so the D-pad and the sticks move through it. `now_ms` is a
+    // fine clock (pad_navigation::Mover).
+    Buttons poll(double now_ms, bool navigate) {
         Buttons result;
         pad_ = XINPUT_GAMEPAD{};
         if (load()) {
@@ -120,39 +125,36 @@ public:
         result.connected = game_connected ||
             std::any_of(std::begin(slots_), std::end(slots_), [](const Slot& slot) { return slot.connected; });
         connected_ = result.connected;
+        const auto step = navigate ? navigation_step(now_ms) : pad_navigation::Direction::None;
+        if (!navigate) discard_navigation();
         const bool toggle = pad_.bRightTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD && (buttons & XINPUT_GAMEPAD_DPAD_LEFT);
         const bool back = (buttons & XINPUT_GAMEPAD_B) != 0;
         result.toggle = toggle && !previous_toggle_;
         result.back = back && !previous_back_;
         previous_toggle_ = toggle;
         previous_back_ = back;
-        if (bumper_released(lb_, buttons, XINPUT_GAMEPAD_LEFT_SHOULDER)) result.tab_step = -1;
-        if (bumper_released(rb_, buttons, XINPUT_GAMEPAD_RIGHT_SHOULDER)) result.tab_step = 1;
-        result.activity = (buttons & ~previous_buttons_) != 0 ||
-            std::abs(static_cast<int>(pad_.sThumbLX)) > XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE ||
-            std::abs(static_cast<int>(pad_.sThumbLY)) > XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE;
-        // The D-pad repeats at a pad-friendly pace: ImGui's own repeat (after 0.2 s, 25 steps a
-        // second) ran through the list too fast. ImGui only ever sees single presses. Up and Down
-        // (moving through a list) repeat faster than Left and Right (adjusting a slider).
-        const auto now = GetTickCount64();
-        for (std::size_t i = 0; i < std::size(kDpad); ++i) {
-            const WORD mask = kDpad[i].second;
-            if (!(buttons & mask)) continue;
-            const bool vertical = (mask & (XINPUT_GAMEPAD_DPAD_UP | XINPUT_GAMEPAD_DPAD_DOWN)) != 0;
-            if (!(previous_buttons_ & mask)) {
-                dpad_pulses_ |= mask;
-                dpad_next_[i] = now + (vertical ? kDpadVerticalDelayMs : kDpadRepeatDelayMs);
-            } else if (now >= dpad_next_[i]) {
-                dpad_pulses_ |= mask;
-                dpad_next_[i] = now + (vertical ? kDpadVerticalIntervalMs : kDpadRepeatIntervalMs);
-            }
-        }
+        const bool sideways = step == pad_navigation::Direction::Left || step == pad_navigation::Direction::Right;
+        if (bumper_released(lb_, buttons, XINPUT_GAMEPAD_LEFT_SHOULDER, sideways)) result.tab_step = -1;
+        if (bumper_released(rb_, buttons, XINPUT_GAMEPAD_RIGHT_SHOULDER, sideways)) result.tab_step = 1;
+        result.activity = (buttons & ~previous_buttons_) != 0 || step != pad_navigation::Direction::None;
         previous_buttons_ = buttons;
         return result;
     }
 
-    // Drops D-pad presses not yet given to ImGui (the open combo's D-pad Left is not a move).
-    void discard_navigation() noexcept { dpad_pulses_ = 0; }
+    // Drops the step not yet given to ImGui and ignores the direction until it is let go (the open
+    // combo's D-pad Left is not a move).
+    void discard_navigation() noexcept {
+        mover_.hold();
+        step_ = pad_navigation::Direction::None;
+    }
+
+    // Drops the step not yet given to ImGui. True when there was one.
+    bool take_step() noexcept {
+        return std::exchange(step_, pad_navigation::Direction::None) != pad_navigation::Direction::None;
+    }
+
+    // A direction is held: the menu is drawn at a higher rate.
+    [[nodiscard]] bool moving() const noexcept { return mover_.moving(); }
 
     [[nodiscard]] bool connected() const noexcept { return connected_; }
 
@@ -160,7 +162,6 @@ public:
     // compiled out (IMGUI_IMPL_WIN32_DISABLE_GAMEPAD): it only reads XInput slot 0, and two
     // sources for the same keys would fight. Call between the backend's NewFrame and ImGui's.
     void feed_imgui(ImGuiIO& io, bool active) {
-        const WORD pulses = std::exchange(dpad_pulses_, WORD{});
         if (!connected_) {
             io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
             return;
@@ -178,12 +179,20 @@ public:
         button(ImGuiKey_GamepadFaceRight, XINPUT_GAMEPAD_B);
         button(ImGuiKey_GamepadFaceUp, XINPUT_GAMEPAD_Y);
         button(ImGuiKey_GamepadFaceDown, XINPUT_GAMEPAD_A);
-        // A press and its release in one frame: ImGui's input queue spreads them over two frames.
-        for (const auto& [key, mask] : kDpad) {
-            if (!active || !(pulses & mask)) continue;
-            io.AddKeyEvent(key, true);
-            io.AddKeyEvent(key, false);
+        // A step is a D-pad press: down in this frame, up in the next. The next step waits for
+        // that, so slow frames never build up a queue that runs on after the button is let go.
+        ImGuiKey pressed = ImGuiKey_None;
+        if (!active) {
+            step_ = pad_navigation::Direction::None;
+        } else if (!step_key_down_ && step_ != pad_navigation::Direction::None) {
+            const auto use = pad_navigation::step(step_, mover_.repeating());
+            if (use == pad_navigation::Step::Send) pressed = step_key(step_);
+            if (use != pad_navigation::Step::Wait) step_ = pad_navigation::Direction::None;
         }
+        for (const auto key : {ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadDpadUp,
+                 ImGuiKey_GamepadDpadDown})
+            io.AddKeyEvent(key, key == pressed);
+        step_key_down_ = pressed != ImGuiKey_None;
         button(ImGuiKey_GamepadL1, XINPUT_GAMEPAD_LEFT_SHOULDER);
         button(ImGuiKey_GamepadR1, XINPUT_GAMEPAD_RIGHT_SHOULDER);
         button(ImGuiKey_GamepadL3, XINPUT_GAMEPAD_LEFT_THUMB);
@@ -191,15 +200,7 @@ public:
         constexpr float trigger_dead = XINPUT_GAMEPAD_TRIGGER_THRESHOLD;
         analog(ImGuiKey_GamepadL2, pad.bLeftTrigger, trigger_dead, 255.0f);
         analog(ImGuiKey_GamepadR2, pad.bRightTrigger, trigger_dead, 255.0f);
-        constexpr float dead = XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE;
-        analog(ImGuiKey_GamepadLStickLeft, -static_cast<float>(pad.sThumbLX), dead, 32768.0f);
-        analog(ImGuiKey_GamepadLStickRight, pad.sThumbLX, dead, 32767.0f);
-        analog(ImGuiKey_GamepadLStickUp, pad.sThumbLY, dead, 32767.0f);
-        analog(ImGuiKey_GamepadLStickDown, -static_cast<float>(pad.sThumbLY), dead, 32768.0f);
-        analog(ImGuiKey_GamepadRStickLeft, -static_cast<float>(pad.sThumbRX), dead, 32768.0f);
-        analog(ImGuiKey_GamepadRStickRight, pad.sThumbRX, dead, 32767.0f);
-        analog(ImGuiKey_GamepadRStickUp, pad.sThumbRY, dead, 32767.0f);
-        analog(ImGuiKey_GamepadRStickDown, -static_cast<float>(pad.sThumbRY), dead, 32768.0f);
+        // Not the sticks themselves: they arrive as steps, and ImGui would also scroll with the left one.
     }
 
 private:
@@ -217,16 +218,16 @@ private:
     }
 
     // A bumper switches tabs when it is released, and only when no other button went down while
-    // it was held: ImGui uses both bumpers as slower/faster modifiers while a slider is adjusted
-    // with the D-pad.
+    // it was held: ImGui uses both bumpers as slower/faster modifiers while a slider is adjusted,
+    // also with a stick (`used`).
     struct Bumper {
         bool held{true};   // Held while the trainer loads: not a press.
         bool chord{true};
     };
 
-    bool bumper_released(Bumper& bumper, WORD buttons, WORD mask) {
+    bool bumper_released(Bumper& bumper, WORD buttons, WORD mask, bool used) {
         const bool down = (buttons & mask) != 0;
-        const bool others_pressed = (buttons & ~previous_buttons_ & ~mask) != 0;
+        const bool others_pressed = used || (buttons & ~previous_buttons_ & ~mask) != 0;
         bool released = false;
         if (down) {
             bumper.chord = bumper.held ? (bumper.chord || others_pressed) : others_pressed;
@@ -235,6 +236,28 @@ private:
         }
         bumper.held = down;
         return released;
+    }
+
+    // The D-pad and the sticks as steps through the menu; the latest step waits for the next draw.
+    pad_navigation::Direction navigation_step(double now_ms) {
+        const auto axis = [](SHORT value) { return std::clamp(static_cast<float>(value) / 32767.0f, -1.0f, 1.0f); };
+        const auto held = [this](WORD mask) { return (pad_.wButtons & mask) != 0; };
+        const pad_navigation::Pad pad{held(XINPUT_GAMEPAD_DPAD_LEFT), held(XINPUT_GAMEPAD_DPAD_RIGHT),
+            held(XINPUT_GAMEPAD_DPAD_UP), held(XINPUT_GAMEPAD_DPAD_DOWN),
+            axis(pad_.sThumbLX), axis(pad_.sThumbLY), axis(pad_.sThumbRX), axis(pad_.sThumbRY)};
+        const auto step = mover_.update(pad, now_ms);
+        if (step != pad_navigation::Direction::None) step_ = step;
+        return step;
+    }
+
+    static ImGuiKey step_key(pad_navigation::Direction direction) {
+        switch (direction) {
+        case pad_navigation::Direction::Left: return ImGuiKey_GamepadDpadLeft;
+        case pad_navigation::Direction::Right: return ImGuiKey_GamepadDpadRight;
+        case pad_navigation::Direction::Up: return ImGuiKey_GamepadDpadUp;
+        case pad_navigation::Direction::Down: return ImGuiKey_GamepadDpadDown;
+        default: return ImGuiKey_None;
+        }
     }
 
     using GetStateFn = DWORD(WINAPI*)(DWORD, XINPUT_STATE*);
@@ -264,15 +287,9 @@ private:
     bool previous_toggle_{true};  // A combo held while the trainer loads is not a press.
     bool previous_back_{true};
     WORD previous_buttons_{};
-    static constexpr std::pair<ImGuiKey, WORD> kDpad[]{
-        {ImGuiKey_GamepadDpadLeft, XINPUT_GAMEPAD_DPAD_LEFT}, {ImGuiKey_GamepadDpadRight, XINPUT_GAMEPAD_DPAD_RIGHT},
-        {ImGuiKey_GamepadDpadUp, XINPUT_GAMEPAD_DPAD_UP}, {ImGuiKey_GamepadDpadDown, XINPUT_GAMEPAD_DPAD_DOWN}};
-    static constexpr ULONGLONG kDpadRepeatDelayMs = 350;
-    static constexpr ULONGLONG kDpadRepeatIntervalMs = 100;
-    static constexpr ULONGLONG kDpadVerticalDelayMs = 250;
-    static constexpr ULONGLONG kDpadVerticalIntervalMs = 60;
-    ULONGLONG dpad_next_[std::size(kDpad)]{};
-    WORD dpad_pulses_{};
+    pad_navigation::Mover mover_;
+    pad_navigation::Direction step_{pad_navigation::Direction::None};  // Not yet given to ImGui.
+    bool step_key_down_{};
     XINPUT_GAMEPAD pad_{};  // Merged state of the last poll.
     bool connected_{};
     bool game_pad_connected_{};
@@ -695,6 +712,11 @@ bool pad_favorite_pressed() {
     return ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false);
 }
 
+// Controller: A on the item drawn last.
+bool pad_pressed() {
+    return ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false);
+}
+
 // Window and child outlines stay quiet: the strong border colour is for control frames, and pushing
 // the soft one only around the Begin call keeps it from reaching the contents.
 bool begin_child(const char* id, const ImVec2& size, ImGuiChildFlags child_flags, ImGuiWindowFlags flags = 0) {
@@ -745,7 +767,10 @@ void draw_star(ImDrawList* draw, ImVec2 center, float outer, bool filled, ImU32 
 // Draws a clickable star; filled when the option is a favorite. Returns true when clicked.
 bool favorite_star(bool favorite, const char* tooltip) {
     const float size = ImGui::GetFrameHeight();
+    // The controller enters a page on the option, not on its star.
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNavDefaultFocus, true);
     const bool clicked = ImGui::InvisibleButton("##favorite", ImVec2(size, size));
+    ImGui::PopItemFlag();
     const bool hovered = ImGui::IsItemHovered();
     if (hovered) ImGui::SetTooltip("%s", tooltip);
     const auto min = ImGui::GetItemRectMin();
@@ -1050,7 +1075,9 @@ public:
         }
         while (true) {
             const bool visible = IsWindowVisible(window_) != FALSE;
-            const auto timeout = visible ? 12u : 30u;
+            // Moving with the controller is drawn at a higher rate, so the page glides evenly.
+            const bool moving = visible && (controller_.moving() || pad_navigation::gliding());
+            const auto timeout = moving ? 6u : visible ? 12u : 30u;
             const DWORD wait = MsgWaitForMultipleObjects(1, &stop, FALSE, timeout, QS_ALLINPUT);
             if (wait == WAIT_OBJECT_0 || wait == WAIT_FAILED || !IsWindow(game)) break;
             MSG message{};
@@ -1079,17 +1106,13 @@ public:
                 previous_down[i] = down;
             }
             const bool escape = ::key_down(VK_ESCAPE);
-            const auto pad = controller_shortcut_ ? controller_.poll() : Controller::Buttons{};
+            const bool in_front = visible && foreground == window_;
+            const std::chrono::duration<double, std::milli> now = std::chrono::steady_clock::now().time_since_epoch();
+            const auto pad = controller_shortcut_ ? controller_.poll(now.count(), in_front) : Controller::Buttons{};
             const bool menu_pressed = pressed[static_cast<std::size_t>(HotkeyAction::MenuPrimary)] ||
                 pressed[static_cast<std::size_t>(HotkeyAction::MenuSecondary)] || pad.toggle;
             if (pad.toggle) controller_.discard_navigation();
-            if (pad.activity) pad_hints_ = true;
-            // B backs out of popups and text fields first, like Esc clears the search first.
-            const bool pad_back = pad.back && foreground == window_ && !ImGui::IsAnyItemActive() &&
-                !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
-            // LB / RB switch tabs on the next draw, under the same conditions as B.
-            pad_tab_step_ = foreground == window_ && !ImGui::IsAnyItemActive() &&
-                !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) ? pad.tab_step : 0;
+            const bool pad_back = handle_pad(pad, in_front);
             const bool escape_pressed = escape && !previous_escape;
             previous_escape = escape;
 
@@ -1103,7 +1126,7 @@ public:
                 // the text instead of closing the menu. Esc still clears or closes.
                 const bool typing = foreground == window_ && ImGui::GetIO().WantTextInput;
                 // Esc clears an active search before it closes the menu.
-                if (escape_pressed && foreground == window_ && consume_search_escape()) {
+                if (escape_pressed && foreground == window_ && leave_search()) {
                     if (FAILED(draw())) break;
                 } else if ((menu_pressed && !typing && (foreground == window_ || foreground == game)) ||
                     (escape_pressed && foreground == window_) || pad_back || close_requested_) {
@@ -1118,6 +1141,7 @@ public:
             } else if (foreground == game && !IsIconic(game)) {
                 if (menu_pressed) {
                     if (pause_game_before_menu(game)) previous_escape = true;
+                    focus_page_ = pad.toggle;
                     open(game);
                 } else {
                     // Action hotkeys fire only while the game is in front and the menu is closed.
@@ -1135,6 +1159,27 @@ public:
 
 private:
     friend struct MenuPreview; // tests/ui/preview.cpp draws the menu without the game.
+
+    // What the controller's buttons do in the menu. Returns true when B closes it.
+    bool handle_pad(const Controller::Buttons& pad, bool in_front) {
+        if (pad.activity) pad_hints_ = true;
+        pad_tab_step_ = std::exchange(tab_after_edit_, 0);
+        // An open popup takes B itself.
+        if (!in_front || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) return false;
+        if (pad.back && leave_search()) return false;
+        // B first ends what is being edited.
+        if (ImGui::IsAnyItemActive()) {
+            // A slider stays active after it was adjusted. It ends, and saves its value, in the next
+            // draw; the page changes in the one after.
+            if (pad.tab_step && menu_search::focused_item_inputable() && !ImGui::GetIO().WantTextInput) {
+                ImGui::ClearActiveID();
+                tab_after_edit_ = pad.tab_step;
+            }
+            return false;
+        }
+        if (pad.tab_step) pad_tab_step_ = pad.tab_step;
+        return pad.back;
+    }
 
     // A key of None (0) is never down.
     static bool key_down(hotkeys::Key key) {
@@ -1797,6 +1842,8 @@ private:
     bool value_button(const char* full_label, bool enabled = true, bool short_label = true) {
         const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
         const float label_end = ImGui::GetItemRectMax().x;
+        // Left and Right adjust a slider, so A is the controller's way to the button.
+        const bool pad_to_button = enabled && menu_search::focused_item_inputable() && pad_pressed();
         if (short_label) {
             ImGui::PopStyleVar(); // value_slot()
             ImGui::SameLine();
@@ -1809,6 +1856,10 @@ private:
         menu_search::set_alias(full_label);
         const bool clicked = ImGui::Button(short_label ? i18n::utf8(Text::ApplyShort) : full_label);
         menu_search::clear_alias();
+        if (pad_to_button) {
+            ImGui::ClearActiveID();
+            pad_navigation::focus_last_item();
+        }
         ImGui::EndDisabled();
         if (short_label) {
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) {
@@ -2133,15 +2184,16 @@ private:
         std::optional<std::pair<std::string, std::size_t>> pending_move;
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
         if (begin_child("##locations", ImVec2(0.0f, rows * (row_height + style.ItemSpacing.y) - style.ItemSpacing.y +
-                2.0f * pad + 2.0f), ImGuiChildFlags_Borders)) {
+                2.0f * pad + 2.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened)) {
             for (std::size_t index = 0; index < locations_.size(); ++index) {
                 const auto& location = locations_[index];
                 ImGui::PushID(static_cast<int>(index));
                 if (list_row(location.name.c_str(), selected_location_ == location.name,
                         ImGuiSelectableFlags_AllowDoubleClick, row_height)) {
+                    const bool again = pad_pressed() && selected_location_ == location.name;
                     selected_location_ = location.name;
-                    // Double-click teleports; the Teleport button below does the same for controllers.
-                    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
+                    // Double-click teleports, and so does A on the chosen location.
+                    if ((again || ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) &&
                         game_features::location_controls_available())
                         game_features::teleport_to_location(location);
                 }
@@ -2187,8 +2239,10 @@ private:
         if (flow_button(text(Text::DeleteSavedLocation), selected != locations_.end(), true))
             game_features::remove_saved_location(selected_location_);
         group_gap();
-        ImGui::InputText(text(Text::LocationName), location_name_, sizeof(location_name_));
-        note_text_field();
+        {
+            const menu_search::TextField text_field;
+            ImGui::InputText(text(Text::LocationName), location_name_, sizeof(location_name_));
+        }
         if (value_button(text(Text::SaveCurrentLocation), game_features::location_controls_available(), false))
             game_features::save_current_location(location_name_);
     }
@@ -2691,7 +2745,10 @@ private:
         option_grid({cell(Option::NoMoneyLimit, Text::NoMoneyLimitHelp)});
         help(text(Text::NoMoneyLimitWarning));
         group_gap();
-        ImGui::InputScalar(text(Text::CashAmount), ImGuiDataType_S64, &cash_amount_);
+        {
+            const menu_search::TextField text_field;
+            ImGui::InputScalar(text(Text::CashAmount), ImGuiDataType_S64, &cash_amount_);
+        }
         if (value_button(text(Text::AddCash), player_progress::cash_transactions_available() &&
                 !player_progress::cash_busy() && cash_amount_ > 0 && cash_amount_ <= player_progress::cash_limit(), false))
             player_progress::add_cash(cash_amount_);
@@ -2702,7 +2759,10 @@ private:
         else
             readout_dim("%s", text(Text::BankBalanceUnavailable));
         readouts_end();
-        ImGui::InputScalar(text(Text::BankAmount), ImGuiDataType_S64, &bank_amount_);
+        {
+            const menu_search::TextField text_field;
+            ImGui::InputScalar(text(Text::BankAmount), ImGuiDataType_S64, &bank_amount_);
+        }
         const bool bank_ready = player_progress::bank_available() && !player_progress::cash_busy() &&
             bank_amount_ > 0 && bank_amount_ <= player_progress::bank_limit();
         if (value_button(text(Text::AddBank), bank_ready, false)) player_progress::add_bank(bank_amount_);
@@ -3009,8 +3069,10 @@ private:
 
     void draw_vehicle_browser() {
         const auto& style = ImGui::GetStyle();
-        const bool search_changed = ImGui::InputText(text(Text::SpawnSearch), spawn_search_, sizeof(spawn_search_));
-        note_text_field();
+        const bool search_changed = [this] {
+            const menu_search::TextField text_field;
+            return ImGui::InputText(text(Text::SpawnSearch), spawn_search_, sizeof(spawn_search_));
+        }();
         const auto model_count = vehicle_spawn::preset_count();
         const auto category_count = vehicle_spawn::category_count();
         std::vector<unsigned> category_matches(category_count);
@@ -3070,13 +3132,31 @@ private:
             const float category_width = std::clamp(widest + 4.0f * pad + style.ScrollbarSize, px(150.0f),
                 std::max(px(150.0f), ImGui::GetContentRegionAvail().x * 0.42f));
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
-            begin_child("##spawn_categories", ImVec2(category_width, pane_height), ImGuiChildFlags_Borders);
+            // Flattened: the controller moves through both lists and on to the rest of the page. Right on
+            // a category opens it and enters the vehicles, Left on a vehicle goes back to the open category.
+            constexpr ImGuiChildFlags pane_flags = ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened;
+            // Down from the last one skips the long vehicle list.
+            bool enter_models = false;
+            int last_view = spawn_view_all;
+            for (std::size_t i = 0; i < category_count; ++i)
+                if (const int view = static_cast<int>(i); view_count(view) || spawn_view_ == view) last_view = view;
+            begin_child("##spawn_categories", ImVec2(category_width, pane_height), pane_flags);
             const auto category_row = [&](int view, const char* name, bool always_enabled) {
                 const auto count = view_count(view);
                 char label[192];
                 std::snprintf(label, sizeof(label), "%s (%u)###spawn_view_%d", name, count, view);
                 ImGui::BeginDisabled(!always_enabled && !count && spawn_view_ != view);
                 if (list_row(label, spawn_view_ == view, 0, row_height)) spawn_view_ = view;
+                if (focus_spawn_category_ && spawn_view_ == view) {
+                    focus_spawn_category_ = false;
+                    pad_navigation::focus_last_item();
+                } else if ((always_enabled || count) && pad_navigation::take_move(pad_navigation::Direction::Right)) {
+                    spawn_view_ = view;
+                    enter_models = true;
+                } else if (view == last_view) {
+                    if (!vehicle_spawn::can_spawn(spawn_model_)) pad_navigation::block_move(pad_navigation::Direction::Down);
+                    else if (pad_navigation::take_move(pad_navigation::Direction::Down)) focus_spawn_button_ = true;
+                }
                 ImGui::EndDisabled();
             };
             category_row(spawn_view_favorites, text(Text::SpawnFavoritesCategory), true);
@@ -3101,7 +3181,7 @@ private:
                         vehicle_spawn::preset_matches(i, spawn_search_))
                         rows.push_back({vehicle_spawn::preset_model(i), i});
             }
-            begin_child("##spawn_models", ImVec2(0.0f, pane_height), ImGuiChildFlags_Borders);
+            begin_child("##spawn_models", ImVec2(0.0f, pane_height), pane_flags);
             if (rows.empty()) {
                 ImGui::PushTextWrapPos(0.0f);
                 ImGui::TextDisabled("%s", text(spawn_search_[0] ? Text::SpawnNoMatches :
@@ -3112,22 +3192,36 @@ private:
             const bool show_category = spawn_view_ < 0;
             ImGuiListClipper clipper;
             clipper.Begin(static_cast<int>(rows.size()), row_height + style.ItemSpacing.y);
+            int enter_row = -1;
+            if (enter_models && !rows.empty()) {
+                const auto chosen = std::find_if(rows.begin(), rows.end(),
+                    [this](const SpawnRow& row) { return row.model == spawn_model_; });
+                enter_row = chosen == rows.end() ? 0 : static_cast<int>(chosen - rows.begin());
+                clipper.IncludeItemByIndex(enter_row);
+            }
             while (clipper.Step()) {
                 for (int r = clipper.DisplayStart; r < clipper.DisplayEnd; ++r) {
                     const auto& row = rows[static_cast<std::size_t>(r)];
                     ImGui::PushID(reinterpret_cast<const void*>(static_cast<std::uintptr_t>(row.model)));
                     const bool favorite = is_vehicle_favorite(row.model);
+                    // The controller stays on the names; Y is the star.
+                    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, pad_hints_);
                     if (favorite_star(favorite, text(favorite ? Text::FavoriteRemove : Text::FavoriteAdd)))
                         toggle_vehicle_favorite(row.model);
+                    ImGui::PopItemFlag();
                     ImGui::SameLine(0.0f, star_gap());
                     const auto name = vehicle_name(row.model, row.preset);
                     const char* category = show_category && row.preset ?
                         text(vehicle_spawn::category_name(vehicle_spawn::preset_category(row.preset))) : nullptr;
                     if (list_row(name.c_str(), spawn_model_ == row.model, ImGuiSelectableFlags_AllowDoubleClick,
                             row_height, category, false)) {
+                        // A on the chosen vehicle is the controller's double-click.
+                        const bool again = pad_pressed() && spawn_model_ == row.model;
                         spawn_model_ = row.model;
-                        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) spawn_vehicle_model(row.model);
+                        if (again || ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) spawn_vehicle_model(row.model);
                     }
+                    if (r == enter_row) pad_navigation::focus_last_item();
+                    else if (pad_navigation::take_move(pad_navigation::Direction::Left)) focus_spawn_category_ = true;
                     if (pad_favorite_pressed()) toggle_vehicle_favorite(row.model);
                     if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
                         ImGui::SetTooltip("%s\n%s", row.preset ? vehicle_spawn::preset_internal_name(row.preset) :
@@ -3145,7 +3239,9 @@ private:
         readout(text(Text::SpawnSelected), selected_name.c_str());
         readouts_end();
         flow_begin();
-        if (flow_button(text(Text::SpawnVehicle), vehicle_spawn::can_spawn(spawn_model_))) spawn_vehicle_model(spawn_model_);
+        const bool can_spawn = vehicle_spawn::can_spawn(spawn_model_);
+        if (flow_button(text(Text::SpawnVehicle), can_spawn)) spawn_vehicle_model(spawn_model_);
+        if (std::exchange(focus_spawn_button_, false) && can_spawn) pad_navigation::focus_last_item();
     }
 
     void draw_vehicle_current() {
@@ -3573,11 +3669,11 @@ private:
         const auto lines = gta6master_log::recent();
         const float pad = px(ui_style::kSpaceS);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
-        begin_child("Log output", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
+        begin_child("Log output", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
         for (const auto& line : lines) {
             ImGui::TextWrapped("%s", line.c_str());
         }
-        if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 8.0f) {
+        if (!pad_navigation::gliding() && ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 8.0f) {
             ImGui::SetScrollHereY(1.0f);
         }
         ImGui::EndChild();
@@ -3589,12 +3685,6 @@ private:
         draw_settings_hotkeys();
         draw_settings_display();
         draw_settings_about();
-    }
-
-    // Call right after an InputText: the footer's hints treat a focused text field apart from
-    // sliders (both are Inputable items).
-    void note_text_field() {
-        if (ImGui::IsItemFocused()) text_field_focused_ = true;
     }
 
     // Settings tab: what each controller button does, with the Xbox and PlayStation names. Plain
@@ -3669,7 +3759,7 @@ private:
         };
         std::vector<Hint> hints;
         if (pad_hints_ && controller_shortcut_ && controller_.connected()) {
-            if (menu_search::focused_item_inputable() && !text_field_focused_)
+            if (menu_search::focused_item_inputable())
                 hints.push_back({{"\xE2\x86\x90 \xE2\x86\x92"}, text(Text::PadHintAdjust)});  // ← →
             if (pad_favorite_focused) hints.push_back({{"Y \xE2\x96\xB3"}, text(Text::PadHintFavorite)});  // △
             hints.push_back({{"A \xC3\x97"}, text(Text::ControllerSelect)});                       // ×
@@ -3731,7 +3821,7 @@ private:
 
     // Controller LB (-1) / RB (1): opens the previous or next sidebar category, wrapping around
     // and skipping a hidden Favorites, and closes a search the same way a click on the sidebar does.
-    // The page's first item gets the gamepad cursor on the next frame (ImGui's default).
+    // The controller's focus enters the page where it was last.
     void step_tab(int step) {
         pad_tab_step_ = 0;
         if (step == 0) return;
@@ -3745,12 +3835,8 @@ private:
         const int count = static_cast<int>(tabs.size());
         const int index = current == tabs.end() ? 0 : static_cast<int>(current - tabs.begin());
         current_tab_ = tabs[static_cast<std::size_t>(((index + step) % count + count) % count)];
-        if (search_query_[0] != '\0' || search_view_hold_ || search_box_active_) {
-            search_query_[0] = '\0';
-            search_clear_request_ = true;
-            search_view_hold_ = false;
-        }
-        ImGui::SetNavCursorVisible(true);
+        leave_search();
+        focus_page_ = true;
     }
 
     void draw_tab_contents(MenuTab tab) {
@@ -3832,21 +3918,25 @@ private:
     }
 
     void draw_search_box(float width) {
-        if (search_clear_request_) {
-            search_clear_request_ = false;
-            // Esc: drop the box's own copy of the text, which ImGui would otherwise restore.
-            if (ImGui::GetActiveID() == ImGui::GetID("##global_search")) ImGui::ClearActiveID();
-        }
         if (search_focus_request_) {
             search_focus_request_ = false;
             ImGui::SetKeyboardFocusHere();
         }
         ImGui::SetNextItemWidth(width);
-        search_enter_ = ImGui::InputTextWithHint("##global_search", text(Text::SearchHint), search_query_,
-            sizeof(search_query_), ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackHistory,
+        search_enter_ = menu_search::search_input("##global_search", text(Text::SearchHint), search_query_,
+            sizeof(search_query_), std::exchange(search_clear_request_, false),
+            ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackHistory,
             &Menu::search_box_callback, this);
         search_box_active_ = ImGui::IsItemActive();
-        note_text_field();
+        if (std::exchange(focus_search_, false)) pad_navigation::focus_last_item();
+        // ImGui leaves A to text fields without meaning and keeps Down inside an active one.
+        if (!search_box_active_ && pad_pressed()) search_focus_request_ = true;
+        if (search_box_active_ && ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown, false)) {
+            ImGui::ClearActiveID();
+            search_view_pad_ = search_query_[0] == '\0' && !recent_searches_.empty();
+            focus_page_ = true;
+        }
+        if (pad_navigation::take_move(pad_navigation::Direction::Down)) focus_page_ = true;
         if (ImGui::IsItemActivated()) search_index_dirty_ = true;
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) && !search_box_active_)
             ImGui::SetTooltip("%s", text(Text::SearchTooltip));
@@ -3865,19 +3955,23 @@ private:
         save_recent_searches();
     }
 
-    // Esc from run(): clears the search first, so a second Esc closes the menu.
-    bool consume_search_escape() {
-        if (search_query_[0] == '\0' && !search_box_active_) return false;
+    // Esc, B or another category: back from the search to the page. False when there is no search to
+    // leave, so Esc and B close the menu.
+    bool leave_search() {
+        if (search_query_[0] == '\0' && !search_box_active_ && !search_view_hold_ && !search_view_pad_) return false;
         search_query_[0] = '\0';
         search_clear_request_ = true;
         search_view_hold_ = false;
+        search_view_pad_ = false;
+        // What the controller was on goes away with the results.
+        focus_page_ = pad_hints_;
         return true;
     }
 
     // Replaces the page while the search box has text, or while it is focused with recent searches.
     bool search_view_visible() const {
         if (search_query_[0] != '\0' || search_view_hold_) return true;
-        return search_box_active_ && !recent_searches_.empty();
+        return (search_box_active_ || search_view_pad_) && !recent_searches_.empty();
     }
 
     void draw_search_view() {
@@ -3900,6 +3994,7 @@ private:
         ImGui::SameLine(std::max(ImGui::GetCursorPosX(), right - clear_width));
         if (ImGui::SmallButton(clear)) {
             recent_searches_.clear();
+            search_view_pad_ = false;
             save_recent_searches();
             search_cursor_ = -1;
             search_focus_request_ = true;
@@ -3916,7 +4011,8 @@ private:
                 const auto length = std::min(entry.size(), sizeof(search_query_) - 1);
                 entry.copy(search_query_, length);
                 search_query_[length] = '\0';
-                search_focus_request_ = true;
+                // The controller goes on to the results, the mouse and the keyboard back to the box.
+                (pad_hints_ ? focus_page_ : search_focus_request_) = true;
             }
             if (current && search_cursor_moved_ && !ImGui::IsItemVisible()) ImGui::SetScrollHereY(0.5f);
             ImGui::PopID();
@@ -4004,10 +4100,10 @@ private:
 
     void jump_to_search_result(const SearchEntry& entry) {
         remember_search();
-        menu_search::request_jump(static_cast<int>(entry.tab), entry.label, entry.header);
+        menu_search::request_jump(static_cast<int>(entry.tab), entry.label, entry.header, pad_hints_);
         select_tab_ = entry.tab;
-        search_query_[0] = '\0';
-        search_clear_request_ = true;
+        leave_search();
+        focus_page_ = false; // The jump focuses the control.
         gta6master_log::write("Menu search: opened \"" + entry.label + "\".");
     }
 
@@ -4028,6 +4124,7 @@ private:
             120.0f * dpi_scale_, 180.0f * dpi_scale_);
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 2.0f * dpi_scale_));
         begin_child("MenuSidebar", ImVec2(width, height), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
+        sidebar_window_ = ImGui::GetCurrentWindow()->ID;
         auto* draw = ImGui::GetWindowDrawList();
         const ImU32 accent = ImGui::ColorConvertFloat4ToU32(ui_style::kAccent);
         for (int i = 0; i < static_cast<int>(MenuTab::Count); ++i) {
@@ -4043,9 +4140,14 @@ private:
             ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
             ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
             ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-            const bool clicked = ImGui::Selectable(full, false, ImGuiSelectableFlags_NoPadWithHalfSpacing,
+            bool clicked = ImGui::Selectable(full, false, ImGuiSelectableFlags_NoPadWithHalfSpacing,
                 ImVec2(row_width, row_height));
             ImGui::PopStyleColor(4);
+            if (focus_sidebar_ && current_tab_ == tab) {
+                focus_sidebar_ = false;
+                pad_navigation::focus_last_item();
+            }
+            clicked |= pad_navigation::take_move(pad_navigation::Direction::Right);
             const bool hovered = ImGui::IsItemHovered();
             const ImVec2 min = ImGui::GetItemRectMin();
             const ImVec2 max = ImGui::GetItemRectMax();
@@ -4073,25 +4175,46 @@ private:
             if (clicked) {
                 current_tab_ = tab;
                 // A search replaces the page: close it so the category shows.
-                if (search_query_[0] != '\0' || search_view_hold_ || search_box_active_) {
-                    search_query_[0] = '\0';
-                    search_clear_request_ = true;
-                    search_view_hold_ = false;
-                }
+                leave_search();
+                focus_page_ = pad_hints_;
             }
         }
         ImGui::EndChild();
         ImGui::PopStyleVar();
     }
 
+    // The header, the sidebar and the page are separate windows to ImGui, which never moves the focus
+    // from one to the other. A step with nowhere to go does: Left from the page to the sidebar, Up from
+    // both to the search box.
+    void cross_edge() {
+        const auto edge = pad_navigation::take_edge();
+        const auto* window = ImGui::GetCurrentContext()->NavWindow;
+        if (!window) return;
+        const auto root = window->RootWindowForNav->ID;
+        if (root != page_window_ && root != sidebar_window_) return;
+        if (edge == pad_navigation::Direction::Up) focus_search_ = true;
+        if (edge == pad_navigation::Direction::Left && root == page_window_) focus_sidebar_ = true;
+    }
+
+    // After begin_child of the page or the search view.
+    void enter_page() {
+        page_window_ = ImGui::GetCurrentWindow()->ID;
+        if (std::exchange(focus_page_, false)) pad_navigation::enter_window(search_view_shown_);
+    }
+
     HRESULT draw() {
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
+        // Opened with a key or by a reload, the focus is nowhere yet: the first step enters the page.
+        const auto& g = *ImGui::GetCurrentContext();
+        if (!g.NavCursorVisible && g.ActiveId == 0 && g.OpenPopupStack.empty() &&
+            (!g.NavWindow || g.NavWindow == g.NavWindow->RootWindow) && controller_.take_step()) focus_page_ = true;
         // The pad drives the menu only while it has focus: the game gets the pad otherwise.
         controller_.feed_imgui(ImGui::GetIO(), controller_shortcut_ && GetForegroundWindow() == window_);
         ImGui::NewFrame();
+        pad_navigation::glide();
+        cross_edge();
         pad_favorite_focused = false;
-        text_field_focused_ = false;
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
         constexpr auto flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
@@ -4117,9 +4240,10 @@ private:
         // A click on the search view takes the focus from the box, and with an empty box that would
         // hide the recent searches before the click reaches them. Hold the view from the first
         // frame of the click, using where the view was drawn last frame.
-        if (search_view_shown_ && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
-            search_view_rect_.Contains(ImGui::GetIO().MousePos))
-            search_view_hold_ = true;
+        if (search_view_shown_ && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            search_view_hold_ = search_view_rect_.Contains(ImGui::GetIO().MousePos);
+            search_view_pad_ = search_view_pad_ && search_view_hold_;
+        }
         draw_search_box(std::max(60.0f * dpi_scale_, search_width));
         if (show_hint) {
             ImGui::SameLine(hint_x);
@@ -4131,6 +4255,7 @@ private:
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.75f, 0.20f, 0.20f, 0.85f));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.60f, 0.12f, 0.12f, 1.0f));
         if (ImGui::Button("X###CloseMenu", ImVec2(close_size, close_size))) close_requested_ = true;
+        if (pad_navigation::take_move(pad_navigation::Direction::Down)) focus_page_ = true;
         ImGui::PopStyleColor(3);
         ImGui::PopStyleVar();
         {
@@ -4164,6 +4289,7 @@ private:
         ImGui::SameLine();
         if (search_view_shown_) {
             begin_child("MenuPages", ImVec2(0.0f, height), ImGuiChildFlags_Borders);
+            enter_page();
             const ImVec2 pos = ImGui::GetWindowPos();
             const ImVec2 size = ImGui::GetWindowSize();
             search_view_rect_ = ImRect(pos.x, pos.y, pos.x + size.x, pos.y + size.y);
@@ -4174,6 +4300,7 @@ private:
             char page_id[32];
             std::snprintf(page_id, sizeof(page_id), "MenuPages###%d", static_cast<int>(current_tab_));
             begin_child(page_id, ImVec2(0.0f, height), ImGuiChildFlags_Borders);
+            enter_page();
             ImGui::PushItemWidth(std::min(300.0f * dpi_scale_, ImGui::GetContentRegionAvail().x * 0.55f));
             menu_search::set_scope(static_cast<int>(current_tab_));
             draw_tab_contents(current_tab_);
@@ -4238,6 +4365,14 @@ private:
     bool search_focus_request_{};
     bool search_clear_request_{};
     bool search_view_hold_{};  // A click on the search view is in progress.
+    bool search_view_pad_{};   // The controller went from the box to the recent searches.
+    bool focus_page_{};        // Where the controller's focus goes in the next draw.
+    bool focus_sidebar_{};
+    bool focus_search_{};
+    bool focus_spawn_category_{};
+    bool focus_spawn_button_{};
+    ImGuiID page_window_{};    // As last drawn.
+    ImGuiID sidebar_window_{};
     bool search_view_shown_{}; // The search view replaced the tabs in the last frame,
     ImRect search_view_rect_{}; // at this screen rectangle.
     bool search_enter_{};      // Enter was pressed in the box this frame.
@@ -4246,6 +4381,7 @@ private:
     int search_row_count_{};
     MenuTab select_tab_{MenuTab::Count}; // Tab to open on the next frame after a jump.
     MenuTab current_tab_{MenuTab::Count}; // The open category; Count until first drawn.
+    int tab_after_edit_{};
     int pad_tab_step_{};                 // Controller LB (-1) / RB (1) tap for this frame.
     bool favorites_autostart_{};
     std::vector<AutostartEntry> autostart_pending_;
@@ -4307,7 +4443,6 @@ private:
     bool controller_shortcut_{true};
     int menu_opacity_{85};
     bool pad_hints_{};           // The controller was used last (not the mouse or keyboard).
-    bool text_field_focused_{};  // This frame: the focused item is a text field.
     Controller controller_;
     const WeaponPreset* selected_weapon_{};
     int weapon_category_{-1};

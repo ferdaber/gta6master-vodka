@@ -1,5 +1,7 @@
 #pragma once
 
+#include <imgui.h>
+
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -54,7 +56,8 @@ void clear_alias();
 // The next time `tab` draws a widget with this label (within a second), its window scrolls to
 // it and the widget flashes.
 // `header` is the collapsing header the widget sits under; it is opened so the widget is drawn.
-void request_jump(int tab, std::string_view label, std::string_view header = {});
+// `focus` also puts the controller's focus on it.
+void request_jump(int tab, std::string_view label, std::string_view header = {}, bool focus = false);
 // ImGui::CollapsingHeader that is forced open while capturing (so its widgets are indexed, in the
 // off-screen window only) and while a jump to one of its widgets is pending. Use it for every
 // collapsing header or tree node that hides searchable widgets.
@@ -62,8 +65,23 @@ bool collapsing_header(const char* label);
 // The tab of a jump still looking for its widget, or -1.
 [[nodiscard]] int pending_jump_tab();
 
+// Exists around a text field. ImGui reports text fields like sliders, but the controller has nothing to
+// adjust in them: Left and Right move on.
+class TextField {
+public:
+    TextField() noexcept;
+    ~TextField();
+    TextField(const TextField&) = delete;
+    TextField& operator=(const TextField&) = delete;
+};
+
+// The search box: ImGui::InputTextWithHint that can also be emptied from outside. `clear` drops the
+// text and the focus; ImGui alone would put back what was typed since the box got the focus.
+bool search_input(const char* label, const char* hint, char* query, std::size_t size, bool clear,
+    ImGuiInputTextFlags flags = 0, ImGuiInputTextCallback callback = nullptr, void* user_data = nullptr);
+
 // True when the item with the keyboard or controller focus (drawn this frame or the last) is a
-// slider, drag or text field. The same hook lets D-pad Left and Right adjust a focused slider
+// slider or drag. The same hook lets D-pad Left and Right adjust a focused slider
 // without pressing A first.
 [[nodiscard]] bool focused_item_inputable();
 

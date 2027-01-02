@@ -73,7 +73,7 @@ add_library(gta6master_i18n STATIC src/i18n.cpp)
 add_library(gta6master_module SHARED src/app.cpp src/native_invoker.cpp src/game_features.cpp src/logger.cpp src/lua_scripts.cpp
     src/process_memory.cpp src/saved_locations.cpp src/world_features.cpp src/trainer_features.cpp src/player_progress.cpp
     src/vehicle_spawn.cpp src/fitness_features.cpp src/cheat_features.cpp src/builtin_cheats.cpp src/ride_skip.cpp src/scooter_bros.cpp src/scooter_delivery.cpp src/watercraft.cpp src/bret_script.cpp src/bret_payment.cpp src/bret_pickup.cpp src/bret_lucia.cpp src/mission_save.cpp src/tool_unlocks.cpp src/pns_unlocks.cpp src/loadout_anywhere.cpp src/script_heap.cpp src/script_call.cpp src/script_code.cpp src/game_speed_hook.cpp src/fault_guard.cpp src/host_input.cpp src/pad_filter.cpp
-    src/menu_search.cpp src/hotkeys.cpp
+    src/menu_search.cpp src/pad_navigation.cpp src/hotkeys.cpp
     "${imgui_SOURCE_DIR}/imgui.cpp"
     "${imgui_SOURCE_DIR}/imgui_draw.cpp"
     "${imgui_SOURCE_DIR}/imgui_tables.cpp"
@@ -109,7 +109,7 @@ if(BUILD_TESTING)
     add_executable(gta6master_fault_guard_test tests/fault_guard.cpp src/fault_guard.cpp)
     target_include_directories(gta6master_fault_guard_test PRIVATE src)
     add_test(NAME fault_guard_unwinds_before_returning_fault COMMAND gta6master_fault_guard_test)
-    add_executable(gta6master_menu_search_test tests/menu_search.cpp src/menu_search.cpp
+    add_executable(gta6master_menu_search_test tests/menu_search.cpp src/menu_search.cpp src/pad_navigation.cpp
         "${imgui_SOURCE_DIR}/imgui.cpp"
         "${imgui_SOURCE_DIR}/imgui_draw.cpp"
         "${imgui_SOURCE_DIR}/imgui_tables.cpp"
@@ -117,6 +117,13 @@ if(BUILD_TESTING)
     target_include_directories(gta6master_menu_search_test PRIVATE src "${imgui_SOURCE_DIR}")
     target_compile_definitions(gta6master_menu_search_test PRIVATE IMGUI_ENABLE_TEST_ENGINE)
     add_test(NAME menu_search_indexes_and_finds_widgets COMMAND gta6master_menu_search_test)
+    add_executable(gta6master_pad_navigation_test tests/pad_navigation.cpp src/pad_navigation.cpp
+        "${imgui_SOURCE_DIR}/imgui.cpp"
+        "${imgui_SOURCE_DIR}/imgui_draw.cpp"
+        "${imgui_SOURCE_DIR}/imgui_tables.cpp"
+        "${imgui_SOURCE_DIR}/imgui_widgets.cpp")
+    target_include_directories(gta6master_pad_navigation_test PRIVATE src "${imgui_SOURCE_DIR}")
+    add_test(NAME pad_navigation_paces_and_glides COMMAND gta6master_pad_navigation_test)
     add_executable(gta6master_carried_test tests/carried.cpp)
     target_include_directories(gta6master_carried_test PRIVATE src)
     add_test(NAME carried_latches_survive COMMAND gta6master_carried_test)
@@ -204,7 +211,7 @@ if(BUILD_TESTING)
         src/game_features.cpp src/logger.cpp src/lua_scripts.cpp src/process_memory.cpp src/saved_locations.cpp
         src/world_features.cpp src/trainer_features.cpp src/player_progress.cpp src/vehicle_spawn.cpp
         src/fitness_features.cpp src/cheat_features.cpp src/builtin_cheats.cpp src/ride_skip.cpp src/scooter_bros.cpp src/scooter_delivery.cpp src/watercraft.cpp src/bret_script.cpp src/bret_payment.cpp src/bret_pickup.cpp src/bret_lucia.cpp src/mission_save.cpp src/tool_unlocks.cpp src/pns_unlocks.cpp src/loadout_anywhere.cpp src/script_heap.cpp src/script_call.cpp src/script_code.cpp
-        src/game_speed_hook.cpp src/fault_guard.cpp src/host_input.cpp src/hotkeys.cpp src/pad_filter.cpp
+        src/game_speed_hook.cpp src/fault_guard.cpp src/host_input.cpp src/hotkeys.cpp src/pad_filter.cpp src/pad_navigation.cpp
         "${imgui_SOURCE_DIR}/imgui.cpp"
         "${imgui_SOURCE_DIR}/imgui_draw.cpp"
         "${imgui_SOURCE_DIR}/imgui_tables.cpp"
@@ -218,6 +225,7 @@ if(BUILD_TESTING)
     add_test(NAME ui_layout_has_no_new_issues COMMAND gta6master_ui_preview --check
         --known "${CMAKE_CURRENT_SOURCE_DIR}/tests/ui/known_issues.txt")
     set_tests_properties(ui_layout_has_no_new_issues PROPERTIES TIMEOUT 180)
+    add_test(NAME controller_walks_the_menu COMMAND gta6master_ui_preview --pad-test)
     endif()
     add_test(NAME load_menu_and_unload
         COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File

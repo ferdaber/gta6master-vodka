@@ -1,5 +1,7 @@
 #include "menu_search.hpp"
 
+#include "pad_navigation.hpp"
+
 #include <Windows.h>
 
 #include <algorithm>
@@ -17,6 +19,7 @@ constexpr double flash_fade = 0.7;
 struct State {
     bool capturing{};
     int scope{-1};
+    bool text_field{};  // A text field is being submitted.
     std::string section;
     std::string header;
     std::string alias;
@@ -25,9 +28,10 @@ struct State {
     std::string jump_label;
     std::string jump_header;
     double jump_deadline{};
+    bool jump_focus{};
     ImGuiID flash_id{};
     double flash_start{};
-    ImGuiID nav_inputable_id{};  // The focused item when it is a slider, drag or text field.
+    ImGuiID nav_inputable_id{};  // The focused item when it is a slider or drag.
     int nav_inputable_frame{-1};
 };
 
@@ -200,11 +204,12 @@ void set_alias(std::string_view label) { state.alias = visible_label(label); }
 
 void clear_alias() { state.alias.clear(); }
 
-void request_jump(int tab, std::string_view label, std::string_view header) {
+void request_jump(int tab, std::string_view label, std::string_view header, bool focus) {
     state.jump_tab = tab;
     state.jump_label = visible_label(label);
     state.jump_header = visible_label(header);
     state.jump_deadline = now() + jump_timeout;
+    state.jump_focus = focus;
 }
 
 int pending_jump_tab() {
@@ -226,6 +231,22 @@ bool collapsing_header(const char* label) {
     return ImGui::CollapsingHeader(label);
 }
 
+TextField::TextField() noexcept { state.text_field = true; }
+TextField::~TextField() { state.text_field = false; }
+
+bool search_input(const char* label, const char* hint, char* query, std::size_t size, bool clear,
+    ImGuiInputTextFlags flags, ImGuiInputTextCallback callback, void* user_data) {
+    if (clear) {
+        query[0] = '\0';
+        if (ImGui::GetActiveID() == ImGui::GetID(label)) ImGui::ClearActiveID();
+    }
+    const TextField text_field;
+    const bool result = ImGui::InputTextWithHint(label, hint, query, size, flags, callback, user_data);
+    // A box that has just lost the focus writes its own copy of the text back.
+    if (clear) query[0] = '\0';
+    return result && !clear;
+}
+
 bool focused_item_inputable() {
     const ImGuiContext* g = ImGui::GetCurrentContext();
     return g && g->NavId != 0 && g->NavId == state.nav_inputable_id && g->FrameCount - state.nav_inputable_frame <= 1;
@@ -238,12 +259,11 @@ bool focused_item_inputable() {
 // to activate a slider, and otherwise moves the focus sideways. The hook runs inside ItemAdd,
 // after the item's nav scoring and before the widget checks NavActivateId, so the slider is
 // activated in this frame and the same press already moves its value. Only Inputable items
-// qualify (sliders, drags and text fields); a text field ignores a gamepad activation that does
-// not prefer text input, and buttons are never Inputable. Up and Down still leave the slider.
+// qualify (sliders and drags; text fields too, hence TextField). Up and Down still leave the slider.
 void ImGuiTestEngineHook_ItemAdd(ImGuiContext* context, ImGuiID id, const ImRect&, const ImGuiLastItemData* item) {
     if (!context || !item) return;
     ImGuiContext& g = *context;
-    if (id != g.NavId || !(item->ItemFlags & ImGuiItemFlags_Inputable)) return;
+    if (id != g.NavId || state.text_field || !(item->ItemFlags & ImGuiItemFlags_Inputable)) return;
     state.nav_inputable_id = id;
     state.nav_inputable_frame = g.FrameCount;
     if (g.ActiveId == id) return;
@@ -251,9 +271,8 @@ void ImGuiTestEngineHook_ItemAdd(ImGuiContext* context, ImGuiID id, const ImRect
         (g.NavMoveFlags & ImGuiNavMoveFlags_IsTabbing) ||
         (g.NavMoveDir != ImGuiDir_Left && g.NavMoveDir != ImGuiDir_Right))
         return;
-    // The left stick also moves the focus, but only the D-pad adjusts a slider.
-    if (!ImGui::IsKeyDown(ImGuiKey_GamepadDpadLeft) && !ImGui::IsKeyDown(ImGuiKey_GamepadDpadRight)) return;
     ImGui::NavMoveRequestCancel();
+    pad_navigation::step_used();
     g.NavActivateId = id;
     g.NavActivateFlags = ImGuiActivateFlags_PreferTweak;
 }
@@ -294,6 +313,7 @@ void ImGuiTestEngineHook_ItemInfo(ImGuiContext* context, ImGuiID id, const char*
                 flags = ImGuiScrollFlags_KeepVisibleEdgeY | ImGuiScrollFlags_NoScrollParent;
                 target = parent;
             }
+            if (state.jump_focus) pad_navigation::focus_last_item();
             state.jump_tab = -1;
             state.flash_id = id;
             state.flash_start = time;

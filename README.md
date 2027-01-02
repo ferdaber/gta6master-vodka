@@ -22,7 +22,7 @@ This copies the loader into vodka's `mods` folder (`-ModsFolder <path>` names it
 ## Open the menu
 
 - **Keyboard:** press **Insert** or **Home**. Press **Esc** or click **X** to close it. You can change the menu keys in **Settings**.
-- **Controller:** hold **RT (R2)** and press **D-pad Left** to open or close the menu.
+- **Controller:** hold **RT (R2)** and press **D-pad Left** to open or close the menu. The D-pad or either stick moves through it, **LB / RB** change the page, and **B** goes back. Left from a page goes to the sidebar, Right goes back, and Up from the top goes to the search box.
 
 ## Load a new build
 
